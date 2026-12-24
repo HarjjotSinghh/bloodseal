@@ -19,6 +19,8 @@ pub struct Start {
     name: str,
     id: str,
     icon: str,
+    /// Whether the icon is a full square that needs the shape of a Mac icon.
+    square_icon: bool = false,
     /// Written only when `package.blood` has no version to follow.
     version: str,
 }
@@ -31,6 +33,7 @@ pub fn first_config(s: Start) -> str {
     if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
     if s.icon.is_empty() { out.push("# icon = \"icon.png\"  # square, 1024 by 1024 pixels\n") }
     else { out.push("icon = ${toml.format_toml_string(s.icon)}\n") }
+    if s.square_icon { out.push("# Gives the square picture the rounded shape of other Mac icons.\nmac_icon_shape = true\n") }
     out.push("min_macos = \"$DEFAULT_MIN_MACOS\"\n")
     out
 }
@@ -45,13 +48,15 @@ priv fn find_icon(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
 }
 
 /// Writes the file and answers where. Never replaces one that is there.
-pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = "${p.folder}/$CONFIG_FILE"
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
+    let picture = if icon.is_empty() { find_icon(p.folder)? } else { icon.clone() }
     let start = Start {
         id: if id.is_empty() { "$PLACEHOLDER_ID${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
-        icon: if icon.is_empty() { find_icon(p.folder)? } else { icon.clone() },
+        square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,
+        icon: picture,
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
         name: called,
     }

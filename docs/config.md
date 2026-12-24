@@ -6,6 +6,7 @@
 name = "Lamp"
 id = "com.yourname.lamp"
 icon = "icon.png"
+mac_icon_shape = true
 min_macos = "15.0"
 category = "public.app-category.utilities"
 resources = ["sounds", "welcome.txt"]
@@ -23,6 +24,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
 | `build` | same as `version` | The build number, for telling apart two builds of one version. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. |
+| `mac_icon_shape` | `false` | `true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. An `.icns` file with this setting is an error. `bloodseal init` turns it on when the PNG it finds has no transparency. |
 | `min_macos` | `"15.0"` | The oldest macOS the app opens on. The program is compiled for it too. Blood's compiler needs macOS 15, and older versions are untested. |
 | `entry` | from `package.blood` | The entry point to compile, such as `lamp.main`. |
 | `category` | none | An [Apple category](https://developer.apple.com/documentation/bundleresources/information-property-list/lsapplicationcategorytype), such as `public.app-category.utilities`. |

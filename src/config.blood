@@ -30,6 +30,8 @@ pub struct Config {
     /// `CFBundleVersion`: goes up with every build you hand out. The version when not set.
     build: str,
     icon: str = "",
+    /// Whether a full square icon gets the shape of a Mac icon.
+    mac_icon_shape: bool = false,
     min_macos: str = DEFAULT_MIN_MACOS,
     entry: str = "",
     category: str = "",
@@ -158,6 +160,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "about" { c.about = text_of(e.key, e.value)? }
         else if e.key == "downloads" { c.downloads = text_of(e.key, e.value)? }
         else if e.key == "menu_bar_only" { c.menu_bar_only = flag_of(e.key, e.value)? }
+        else if e.key == "mac_icon_shape" { c.mac_icon_shape = flag_of(e.key, e.value)? }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }
         else if e.key == "build_flags" { c.build_flags = texts_of(e.key, e.value)? }
@@ -199,6 +202,7 @@ priv fn check_config(c: Config) fails { Problem } {
     if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42" } }
     if !is_version(c.min_macos) { fail Problem { message: "$CONFIG_FILE: min_macos \"${c.min_macos}\" is not a macOS version", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
     if !c.icon.is_empty() && !stays_inside(c.icon) { fail Problem { message: "$CONFIG_FILE: icon must be a path inside the app's folder" } }
+    if c.mac_icon_shape && c.icon.ends_with(".icns") { fail Problem { message: "$CONFIG_FILE: mac_icon_shape can't change an .icns file", fix: "remove mac_icon_shape, or use a square PNG as the icon" } }
     for r in c.resources {
         if !stays_inside(r) { fail Problem { message: "$CONFIG_FILE: resource \"$r\" must be a path inside the app's folder" } }
     }

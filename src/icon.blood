@@ -29,8 +29,76 @@ pub fn icon_fault(path: str, b: [u8]) -> Option<Problem> {
     .None
 }
 
-/// Makes `to` (an `.icns`) from the icon at `from`, working in the folder `work`.
-pub fn make_icns(from: str, shown: str, to: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Given a picture and a place to write, draws the picture in the shape of a Mac icon: Apple's grid
+/// has a body of 824 by 824 in the middle of 1024, with corners that bend gradually. Says "shaped",
+/// or "clear" and writes nothing when the corners are see-through already. Given only a picture,
+/// says "solid" or "clear" for the whole of it. Draws in memory, so it needs no screen and asks for
+/// no permission.
+priv const SHAPE: str = r#"
+ObjC.import('AppKit')
+function canvas(size, space) {
+  const made = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, size, size, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0).bitmapImageRepByRetaggingWithColorSpace(space)
+  const context = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(made)
+  $.NSGraphicsContext.setCurrentContext(context)
+  context.imageInterpolation = $.NSImageInterpolationHigh
+  return made
+}
+function alpha(drawn, x, y) { return Number(drawn.colorAtXY(x, y).alphaComponent) }
+function run([from, to]) {
+  const picture = $.NSBitmapImageRep.imageRepWithData($.NSData.dataWithContentsOfFile(from))
+  if (picture.isNil()) return 'unreadable'
+  const rgb = Number(picture.colorSpace.colorSpaceModel) === Number($.NSColorSpaceModelRGB)
+  const space = rgb ? picture.colorSpace : $.NSColorSpace.sRGBColorSpace
+  const size = to ? Math.min(Number(picture.pixelsWide), 1024) : 32
+  const plain = canvas(size, space)
+  picture.drawInRect($.NSMakeRect(0, 0, size, size))
+  if (!to) {
+    for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) if (alpha(plain, x, y) < 1) return 'clear'
+    return 'solid'
+  }
+  const end = size - 1
+  if ([[0, 0], [end, 0], [0, end], [end, end]].some(([x, y]) => alpha(plain, x, y) < 0.5)) return 'clear'
+
+  const shaped = canvas(size, space)
+  const unit = size / 1024, low = 100 * unit, high = 924 * unit, radius = 185.4 * unit
+  // One corner in radiuses from where the straight edges would meet: a start, then three curves.
+  const bend = [[0, 1.528665], [0, 1.088493], [0, 0.868407], [0.074911, 0.631494], [0.16906, 0.372824],
+    [0.372824, 0.16906], [0.631494, 0.074911], [0.868407, 0], [1.088493, 0], [1.528665, 0]]
+  const outline = $.NSBezierPath.bezierPath
+  for (const [x, y, right, up] of [[low, low, 1, 1], [high, low, -1, 1], [high, high, -1, -1], [low, high, 1, -1]]) {
+    const p = bend.map(([a, b]) => $.NSMakePoint(x + right * a * radius, y + up * b * radius))
+    if (right !== up) p.reverse()
+    if (Number(outline.elementCount) === 0) outline.moveToPoint(p[0])
+    else outline.lineToPoint(p[0])
+    for (const i of [1, 4, 7]) outline.curveToPointControlPoint1ControlPoint2(p[i + 2], p[i], p[i + 1])
+  }
+  outline.addClip
+  picture.drawInRect($.NSMakeRect(low, low, high - low, high - low))
+  shaped.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(to, true)
+  return 'shaped'
+}
+"#
+
+/// Whether the PNG at `path` is a picture without any see-through part.
+pub fn is_solid(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    ask("/usr/bin/osascript", ["-l", "JavaScript", "-e", SHAPE, path.clone()], "")?.out.trim() == "solid"
+}
+
+/// Draws the PNG at `from` in the shape of a Mac icon at `to`. Answers the file to use: `from` when
+/// it has a shape of its own.
+priv fn shape(from: str, shown: str, to: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let said = must("shaping the icon", "/usr/bin/osascript", ["-l", "JavaScript", "-e", SHAPE, from.clone(), to.clone()], "")?
+    if said.trim() == "clear" {
+        say("note: $shown has a shape of its own, so mac_icon_shape leaves it as it is")
+        return from.clone()
+    }
+    if !is_there(to)? { fail Problem { message: "$shown is damaged: macOS could not read the picture in it", fix: "export the PNG again" } }
+    to.clone()
+}
+
+/// Makes `to` (an `.icns`) from the icon at `from`, working in the folder `work`. With `shaped`, a
+/// full square gets the shape of a Mac icon.
+pub fn make_icns(from: str, shown: str, shaped: bool, to: str, work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let bytes = std.sys.Fs.read(from) catch { e => fail io_problem("could not read the icon", e) }
     if icon_fault(shown, bytes.view_of()) is .Some(p) { fail p.clone() }
     let set = "$work/AppIcon.iconset"
@@ -42,12 +110,13 @@ pub fn make_icns(from: str, shown: str, to: str, work: str) needs { std.sys.Fs, 
     }
     let .Some(size) = png_size(bytes.view_of()) else { fail Problem { message: "$shown is not a PNG" } }
     std.sys.Fs.make_dir_all(set) catch { e => fail io_problem("could not make the icon folder", e) }
+    let source = if shaped { shape(from, shown, "$work/shaped.png")? } else { from.clone() }
     let points: Vec<u64> = [16, 32, 128, 256, 512]
     for p in points {
         // Never stretched: a small icon leaves out the sizes above its own.
-        if p <= size.width { scale(from, shown, p, "$set/icon_${p}x${p}.png")? }
+        if p <= size.width { scale(source, shown, p, "$set/icon_${p}x${p}.png")? }
         let twice = p * 2
-        if twice <= size.width { scale(from, shown, twice, "$set/icon_${p}x${p}@2x.png")? }
+        if twice <= size.width { scale(source, shown, twice, "$set/icon_${p}x${p}@2x.png")? }
     }
     let _ = must("making the icon", "/usr/bin/iconutil", ["-c", "icns", "-o", to.clone(), set.clone()], "")?
 }

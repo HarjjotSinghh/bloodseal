@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- `mac_icon_shape = true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. `bloodseal init` turns it on when the PNG it finds has no transparency.
+- The disk that opens from the `.dmg` shows your app's icon.
+
 ## 0.4.0
 
 - `bloodseal run` builds the app and opens it the way Finder does, with its output in your terminal. Ctrl-C stops it.

@@ -17,8 +17,11 @@ ENV = {**os.environ, "BLOOD": BLOOD}
 CERTIFICATE = Path(__file__).resolve().parent.parent / "scripts/test-certificate.sh"
 
 
-def png(path, width, height, damaged=False):
-    rows = b"".join(b"\0" + b"\x40\x20\x80\xff" * width for _ in range(height))
+def png(path, width, height, damaged=False, clear=0):
+    """A plain picture. The outer `clear` pixels on each side are see-through."""
+    edge = b"\0" + bytes(4 * width)
+    row = b"\0" + bytes(4 * clear) + b"\x40\x20\x80\xff" * (width - 2 * clear) + bytes(4 * clear)
+    rows = edge * clear + row * (height - 2 * clear) + edge * clear
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     pixels = b"not a picture" if damaged else zlib.compress(rows)
@@ -336,6 +339,88 @@ def icons(root):
     run(SEAL, "build", "--binary", ready_program(), folder)
 
 
+def pixels(path):
+    """A PNG's size and its pixels as rows of (red, green, blue, alpha)."""
+    data, at, packed = path.read_bytes(), 8, b""
+    while at < len(data):
+        size, kind = struct.unpack_from(">I4s", data, at)
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, woven = struct.unpack_from(">IIBBBBB", data, at + 8)
+            assert (depth, colour, woven) == (8, 6, 0), f"{path.name} is not a plain RGBA picture"
+        if kind == b"IDAT":
+            packed += data[at + 8:at + 8 + size]
+        at += 12 + size
+    flat, rows, above = zlib.decompress(packed), [], bytes(4 * width)
+    for y in range(height):
+        start = y * (4 * width + 1)
+        way, row = flat[start], bytearray(flat[start + 1:start + 1 + 4 * width])
+        for i in range(len(row) if way else 0):
+            a, b, c = row[i - 4] if i > 3 else 0, above[i], above[i - 4] if i > 3 else 0
+            near = min((abs(b - c), 0, a), (abs(a - c), 1, b), (abs(a + b - 2 * c), 2, c))[2]
+            row[i] = (row[i] + [0, a, b, (a + b) // 2, near][way]) & 255
+        rows.append([tuple(row[i:i + 4]) for i in range(0, len(row), 4)])
+        above = row
+    return rows
+
+
+def drawn(app, size="512x512"):
+    """One size of the app's icon, as pixels."""
+    with tempfile.TemporaryDirectory() as top:
+        folder = Path(top) / "icon.iconset"
+        run("/usr/bin/iconutil", "-c", "iconset", "-o", folder, app / "Contents/Resources/AppIcon.icns")
+        return pixels(folder / f"icon_{size}.png")
+
+
+def icon_shape(root):
+    """mac_icon_shape gives a full square Apple's shape, and changes nothing else."""
+    def built(label, extra, **picture):
+        folder = project(root / label, extra)
+        png(folder / "icon.png", 1024, 1024, **picture)
+        said = run(SEAL, "build", "--binary", ready_program(), folder)
+        assert not leftovers(folder / "dist")
+        return drawn(folder / "dist/Tiny Tool.app"), said
+
+    on = "mac_icon_shape = true\n"
+    plain, _ = built("off", "")
+    assert all(alpha == 255 for row in plain for *_, alpha in row), "a project that didn't ask got a shape"
+    shaped, said = built("on", on)
+    assert "note" not in said, said
+    end = 511
+    for x, y in [(0, 0), (end, 0), (0, end), (end, end), (0, 256), (256, 0), (end, 256), (256, end), (54, 54), (end - 54, 54), (54, end - 54), (end - 54, end - 54)]:
+        assert shaped[y][x][3] == 0, f"{x}, {y} is {shaped[y][x]}"
+    colour = plain[256][256]
+    for x, y in [(256, 256), (52, 256), (256, 52), (end - 52, 256), (256, end - 52), (90, 90), (end - 90, end - 90)]:
+        assert all(abs(a - b) <= 2 for a, b in zip(shaped[y][x], colour)), f"{x}, {y} is {shaped[y][x]}, not {colour}"
+    # 824 of 1024 wide, in the middle, and the same from every side.
+    for line in (shaped[256], [row[256] for row in shaped]):
+        solid = [i for i, p in enumerate(line) if p[3] > 127]
+        assert (solid[0], solid[-1]) == (50, 461), (solid[0], solid[-1])
+    for y in range(0, 512, 7):
+        for x in range(0, 512, 7):
+            alphas = [shaped[b][a][3] for a, b in [(x, y), (end - x, y), (x, end - y), (y, x)]]
+            assert max(alphas) - min(alphas) <= 8, f"{x}, {y} has {alphas}"
+
+    # A picture with clear corners has a shape of its own.
+    before, _ = built("own shape", "", clear=100)
+    after, said = built("own shape, on", on, clear=100)
+    assert "shape of its own" in said and before == after
+
+    folder = project(root / "small", on, icon=(256, 256))
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    small = drawn(folder / "dist/Tiny Tool.app", "256x256")
+    assert small[2][2][3] == 0 and small[128][128][3] == 255
+    folder = project(root / "damaged", on)
+    png(folder / "icon.png", 1024, 1024, damaged=True)
+    assert "damaged" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    assert not leftovers(folder / "dist")
+
+    # The setting is part of what an app was built from.
+    folder = root / "off/tiny app"
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + on)
+    assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
+
+
 def broken_signature(root):
     folder = project(root)
     run(SEAL, "build", "--binary", ready_program(), folder)
@@ -360,6 +445,11 @@ def other_apps_are_safe(root):
     assert "not building into /Applications" in said, said
 
 
+def has_own_icon(mount):
+    done = subprocess.run(["/usr/bin/xattr", "-px", "com.apple.FinderInfo", str(mount)], capture_output=True, text=True)
+    return done.returncode == 0 and bool(bytes.fromhex(done.stdout)[8] & 4)
+
+
 def disk_image(root):
     folder = project(root)
     said = run(SEAL, "dmg", "--binary", ready_program(), folder)
@@ -372,10 +462,25 @@ def disk_image(root):
     try:
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", mount / "Tiny Tool.app")
         assert os.readlink(mount / "Applications") == "/Applications"
+        # The disk has the app's icon: a hidden file, and Finder's mark that says to use it.
+        assert sorted(os.listdir(mount)) == [".DS_Store", ".VolumeIcon.icns", "Applications", "Tiny Tool.app"]
+        assert (mount / ".VolumeIcon.icns").read_bytes() == (mount / "Tiny Tool.app/Contents/Resources/AppIcon.icns").read_bytes()
+        assert has_own_icon(mount)
     finally:
         run("/usr/bin/hdiutil", "detach", "-force", mount)
     assert not leftovers(folder / "dist")
+    assert str(root) not in run("/usr/bin/hdiutil", "info"), "a disk is still open"
     run(SEAL, "dmg", "--no-build", folder)  # packing twice replaces the first
+
+    # Without an icon, the disk keeps the plain one.
+    folder = project(root / "plain", icon=None)
+    run(SEAL, "dmg", "--binary", ready_program(), folder)
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, next((folder / "dist").glob("*.dmg")))
+    try:
+        assert not (mount / ".VolumeIcon.icns").exists() and not has_own_icon(mount)
+    finally:
+        run("/usr/bin/hdiutil", "detach", "-force", mount)
+    folder = root / "tiny app"
 
     # Only the .dmg goes to --out. The app stays where doctor and --no-build look for it.
     run(SEAL, "dmg", "--no-build", "--out", root / "elsewhere", folder)
@@ -564,7 +669,13 @@ def first_run(root):
     run(SEAL, "init", folder)
     text = (folder / "bloodseal.toml").read_text()
     assert 'name = "Tiny"' in text and 'icon = "icon.png"' in text
+    assert "mac_icon_shape = true" in text
     assert "already there" in run(SEAL, "init", folder, code=1)
+    png(folder / "clear.png", 1024, 1024, clear=100)
+    for icon in ("clear.png", "missing.png", "AppIcon.icns"):
+        (folder / "bloodseal.toml").unlink()
+        run(SEAL, "init", "--icon", icon, folder)
+        assert "mac_icon_shape" not in (folder / "bloodseal.toml").read_text()
     (folder / "bloodseal.toml").unlink()
     run(SEAL, "init", "--name", "ランプ", folder)
     assert 'id = "com.example.app"' in (folder / "bloodseal.toml").read_text()
@@ -733,7 +844,7 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
