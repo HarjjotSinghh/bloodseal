@@ -67,10 +67,12 @@ bundle_libraries = true
 
 bloodseal looks at what the program links to and copies each `.dylib` that isn't part of macOS into `Contents/Frameworks`, together with the libraries those link to. The program in the app then loads the copies, and everything gets the app's signature. The originals stay as they are.
 
-Three things to know:
+Some things to know:
 
 - Homebrew's libraries are built for the macOS you have now. If that is newer than `min_macos`, bloodseal won't pack the app. Raise `min_macos`, or build the library yourself for the older macOS.
-- A library that the program opens while it runs, with `dlopen`, can't be seen from outside. Add it to `resources` and open it from there. Some of Homebrew's do this too: its SDL 2 opens SDL 3.
+- A library that the program opens while it runs, with `dlopen`, can't be seen from outside. Add it to `resources` and open it from there. bloodseal signs it, but doesn't check what it needs itself. Some of Homebrew's do this too: its SDL 2 opens SDL 3.
+- A library has to be for every processor the program is for. The build stops when one isn't.
+- `--no-build` packs the copies from the last build. After you change a library, build again.
 - The library's license may ask you to include its text or offer its source. `resources` can carry the text.
 
 Frameworks, the folders whose names end in `.framework`, aren't copied.
@@ -87,7 +89,7 @@ The app then holds a small script, `Contents/Resources/bin/lamp`, that starts it
 
 How people get the command:
 
-- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone.
+- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone. When you give the command another name, the next `bloodseal install` takes the old link away.
 - The cask from `bloodseal cask` has Homebrew make the link, and remove it with the app.
 - From a `.dmg` there is no link. Tell people to run this once:
 

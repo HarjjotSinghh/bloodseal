@@ -171,6 +171,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
             let done = install_app(made.project, made.config, made.app, to, made.signer)?
             say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })
+            for line in drop_old_links(done.app)? { say(line) }
             if !made.config.command.is_empty() { say(link_command(made.config, done.app)?) }
             0
         }
