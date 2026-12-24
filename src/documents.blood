@@ -47,6 +47,9 @@ pub fn document_of(v: toml.Value) -> Document fails { Problem } {
     }
     if !d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has both types and own_type", fix: "use own_type for files only your app makes, and types for files others make too" } }
     if d.extensions.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has an own_type, but no extensions", fix: "add extensions = [\"lamp\"], so that macOS can tell which files are of that type" } }
+    for x in d.extensions {
+        if x.contains(".") { fail Problem { message: "$CONFIG_FILE: \"$x\" can't go with an own_type, because macOS looks only at what follows the last dot", fix: "use one word, such as extensions = [\"lamp\"]" } }
+    }
     if !is_type(d.own_type) { fail Problem { message: "$CONFIG_FILE: \"${d.own_type}\" can't be the name of a type", fix: "use the app's id and a word, such as own_type = \"com.yourname.myapp.file\"" } }
     if is_reserved(d.own_type) { fail Problem { message: "$CONFIG_FILE: ${d.own_type} is one of Apple's names", fix: "to open such files use types = [\"${d.own_type}\"]; an own_type starts with the app's id" } }
     for t in d.based_on {

@@ -183,6 +183,8 @@ test "mistakes in an app's own types are named" {
     assert refusal("${scene}own_type = \"scene\"").contains("can't be the name of a type")
     assert refusal("${scene}own_type = \"com.you.my scene\"").contains("can't be the name of a type")
     assert refusal("${scene}own_type = \"com..scene\"").contains("can't be the name of a type")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\nextensions = [\"b\", \"tar.a\"]\nown_type = \"com.you.a\"").contains("\"tar.a\" can't go with an own_type")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\nextensions = [\"tar.a\"]").is_empty()
     assert refusal("${scene}own_type = \"public.scene\"").contains("one of Apple's names")
     assert refusal("${scene}based_on = [\"public.json\"]").contains("no own_type")
     assert refusal("${scene}own_type = \"com.you.a\"\nbased_on = [\"json\"]").contains("\"json\" can't be")
