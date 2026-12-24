@@ -4,6 +4,7 @@
 
 - `bloodseal run` ends as soon as the app has quit. It took about a second longer, to look for the error code in the macOS log. Now the code comes from macOS directly, so accounts that may not read the log get it too.
 - `bundle_libraries = true` is much quicker with many libraries: a build with 300 small ones takes 8 seconds and no longer a minute. The app is the same.
+- Vietnamese letters become plain ones in ids and file names, as other accented letters do: `Phở` gives `pho`, where it was `ph`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
 
 ## 0.29.0
 
