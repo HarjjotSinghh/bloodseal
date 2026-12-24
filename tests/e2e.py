@@ -237,16 +237,33 @@ microphone = "听"
     kept = settings.read_text()
     settings.write_text(kept.replace("听", "听见"))
     assert "changed since" in run(SEAL, "doctor", folder)
+    assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1)
 
     # Files of the project's own for a language stay, as long as they aren't the same file.
+    # The folder may be one that nobody can write to.
     (folder / "de.lproj").mkdir()
     (folder / "de.lproj/Localizable.strings").write_text('"a" = "b";')
+    (folder / "de.lproj").chmod(0o555)
     settings.write_text('resources = ["de.lproj"]\n' + kept)
     run(SEAL, "build", "--binary", program, folder)
     assert (app / "Contents/Resources/de.lproj/Localizable.strings").exists() and seen("de")[0] == "Lämpchen"
+    (folder / "de.lproj").chmod(0o755)
     (folder / "de.lproj/InfoPlist.strings").write_text('"CFBundleName" = "x";')
     assert "already have a de.lproj/InfoPlist.strings" in run(SEAL, "build", "--binary", program, folder, code=1)
     assert seen("de")[0] == "Lämpchen" and not leftovers(folder)
+
+    # The same for a folder in capitals, which is the same one on most Macs.
+    (folder / "de.lproj/InfoPlist.strings").unlink()
+    (folder / "de.lproj").rename(folder / "DE.lproj")
+    settings.write_text('resources = ["DE.lproj"]\n' + kept)
+    run(SEAL, "build", "--binary", program, folder)
+    assert seen("de")[0] == "Lämpchen"
+
+    # An app whose own language is another one, and a code that is probably a slip.
+    settings.write_text(kept.replace("[translations.de]", "[translations.kr]") + '[info]\nCFBundleDevelopmentRegion = "de"\n[translations.en]\nname = "Little Lamp"\n')
+    assert "[translations.ko]" in run(SEAL, "build", "--binary", program, folder)
+    assert "[translations.ko]" in run(SEAL, "doctor", folder)
+    assert [seen(each)[0] for each in ["de", "en-GB", "fr"]] == ["Lamp", "Little Lamp", "Lamp"]
 
 
 def changes_are_noticed(root):
