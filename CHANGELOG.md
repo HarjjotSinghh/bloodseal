@@ -3,6 +3,7 @@
 ## 0.22.0
 
 - Apps and tool archives now come with `THIRD-PARTY-LICENSES.txt`, which has the licenses of the packages in your program, of Blood's own library and of copied Homebrew libraries. Most licenses ask for that. bloodseal finds the texts by itself and names the ones it can't find. `licenses = false` leaves the file out; [docs/config.md](docs/config.md#licenses-of-others) has the details.
+- bloodseal's own download is now packed with bloodseal, so it has the licenses and a signature under its own name.
 
 ## 0.21.0
 

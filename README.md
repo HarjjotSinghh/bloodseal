@@ -14,7 +14,7 @@ You need an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools a
 curl -fLO https://github.com/HarjjotSinghh/bloodseal/releases/latest/download/bloodseal-macos-arm64.tar.gz
 curl -fLO https://github.com/HarjjotSinghh/bloodseal/releases/latest/download/bloodseal-macos-arm64.tar.gz.sha256
 shasum -a 256 -c bloodseal-macos-arm64.tar.gz.sha256
-tar -xzf bloodseal-macos-arm64.tar.gz
+tar -xzf bloodseal-macos-arm64.tar.gz bloodseal
 sudo install -d /usr/local/bin
 sudo install bloodseal /usr/local/bin/
 ```
