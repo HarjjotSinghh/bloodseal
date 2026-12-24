@@ -64,6 +64,11 @@ test "whose signature it is, and the first open" {
     }
 }
 
+test "a file as an argument" {
+    let names: Vec<(str, str)> = [("count", "count"), ("g++-15.2_x", "g++-15.2_x"), ("my tool", "'my tool'"), ("-x", "./-x"), ("$$(id)", "'$$(id)'"), ("it's", r#"'it'\''s'"#), ("å", "'å'")]
+    for (name, typed) in names { assert as_argument(name) == typed }
+}
+
 test "a checksum file that doesn't fit" {
     let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     for text in ["$sum  Lamp.dmg\n", "$sum *Lamp.dmg", "$sum", "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF  Lamp.dmg\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }

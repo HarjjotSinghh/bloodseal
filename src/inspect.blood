@@ -389,12 +389,23 @@ pub fn told_signature(s: Signature, noun: str) -> Finding {
 pub fn first_open(s: Signature, ticket: bool, tool: str) -> Option<Finding> {
     if (s.trust == .Unsigned && s.needed) || !s.fault.is_empty() { return .None }
     if s.trust == .DeveloperId && ticket { return .Some(Finding { level: .Good, text: "opens after a download: Apple has checked it, and its ticket is in the file" }) }
-    let way = if tool.is_empty() { "open it once, then System Settings, Privacy & Security, Open Anyway" } else { "run this once: xattr -d com.apple.quarantine $tool" }
+    let way = if tool.is_empty() { "open it once, then System Settings, Privacy & Security, Open Anyway" } else { "run this once: xattr -d com.apple.quarantine ${as_argument(tool)}" }
     if s.trust == .DeveloperId {
         let fix = if tool.is_empty() { "have Apple check it, then run xcrun stapler staple on the file" } else { "have Apple check it with xcrun notarytool; a tool on its own can't carry the ticket" }
         return .Some(Finding { level: .Note, text: "there is no ticket from Apple in the file, so macOS asks Apple at the first open, and blocks it if Apple hasn't checked it", fix })
     }
     .Some(Finding { level: .Note, text: if tool.is_empty() { "macOS blocks the first open after a download, because Apple hasn't checked it" } else { "macOS blocks it after a download in a browser, because Apple hasn't checked it" }, fix: "tell people: $way" })
+}
+
+/// The file `name` as people would type it after a command, with quotes only when it needs them.
+pub fn as_argument(name: str) -> str {
+    let word = if name.starts_with("-") { "./$name" } else { name.clone() }
+    for c in word.chars() {
+        // Letters, digits and + - . / _
+        let plain = (c >= 45 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 43 || c == 95
+        if !plain { return shell_word(word) }
+    }
+    word
 }
 
 /// The name of the license next to the program at `path`, or "".
