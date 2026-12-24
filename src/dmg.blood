@@ -21,11 +21,16 @@ pub fn disks_from(info: str, work: str) -> Vec<str> {
 /// disk just then, and on macOS 26 even `-force` can say it is busy, so this tries for a while.
 priv fn close_disk(at: str) needs { std.sys.Process } fails { Problem } {
     for _ in 0..5 {
-        if ask("/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?.ok { return }
+        let done = ask("/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?
+        if done.ok || is_gone(done.err) { return }
         let _ = ask("/bin/sleep", ["1"], "")?
     }
     let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?
 }
+
+/// Whether macOS said that there is no such disk. On a busy Mac hdiutil sometimes closes a disk and
+/// says it could not, and then only the next try says that the disk is gone.
+pub fn is_gone(said: str) -> bool { said.contains("No such file or directory") }
 
 /// Closes the disks still open from files in `work`. On a busy Mac hdiutil sometimes makes an APFS
 /// image and leaves it open, and then nothing else may use the file.
