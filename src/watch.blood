@@ -179,6 +179,7 @@ priv fn files_of(s: Source) -> str needs { std.sys.Process } fails { Problem } {
     let all = ask("/bin/sh", ["-c", PROJECT_FILES.clone(), "bloodseal", s.project.top.clone()], "")?.out.clone()
     let named = s.config.resources.clone()
     if !s.config.icon.is_empty() { named.push(s.config.icon.clone()) }
+    for icon in document_icons(s.config) { named.push(icon.clone()) }
     // These count even where nothing else does, as in a folder called `out`.
     for path in named {
         let at = std.path.normalize("${s.project.folder}/$path")

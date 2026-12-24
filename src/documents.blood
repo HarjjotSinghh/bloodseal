@@ -1,0 +1,142 @@
+/// The kinds of files an app opens: `[[documents]]` in the settings, and what Info.plist says
+/// about them.
+namespace bloodseal
+
+/// A kind of file the app opens.
+pub struct Document {
+    name: str,
+    extensions: Vec<str> = [],
+    /// Apple's names for kinds of file, such as `public.plain-text`.
+    types: Vec<str> = [],
+    edits: bool = false,
+    /// Whether the app is the one these files belong to.
+    default_app: bool = false,
+    /// The picture for these files, or "" for the one macOS makes from the app's icon.
+    icon: str = "",
+    /// The name of a type that the app itself brings along, or "".
+    own_type: str = "",
+    /// Apple's names for what files of that type are as well.
+    based_on: Vec<str> = [],
+}
+
+/// One `[[documents]]` block.
+pub fn document_of(v: toml.Value) -> Document fails { Problem } {
+    let .Table { entries } = v else { fail Problem { message: "$CONFIG_FILE: documents must be tables", fix: "write [[documents]] on its own line for each kind of file" } }
+    let d = Document { name: "" }
+    for e in entries {
+        let key = "documents.${e.key}"
+        if e.key == "name" { d.name = text_of(key, e.value)? }
+        else if e.key == "extensions" { d.extensions = texts_of(key, e.value)? }
+        else if e.key == "types" { d.types = texts_of(key, e.value)? }
+        else if e.key == "edits" { d.edits = flag_of(key, e.value)? }
+        else if e.key == "default" { d.default_app = flag_of(key, e.value)? }
+        else if e.key == "icon" { d.icon = text_of(key, e.value)? }
+        else if e.key == "own_type" { d.own_type = text_of(key, e.value)? }
+        else if e.key == "based_on" { d.based_on = texts_of(key, e.value)? }
+        else { fail Problem { message: "$CONFIG_FILE: \"$key\" is not a setting", fix: "a document has name, extensions, types, own_type, based_on, icon, edits and default" } }
+    }
+    if d.name.trim().is_empty() { fail Problem { message: "$CONFIG_FILE: a document has no name", fix: "name = \"Lamp scene\"; Finder shows it as the kind of file" } }
+    if d.extensions.is_empty() && d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: the document \"${d.name}\" fits no files", fix: "add extensions = [\"txt\"] or types = [\"public.plain-text\"]" } }
+    for x in d.extensions {
+        if x.is_empty() || x.starts_with(".") || x.contains("/") { fail Problem { message: "$CONFIG_FILE: \"$x\" is not a file extension", fix: "leave out the dot, as in extensions = [\"txt\"]" } }
+    }
+    if !d.icon.is_empty() && !is_relative(d.icon) { fail Problem { message: "$CONFIG_FILE: the icon of \"${d.name}\" must be a path from the app's folder", fix: "icon = \"assets/file.png\"" } }
+    if d.own_type.is_empty() {
+        if !d.based_on.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has based_on, but no own_type", fix: "add own_type = \"com.yourname.myapp.file\", or remove based_on" } }
+        return d
+    }
+    if !d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has both types and own_type", fix: "use own_type for files only your app makes, and types for files others make too" } }
+    if d.extensions.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has an own_type, but no extensions", fix: "add extensions = [\"lamp\"], so that macOS can tell which files are of that type" } }
+    if !is_type(d.own_type) { fail Problem { message: "$CONFIG_FILE: \"${d.own_type}\" can't be the name of a type", fix: "use the app's id and a word, such as own_type = \"com.yourname.myapp.file\"" } }
+    if is_reserved(d.own_type) { fail Problem { message: "$CONFIG_FILE: ${d.own_type} is one of Apple's names", fix: "to open such files use types = [\"${d.own_type}\"]; an own_type starts with the app's id" } }
+    for t in d.based_on {
+        if !is_type(t) { fail Problem { message: "$CONFIG_FILE: \"$t\" can't be the name of a type", fix: "based_on takes names such as public.json or public.plain-text" } }
+        if in_lowercase(t) == in_lowercase(d.own_type) { fail Problem { message: "$CONFIG_FILE: $t can't be based on itself", fix: "name a type of Apple's, such as public.data, or leave out based_on" } }
+    }
+    d
+}
+
+/// Whether `s` is written like Apple's names for types: letters, digits and hyphens, with dots between.
+priv fn is_type(s: str) -> bool {
+    if !s.contains(".") { return false }
+    for part in s.split(".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            let b = std.text.byte(part, i)
+            if !is_letter_or_digit(b) && b != 45 { return false }
+        }
+    }
+    true
+}
+
+/// Whether only macOS may declare a type called `s`. It ignores anyone else's.
+pub fn is_reserved(s: str) -> bool {
+    let small = in_lowercase(s)
+    small.starts_with("public.") || small.starts_with("com.apple.") || small.starts_with("dyn.")
+}
+
+/// Stops when two blocks declare the same type, or `[info]` declares types as well.
+pub fn check_documents(c: Config) fails { Problem } {
+    let names: std.Set<str> = std.Set.new<str>()
+    for d in c.documents {
+        if d.own_type.is_empty() { continue }
+        if !names.insert(in_lowercase(d.own_type)) { fail Problem { message: "$CONFIG_FILE: two documents have the own_type ${d.own_type}", fix: "put all its extensions in one block, or give each a name of its own" } }
+        if has_key(c.info, "UTExportedTypeDeclarations") { fail Problem { message: "$CONFIG_FILE: own_type and UTExportedTypeDeclarations under [info] both declare types", fix: "keep one of the two" } }
+    }
+}
+
+/// The pictures for files, each once, as the paths in the settings.
+pub fn document_icons(c: Config) -> Vec<str> {
+    let all: Vec<str> = []
+    for d in c.documents { if !d.icon.is_empty() && !all.contains(d.icon) { all.push(d.icon.clone()) } }
+    all
+}
+
+/// What the picture at `icon` is called in the app.
+pub fn document_icon_name(c: Config, icon: str) -> str {
+    let all = document_icons(c)
+    for i in 0..all.len() { if all[i] == icon { return "document-${i + 1}.icns" } }
+    ""
+}
+
+/// Makes the pictures for files in the folder `to`, working in the folder `work`.
+pub fn add_document_icons(p: Project, c: Config, to: str, work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    for icon in document_icons(c) {
+        let name = document_icon_name(c, icon)
+        let room = "$work/$name.work"
+        std.sys.Fs.make_dir_all(room) catch { e => fail io_problem("could not make the icon folder", e) }
+        make_icns(own_file(p, "the icon $icon", icon)?, icon, false, "$to/$name", room)?
+    }
+}
+
+/// The entry in Info.plist that says the app opens `d`.
+pub fn push_document(mut out: str, c: Config, d: Document) {
+    out.push("    <dict>\n")
+    push_text(mut out, "CFBundleTypeName", d.name)
+    push_text(mut out, "CFBundleTypeRole", if d.edits { "Editor" } else { "Viewer" })
+    push_text(mut out, "LSHandlerRank", if d.default_app { "Owner" } else { "Alternate" })
+    if !d.icon.is_empty() { push_text(mut out, "CFBundleTypeIconFile", document_icon_name(c, d.icon)) }
+    if !d.extensions.is_empty() { push_list(mut out, "CFBundleTypeExtensions", d.extensions) }
+    if !d.own_type.is_empty() { push_list(mut out, "LSItemContentTypes", [d.own_type.clone()]) }
+    else if !d.types.is_empty() { push_list(mut out, "LSItemContentTypes", d.types) }
+    out.push("    </dict>\n")
+}
+
+/// The entry in Info.plist that tells macOS about the app's own types, if it has any.
+pub fn push_own_types(mut out: str, c: Config) {
+    let own: Vec<Document> = [d.clone() for d in c.documents if !d.own_type.is_empty()]
+    if own.is_empty() { return }
+    out.push("    <key>UTExportedTypeDeclarations</key>\n    <array>\n")
+    for d in own {
+        out.push("    <dict>\n")
+        push_text(mut out, "UTTypeIdentifier", d.own_type)
+        push_text(mut out, "UTTypeDescription", d.name)
+        // Without a type to stand on, Finder and open panels wouldn't count these as files.
+        push_list(mut out, "UTTypeConformsTo", if d.based_on.is_empty() { ["public.data"] } else { d.based_on.clone() })
+        if !d.icon.is_empty() { push_text(mut out, "UTTypeIconFile", document_icon_name(c, d.icon)) }
+        out.push("    <key>UTTypeTagSpecification</key>\n    <dict>\n")
+        push_list(mut out, "public.filename-extension", d.extensions)
+        out.push("    </dict>\n    </dict>\n")
+    }
+    out.push("    </array>\n")
+}

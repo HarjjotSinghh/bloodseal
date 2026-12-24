@@ -79,17 +79,38 @@ priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.s
         note(mut all, "no icon, so the app gets the plain one", "run bloodseal icon to draw a simple one, or add icon = \"icon.png\" to $CONFIG_FILE")
         return
     }
-    let found = try own_file(p, "the icon ${c.icon}", c.icon)
+    look_at_picture(mut all, p, c.icon)
+}
+
+priv fn look_at_picture(mut all: Vec<Finding>, p: Project, icon: str) needs { std.sys.Fs } {
+    let found = try own_file(p, "the icon $icon", icon)
     if found is .Err(e) { bad(mut all, e.message, e.fix); return }
-    let bytes = std.sys.Fs.read("${p.folder}/${c.icon}") catch { e => {
-        bad(mut all, "can't read the icon ${c.icon}: ${e.kind}", "check the path in $CONFIG_FILE")
+    let bytes = std.sys.Fs.read("${p.folder}/$icon") catch { e => {
+        bad(mut all, "can't read the icon $icon: ${e.kind}", "check the path in $CONFIG_FILE")
         return
     } }
-    if icon_fault(c.icon, bytes.view_of()) is .Some(fault) { bad(mut all, fault.message, fault.fix); return }
+    if icon_fault(icon, bytes.view_of()) is .Some(fault) { bad(mut all, fault.message, fault.fix); return }
     if png_size(bytes.view_of()) is .Some(size) {
-        if size.width < BEST_ICON { note(mut all, "the icon is ${size.width} pixels wide and will look soft when large", "use a 1024 by 1024 PNG"); return }
+        if size.width < BEST_ICON { note(mut all, "the icon $icon is ${size.width} pixels wide and will look soft when large", "use a 1024 by 1024 PNG"); return }
     }
-    good(mut all, "icon ${c.icon}")
+    good(mut all, "icon $icon")
+}
+
+/// Answers the name of the type macOS has for each file extension.
+priv const TYPES_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => { const type = T.typeWithFilenameExtension(x); return type.isNil() ? '' : type.identifier.js }).join('\\n') }"
+
+priv fn look_at_documents(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    for icon in document_icons(c) { look_at_picture(mut all, p, icon) }
+    for d in c.documents {
+        if d.own_type.is_empty() { continue }
+        let args: Vec<str> = ["-l", "JavaScript", "-e", TYPES_OF.clone()]
+        for x in d.extensions { args.push(x.clone()) }
+        let types = ask("/usr/bin/osascript", args, "")?.out.split("\n")
+        for i in 0..d.extensions.len() {
+            if i >= types.len() || types[i].starts_with("dyn.") || !is_reserved(types[i].trim()) { continue }
+            note(mut all, "macOS has its own type for .${d.extensions[i]} files, and that one wins over ${d.own_type}", "use types = [\"${types[i].trim()}\"] for them")
+        }
+    }
 }
 
 priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -185,6 +206,7 @@ pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs {
             if c.tool { look_at_tool(mut all, c, made)? }
             else {
                 look_at_icon(mut all, p, c)
+                look_at_documents(mut all, p, c)?
                 look_at_app(mut all, p, c, made)?
             }
             look_at_signer(mut all, c, made, asked)?

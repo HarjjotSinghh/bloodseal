@@ -336,6 +336,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     let from = made_from(p, c)?
     // The icon first: it is quick, and a bad one should not cost a whole build.
     if !c.icon.is_empty() { make_icns(own_file(p, "the icon ${c.icon}", c.icon)?, c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
+    add_document_icons(p, c, resources, work)?
     copy_resources(p, c, resources)?
     add_translations(c, resources)?
     for l in language_doubts(c) {

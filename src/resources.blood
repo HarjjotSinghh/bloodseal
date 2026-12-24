@@ -24,6 +24,9 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
             let fix = if c.icon.is_empty() { "take it out of the resources and add icon = \"$r\"" } else { "rename it, or leave it out" }
             fail Problem { message: "resource \"$r\" has the name of the app's own icon", fix }
         }
+        for icon in document_icons(c) {
+            if in_lowercase(name) == document_icon_name(c, icon) { fail Problem { message: "resource \"$r\" has the name bloodseal gives the icon $icon", fix: "rename the resource" } }
+        }
         if is_there(target)? { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
         // Not `ditto`: it copies the lock of a folder locked in Finder before it fills the folder,
         // and on macOS 15 the files can't go in then.
@@ -204,6 +207,7 @@ pub fn made_from(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Proce
     let all: Vec<str> = [entitlements_plist(c), c.entry.clone(), join(c.build_flags, " ")]
     let paths = c.resources.clone()
     if !c.icon.is_empty() { paths.push(c.icon.clone()) }
+    for icon in document_icons(c) { paths.push(icon.clone()) }
     for r in paths {
         let path = "./${std.path.normalize(r)}"
         all.push(path.clone())

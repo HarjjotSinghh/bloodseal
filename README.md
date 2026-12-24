@@ -108,7 +108,7 @@ about = "Switches a lamp on and off"
 People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.24.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.25.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.
