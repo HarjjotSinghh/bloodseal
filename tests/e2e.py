@@ -1488,6 +1488,129 @@ def install(root):
     assert os.listdir(app / "Contents") and os.listdir(apps) == ["Tiny Tool.app"]
 
 
+@contextmanager
+def own_trash(root):
+    """A disk of the test's own. What is thrown away there never gets into the Trash of whoever runs this."""
+    disk = root / "disk"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "60m", "-fs", "APFS", "-volname", "bloodseal test", root / "disk.dmg")
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", disk, root / "disk.dmg")
+    try:
+        yield disk.resolve()
+    finally:
+        close_disk(disk)
+
+
+def uninstall(root):
+    """`bloodseal uninstall` moves the app that `install` put there to the Trash, with its links and nothing else."""
+    folder = project(root, 'command = "tiny"\n')
+    waits = root / "waits"
+    (root / "waits.c").write_text("#include <unistd.h>\nint main(void) { pause(); return 0; }\n")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "waits.c", "-o", waits)
+    with own_trash(root) as disk:
+        home, apps = disk / "home", disk / "My [Apps]"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        own.mkdir(parents=True)
+        env = {**ENV, "HOME": str(home), "PATH": f"/usr/bin:/bin:{own}"}
+
+        def seal(command, *more, code=0):
+            return run(SEAL, command, *more, "--to", apps, folder, code=code, env=env)
+        app, gone = apps / "Tiny Tool.app", trash / "Tiny Tool.app"
+        assert f"there is no Tiny Tool.app in {apps}" in seal("uninstall", code=1)
+        seal("install", "--binary", waits)
+        (own / "again").symlink_to(app / "Contents/Resources/bin/tiny")
+        (own / "other").symlink_to("/nowhere/at/all")
+        shutil.copytree(app, apps / "Other.app")
+        library = home / "Library"
+        saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool"]
+        saved[0].parent.mkdir(parents=True)
+        saved[0].write_text("x")
+        saved[1].mkdir(parents=True)
+
+        # An app that is open stays, and so does all that belongs to it. A helper counts too.
+        helper = app / "Contents/Resources/helper"
+        shutil.copy(app / "Contents/MacOS/tiny-tool", helper)
+        for program in (app / "Contents/MacOS/tiny-tool", helper):
+            opened = subprocess.Popen([program])
+            try:
+                time.sleep(0.5)
+                said = seal("uninstall", code=1)
+                assert f"Tiny Tool is still running (process {opened.pid})" in said and "bloodseal uninstall again" in said, said
+            finally:
+                opened.kill()
+                opened.wait()
+        # So does an app that isn't this one, or that something else made.
+        info = app / "Contents/Info.plist"
+        plain = info.read_bytes()
+        for change, why in (({"CFBundleIdentifier": "com.someone.else"}, "is a different app (com.someone.else)"), ({"BloodsealMadeFrom": None}, "was not built by bloodseal")):
+            info.write_bytes(plistlib.dumps({k: v for k, v in {**plistlib.loads(plain), **change}.items() if v is not None}))
+            assert why in seal("uninstall", code=1)
+        info.write_bytes(plain)
+        apps.chmod(0o555)
+        try:
+            assert f"you can't change {apps}" in seal("uninstall", code=1)
+        finally:
+            apps.chmod(0o755)
+        assert "--to is empty" in run(SEAL, "uninstall", "--to", "", folder, code=1, env=env)
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "dist", folder, code=1, env=env)
+        (disk / "built").symlink_to(folder / "dist")
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", disk / "built", folder, code=1, env=env)
+        assert app.is_dir() and sorted(os.listdir(own)) == ["again", "other", "tiny"]
+
+        said = seal("uninstall")
+        assert f"Moved {app} to the Trash\n" in said and f"Took away {own}/tiny," in said and f"Took away {own}/again," in said, said
+        assert [l.strip() for l in said.splitlines()[-2:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
+        assert os.listdir(apps) == ["Other.app"] and os.listdir(own) == ["other"]
+        assert (gone / "Contents/MacOS/tiny-tool").is_file() and (folder / "dist/Tiny Tool.app").is_dir()
+
+        # Links that stayed behind when someone dragged the app away.
+        seal("install", "--no-build")
+        shutil.rmtree(app)
+        own.chmod(0o555)
+        assert f"run: sudo rm '{own}/tiny'" in seal("uninstall")
+        own.chmod(0o755)
+        assert seal("uninstall") == f"Took away {own}/tiny, the link to its command\n"
+        app.symlink_to(folder / "dist/Tiny Tool.app")
+        assert "is a link" in seal("uninstall", code=1) and app.is_symlink()
+
+
+def tool_uninstalled(root):
+    """`uninstall` takes away the tool that `install` put there, and never another program."""
+    folder, program = tool_project(root)
+    with own_trash(root) as disk:
+        home, other, more = disk / "home", disk / "other", disk / "more"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        for place in (own, other, more):
+            place.mkdir(parents=True)
+
+        def seal(command, *path, to=None, code=0):
+            words = (["--binary", program] if command == "install" else []) + ([] if to is None else ["--to", to])
+            return run(SEAL, command, *words, folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+        assert "can't find count" in seal("uninstall", "/usr/bin", own, code=1)
+        seal("install", "/usr/bin", own)
+        seal("install", own, to=more)
+        # Neither another program nor someone's own link to the tool is what `install` put there.
+        (other / "count").write_text("mine")
+        (other / "count").chmod(0o755)
+        (home / "bin").mkdir()
+        (home / "bin/count").symlink_to(folder / "dist/count")
+        (home / "Library/Caches/com.test.tiny").mkdir(parents=True)
+        (own / "neighbor").write_text("x")
+        (disk / "built").symlink_to(folder / "dist")
+        said = seal("uninstall", folder / "dist", disk / "built", other, home / "bin", own)
+        assert f"Moved {own}/count to the Trash\n" in said and said.endswith(f"  {home}/Library/Caches/com.test.tiny\n"), said
+        assert os.listdir(own) == ["neighbor"] and (trash / "count").is_file() and (folder / "dist/count").is_file()
+        assert "can't find count" in seal("uninstall", folder / "dist", other, home / "bin", own, code=1)
+        # The folder it is in counts even when the terminal doesn't look there.
+        seal("install", "/usr/bin")
+        assert f"Moved {own}/count to the Trash" in seal("uninstall", "/usr/bin")
+
+        assert "is another program" in seal("uninstall", own, to=other, code=1) and (other / "count").read_text() == "mine"
+        assert "is a link" in seal("uninstall", own, to=home / "bin", code=1)
+        assert "is where the tool was built" in seal("uninstall", own, to=folder / "dist", code=1)
+        assert "there is no count in" in seal("uninstall", own, to=own, code=1)
+        assert f"Moved {more}/count to the Trash" in seal("uninstall", own, to=more) and os.listdir(more) == []
+
+
 def counted_builds(root):
     """build = "git" numbers the build after the commits, and never guesses."""
     folder = project(root, 'build = "git"\n')
@@ -4409,7 +4532,7 @@ def inspects_downloads(root):
 
 
 CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
+         disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 
