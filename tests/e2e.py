@@ -2808,6 +2808,89 @@ int main(int n, char **said) {{ printf("{says} [%s]\\n", n > 1 ? said[1] : ""); 
             child.wait(15)
 
 
+def watches_awkward_apps(root):
+    """`run --watch` copes with apps and builds that don't make it easy."""
+    folder = project(root, 'menu_bar_only = true\nbefore_build = ["./before.sh"]\n', name=f"Tiny Awkward {os.getpid()}", app_id="com.test.awkward")
+    before = folder / "before.sh"
+    before.write_text("#!/bin/sh\necho x >>made.txt\nexit 1\n")
+    before.chmod(0o755)
+    # It writes a file of the project, and nothing to its output.
+    (folder / "src/app.c").write_text("""#include <stdio.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    freopen("/dev/null", "w", stdout);
+    freopen("/dev/null", "w", stderr);
+    FILE *log = fopen(said[1], "a"); fputs("opened\\n", log); fclose(log);
+    sleep(100);
+}
+""")
+    outside = root / "outside.txt"
+    outside.write_text("one")
+    (folder / "linked.txt").symlink_to(outside)
+    (root / "elsewhere").mkdir()
+    (folder / "linked").symlink_to(root / "elsewhere")
+    fake = root / "blood"
+    fake.write_text("""#!/bin/sh
+[ "$1" = build ] || exit 0
+while [ "$1" != "-o" ]; do shift; done
+/usr/bin/clang -mmacosx-version-min=14.0 src/app.c -o "$2"
+""")
+    fake.chmod(0o755)
+    (root / "tmp").mkdir()
+    env = {**ENV, "BLOOD": str(fake), "TMPDIR": str(root / "tmp")}
+    program = folder / f"dist/Tiny Awkward {os.getpid()}.app/Contents/MacOS/tiny-awkward-{os.getpid()}"
+    said = root / "said"
+    log = folder / "log.txt"
+    with open(said, "w") as to:
+        child = subprocess.Popen([SEAL, "run", "--watch", folder, "--", log], stdout=to, stderr=to, env=env, start_new_session=True)
+
+    def until(true):
+        for _ in range(300):
+            if true():
+                return
+            assert child.poll() is None, said.read_text()
+            time.sleep(0.1)
+        raise AssertionError(said.read_text())
+
+    def built():
+        return said.read_text().count("changed, building again")
+
+    try:
+        # What a script writes before it fails is no change.
+        until(lambda: "before_build runs, did not work" in said.read_text())
+        time.sleep(1.5)
+        assert not built(), said.read_text()
+        before.write_text("#!/bin/sh\n")
+
+        # The app's own file opens it again only a few times. No old copy stays.
+        until(lambda: "log.txt changes after each build" in said.read_text())
+        time.sleep(1.5)
+        assert log.read_text() == "opened\n" * 3 and built() == 3, said.read_text()
+        assert len(running(program)) == 1
+
+        # An editor's copies and what is in a linked folder don't count. A linked file does.
+        (folder / "src/app.c~").write_text("old")
+        (folder / "src/#app.c#").write_text("old")
+        (root / "elsewhere/new.txt").write_text("new")
+        time.sleep(1.5)
+        assert built() == 3, said.read_text()
+        outside.write_text("two")
+        until(lambda: "linked.txt changed" in said.read_text())
+        until(lambda: log.read_text() == "opened\n" * 4)
+
+        # A request to end that reaches every process at once.
+        os.killpg(child.pid, signal.SIGTERM)
+        started = time.time()
+        assert child.wait(15) == 0 and time.time() - started < 8, said.read_text()
+        assert not running(program)
+        assert "did not quit" not in said.read_text() and "Terminated" not in said.read_text(), said.read_text()
+        assert not leftovers(root / "tmp")
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGINT)
+            child.wait(20)
+
+
 def crashed_app(root):
     """`run` says how the app ended, and why it crashed."""
     # A new name each time: macOS writes only so many reports a day about one program.
@@ -3782,7 +3865,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
