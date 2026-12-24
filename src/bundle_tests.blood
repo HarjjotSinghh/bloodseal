@@ -33,8 +33,13 @@ test "png headers" {
 }
 
 test "libraries from outside macOS" {
-    let said = "/x/lamp:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n\t/opt/homebrew/lib/libfoo.dylib (compatibility version 1.0.0)\n\t/System/Library/Frameworks/AppKit.framework/AppKit (x)\n\t@rpath/libbar.dylib (x)\n"
-    assert outside_libraries(said) == ["/opt/homebrew/lib/libfoo.dylib", "@rpath/libbar.dylib"]
+    let version = "(compatibility version 1.0.0, current version 1.0.0"
+    let one = outside_libraries("/x/lamp:\n\t/usr/lib/libSystem.B.dylib $version)\n\t/x (new)/libfoo.dylib $version)\n\t@rpath/libbar.dylib $version, weak)\n")
+    assert [l.path.clone() for l in one] == ["/x (new)/libfoo.dylib", "@rpath/libbar.dylib"]
+    assert !one[0].optional && one[1].optional && one[0].archs.is_empty()
+    // Each processor has a list of its own.
+    let two = outside_libraries("lamp (architecture x86_64):\n\t/a.dylib $version, weak)\nlamp (architecture arm64):\n\t/a.dylib $version)\n\t/b.dylib $version)\n")
+    assert two.len() == 2 && two[0].archs == ["x86_64", "arm64"] && !two[0].optional && two[1].archs == ["arm64"]
 }
 
 test "the oldest macOS a program allows" {
@@ -74,7 +79,7 @@ test "where a program looks for libraries" {
 
 test "terminal commands" {
     for good in ["lamp", "g++", "x86_64-lamp", "7z", "a.b"] { assert is_command(good) }
-    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp"] { assert !is_command(bad) }
+    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp", "if", "test"] { assert !is_command(bad) }
     assert shell_word("/Ann's Apps") == "'/Ann'\\''s Apps'"
 }
 

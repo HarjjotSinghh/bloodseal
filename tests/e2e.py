@@ -1297,7 +1297,7 @@ int main(int count, char **words) {
     # Nowhere to put a link: the line it prints makes one.
     said = install("/usr/bin", "/bin", own)
     line = said.split("run: ")[1].strip()
-    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -sfh "), said
+    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -s "), said
     by_hand = root / "by hand"
     run("/bin/sh", "-c", line.split("&& sudo ")[1].replace("/usr/local/bin/tiny", f"'{by_hand}'"))
     assert run(by_hand, "a b", "$x", "", code=3) == "com.test.tiny|a b|$x|"
@@ -1312,20 +1312,71 @@ int main(int count, char **words) {
     (other / "again").symlink_to("../home/.local/bin/tiny")
     assert run("/bin/sh", "-c", "./again", cwd=other, code=3) == "com.test.tiny"
     assert run("./tiny", cwd=script.parent, code=3) == "com.test.tiny"
+    assert run("/bin/sh", "tiny", cwd=script.parent, code=3) == "com.test.tiny"
+    # Through a folder that is a link itself, and with a setting that makes `cd` look elsewhere.
+    (root / "deep/er").mkdir(parents=True)
+    (root / "deep/er/tiny").symlink_to(f"../../apps/{name}.app/Contents/Resources/bin/tiny")
+    (root / "short").symlink_to("deep/er")
+    assert run("short/tiny", cwd=root, env={**ENV, "CDPATH": f"{root}:/"}, code=3) == "com.test.tiny"
+    assert run(f"apps/{name}.app/Contents/Resources/bin/tiny", cwd=root, env={**ENV, "CDPATH": f"{root}:/"}, code=3) == "com.test.tiny"
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
     # Someone else's command stays, wherever on the PATH it is.
     (other / "tiny").write_text("mine")
-    assert f"note: {other}/tiny is another command" in install(own, other)
+    assert f"note: {other}/tiny is another command" in install(other, own)
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install(own, other)
     (own / "tiny").unlink()
+    assert f"note: {other}/tiny is another command" in install(own, other)
+    assert not os.path.lexists(own / "tiny")
     (own / "tiny").symlink_to("/nowhere/at/all")
     assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
     assert os.readlink(own / "tiny") == "/nowhere/at/all" and (other / "tiny").read_text() == "mine"
 
+    # So does the command of another app with the same name. An older copy of this one gives way.
+    twin = root / f"twin/{name}.app"
+    shutil.copytree(app, twin)
+    (own / "tiny").unlink()
+    (own / "tiny").symlink_to(twin / "Contents/Resources/bin/tiny")
+    info = plistlib.loads((twin / "Contents/Info.plist").read_bytes())
+    (twin / "Contents/Info.plist").write_bytes(plistlib.dumps({**info, "CFBundleIdentifier": "com.other.tool"}))
+    assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
+    assert os.readlink(own / "tiny") == str(twin / "Contents/Resources/bin/tiny")
+    (twin / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    own.chmod(0o555)
+    said = install("/usr/bin", own)
+    assert f"run: sudo ln -sfh '" in said and said.rstrip().endswith(f" '{own}/tiny'"), said
+    own.chmod(0o755)
+    assert f"linked in {own}" in install("/usr/bin", own)
+    assert os.readlink(own / "tiny") == str(script)
+    # A link that is right already needs no password.
+    own.chmod(0o555)
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install("/usr/bin", own)
+    own.chmod(0o755)
+    # Homebrew's own folder is Homebrew's to change.
+    (other / "tiny").unlink()
+    (other / "tiny").symlink_to(twin / "Contents/Resources/bin/tiny")
+    assert f"note: typing tiny starts {twin}" in install(other, own)
+    # What is in /usr/local/bin counts, on the PATH or not.
+    settings = folder / "bloodseal.toml"
+    plain = settings.read_text()
+    for there in sorted(os.listdir("/usr/local/bin") if os.path.isdir("/usr/local/bin") else []):
+        if there.isalnum() and there.isascii():
+            settings.write_text(plain.replace('"tiny"', f'"{there}"'))
+            assert f"note: /usr/local/bin/{there} is another command" in install("/usr/bin")
+            break
+
+    # The link goes when the command gets another name.
+    settings.write_text(plain)
+    install("/usr/bin", own)
+    settings.write_text(plain.replace('"tiny"', '"tiny2"'))
+    said = install("/usr/bin", own)
+    assert f"Took away {own}/tiny:" in said and f"Type tiny2 in the terminal to start it (linked in {own})" in said, said
+    assert os.listdir(own) == ["tiny2"]
+    settings.write_text(plain)
+
     # A `bin` among the resources shares its folder, unless a file has the command's name.
     (folder / "bin").mkdir()
     (folder / "bin/helper.txt").write_text("x")
-    settings = folder / "bloodseal.toml"
     settings.write_text('resources = ["bin"]\n' + settings.read_text())
     install("/usr/bin")
     assert sorted(os.listdir(script.parent)) == ["helper.txt", "tiny"]
@@ -1333,6 +1384,100 @@ int main(int count, char **words) {
     assert "already has a file called tiny" in install("/usr/bin", code=1)
     settings.write_text(settings.read_text().replace('"tiny"', '"ti ny"'))
     assert "can't be a command" in install("/usr/bin", code=1)
+
+
+def library_search(root):
+    """Libraries are found the way macOS finds them, and only for the processors the program runs on."""
+    folder = project(root, "bundle_libraries = true\n")
+    app = folder / "dist/Tiny Tool.app"
+    (root / "one.c").write_text("int one(void) { return 1; }\n")
+    (root / "main.c").write_text("int one(void); int main(void) { return one() == 1 ? 0 : 1; }\n")
+    old, arm, intel = "-mmacosx-version-min=14.0", ("-arch", "arm64"), ("-arch", "x86_64")
+
+    def library(archs, path, *more, name="@rpath/libone.dylib"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        run("clang", old, *archs, "-dynamiclib", root / "one.c", "-install_name", name, *more, "-o", path)
+        return path
+
+    def program(name, archs, *more, main="main.c"):
+        run("clang", old, *archs, root / main, *more, "-o", root / name)
+        return root / name
+
+    def build(binary, code=0):
+        return run(SEAL, "build", "--binary", binary, folder, code=code)
+
+    # The first folder has one for another processor, which macOS passes over.
+    library(intel, root / "intel/libone.dylib")
+    right = library(arm, root / "arm (new)/libone.dylib")
+    two = program("two", arm, right, f"-Wl,-rpath,{root}/intel", f"-Wl,-rpath,{root}/arm (new)")
+    assert "warning" not in build(two)
+    run(app / "Contents/MacOS/tiny-tool")
+    assert run("/usr/bin/lipo", "-archs", app / "Contents/Frameworks/libone.dylib").strip() == "arm64"
+    # The app no longer looks in this Mac's folders, where it would find the original.
+    assert f"path {root}" not in run("/usr/bin/otool", "-l", app / "Contents/MacOS/tiny-tool")
+
+    # A program for two processors needs both, in a build and in an app that was changed later.
+    both = library((*arm, *intel), root / "both/libone.dylib")
+    wide = program("wide", (*arm, *intel), both, f"-Wl,-rpath,{root}/both")
+    build(wide)
+    shutil.copy(right, app / "Contents/Frameworks/libone.dylib")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app / "Contents/Frameworks/libone.dylib", app)
+    assert "is not for x86_64" in run(SEAL, "doctor", folder, code=1)
+    assert "is not for x86_64" in run(SEAL, "zip", "--no-build", folder, code=1)
+    shutil.copy(right, both)
+    assert "libone.dylib is not for x86_64" in build(wide, code=1)
+
+    # What a library needs on a processor that the program isn't for is no matter.
+    (root / "part.c").write_text("""#ifdef __x86_64__
+int nowhere(void); int one(void) { return nowhere(); }
+#else
+int one(void) { return 1; }
+#endif
+""")
+    library(intel, root / "nowhere.dylib", "-Done=nowhere", name="/nowhere/lib.dylib")
+    parts = root / "parts/libone.dylib"
+    parts.parent.mkdir()
+    run("clang", old, *arm, "-dynamiclib", root / "part.c", "-install_name", parts, "-o", root / "a.dylib")
+    run("clang", old, *intel, "-dynamiclib", root / "part.c", root / "nowhere.dylib", "-install_name", parts, "-o", root / "x.dylib")
+    run("/usr/bin/lipo", "-create", root / "a.dylib", root / "x.dylib", "-output", parts)
+    assert "warning" not in build(program("half", arm, parts))
+    run(app / "Contents/MacOS/tiny-tool")
+
+    # macOS's own libraries have no files. The one that may be missing is missing.
+    library(arm, root / "gone/libgone.dylib", "-Done=gone", name="@rpath/libgone.dylib")
+    (root / "z.c").write_text("""const char *zlibVersion(void); int one(void); extern int gone(void) __attribute__((weak_import));
+int main(void) { return zlibVersion() && one() && !gone ? 0 : 1; }
+""")
+    system = program("system", arm, "-lz", right, "-Wl,-weak_library," + str(root / "gone/libgone.dylib"),
+                     f"-Wl,-rpath,{root}/arm (new)", "-Wl,-rpath,/usr/lib", main="z.c")
+    run("/usr/bin/install_name_tool", "-change", "/usr/lib/libz.1.dylib", "@rpath/libz.1.dylib", system)
+    run("/usr/bin/codesign", "--force", "--sign", "-", system)
+    run(system)
+    said = build(system)
+    assert "Copied libone.dylib into" in said and "warning" not in said, said
+    run(app / "Contents/MacOS/tiny-tool")
+    assert "every library it needs is in the app" in run(SEAL, "doctor", folder)
+
+    # A folder that only the first library in a chain names counts for the last one.
+    (root / "b.c").write_text("int one(void); int b(void) { return one(); }\n")
+    (root / "a.c").write_text("int b(void); int a(void) { return b(); }\n")
+    (root / "chain.c").write_text("int a(void); int main(void) { return a() == 1 ? 0 : 1; }\n")
+    run("clang", old, *arm, "-dynamiclib", root / "b.c", right, "-install_name", root / "libb.dylib", "-o", root / "libb.dylib")
+    run("clang", old, *arm, "-dynamiclib", root / "a.c", root / "libb.dylib", "-install_name", root / "liba.dylib", f"-Wl,-rpath,{root}/arm (new)", "-o", root / "liba.dylib")
+    chain = program("chain", arm, root / "liba.dylib", main="chain.c")
+    run(chain)
+    build(chain)
+    run(app / "Contents/MacOS/tiny-tool")
+
+    # A program with little room for longer names, as Blood's are.
+    many = []
+    for i in range(8):
+        many.append(library(arm, root / f"many/liblamp{i}.dylib", f"-Done=lamp{i}", name=f"@rpath/liblamp{i}.dylib"))
+    (root / "many.c").write_text("".join(f"int lamp{i}(void); " for i in range(8)) + "int main(void) { return " + " + ".join(f"lamp{i}()" for i in range(8)) + " == 8 ? 0 : 1; }\n")
+    tight = program("tight", arm, *many, f"-Wl,-rpath,{root}/many", "-Wl,-headerpad,0", main="many.c")
+    build(tight)
+    (root / "many").rename(root / "away")
+    run(app / "Contents/MacOS/tiny-tool")
 
 
 def first_run(root):
@@ -1754,7 +1899,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, library_search, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
