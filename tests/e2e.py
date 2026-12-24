@@ -2954,7 +2954,7 @@ def no_program_here(root):
         assert "not a program that can run on a Mac" in run(SEAL, word, core, code=1)
     # A program whose entry was forgotten.
     (core / "core.blood").write_text("namespace lamp.core\n\npub fn main() -> u8 { 0 }\n")
-    assert 'add entry: "lamp.core.main" to package.blood' in run(SEAL, "doctor", core, code=1)
+    assert 'add entry: "lamp.core.main" to package.blood; if not, run bloodseal in a folder' in run(SEAL, "doctor", core, code=1)
 
     said = run(SEAL, "init", "--tool", command)
     text = (command / "bloodseal.toml").read_text()
