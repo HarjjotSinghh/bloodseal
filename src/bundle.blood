@@ -245,7 +245,7 @@ pub fn compiler_path() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem 
 
 priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let entry = if c.entry.is_empty() { p.manifest.entry.clone() } else { c.entry.clone() }
-    if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
+    if entry.is_empty() { fail no_program(p) }
     let blood = compiler_path()?
     let have = own_version(blood)?
     let release = release_settings(p, have)?

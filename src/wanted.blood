@@ -82,7 +82,7 @@ pub fn wanted(p: Project) -> Wanted needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// The text of every source file that is the app's own.
-priv fn own_code(p: Project) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+pub fn own_code(p: Project) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     let args: Vec<str> = [p.folder.clone(), "-mindepth", "1", "-type", "d", "(", "-name", ".*", "-o", "-name", "dist", "-o", "-name", "out", "-o", "-name", "node_modules", ")", "-prune", "-o", "-type", "f", "-name", "*.blood", "!", "-name", "*_tests.blood", "-print"]
     let files: Vec<str> = []
     let others: Vec<str> = []

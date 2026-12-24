@@ -15,7 +15,9 @@ pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem
     let path = "$whole/package.blood"
     if !is_there(path)? {
         let above = nearest_with("package.blood", whole)?
-        fail Problem { message: "no package.blood in $whole", fix: if above is .Some(at) { "the app's folder is $at: run bloodseal there, or name that folder" } else { "run bloodseal in the folder of a Blood app, or name that folder" } }
+        // The top folder of a project often has none. Any other folder, such as someone's home, may be large.
+        let there = if is_there("$whole/workspace.blood")? || is_there("$whole/.git")? { go_to_program(folders_with_programs(whole)) } else { "" }
+        fail Problem { message: "no package.blood in $whole", fix: if above is .Some(at) { "the app's folder is $at: run bloodseal there, or name that folder" } else if !there.is_empty() { there } else { "run bloodseal in the folder of a Blood app, or name that folder" } }
     }
     let text = read_text(path)?
     Project { top: nearest_with("workspace.blood", whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
