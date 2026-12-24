@@ -13,6 +13,8 @@
 
 Fixed:
 
+- An app with packages builds on a machine that doesn't have them yet, such as GitHub's or a fresh clone. bloodseal runs `blood pkg fetch` first.
+- When `package.blood` names no Blood release, the GitHub Action, `bloodseal github` and `bloodseal doctor` read it from `package.lock`.
 - An old app with locked files in it is replaced with nothing left behind. When the app itself is locked in Finder, bloodseal says so before it builds.
 - When only the capitals in `name` change, the app on disk gets the new spelling too.
 - `bloodseal github` leaves the Homebrew cask out when the settings aren't enough for one, and says what is missing. So does `bloodseal doctor`.

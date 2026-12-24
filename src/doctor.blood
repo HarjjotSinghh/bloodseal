@@ -60,7 +60,9 @@ priv fn look_at_compiler(mut all: Vec<Finding>, p: Project) needs { std.sys.Env,
     } }
     let have = version_in(ran.out)
     let want = pinned_version(p)?
+    let locked = locked_version(p)?
     if !ran.ok || have.is_empty() { bad(mut all, "$blood did not say which version it is", "check that BLOOD names the Blood compiler") }
+    else if want.is_empty() && !locked.is_empty() && locked != have { bad(mut all, "the app's packages are for Blood $locked and this is Blood $have", "install Blood $locked, or run blood pkg update and test the app") }
     else if want.is_empty() { note(mut all, "Blood $have, but the app doesn't say which version it needs", "add toolchain: \"$have\" to package.blood; Blood changes between releases") }
     else if want != have { bad(mut all, "the app needs Blood $want and this is Blood $have", "install Blood $want, or change toolchain after testing with $have") }
     else { good(mut all, "Blood $have, the version the app asks for") }

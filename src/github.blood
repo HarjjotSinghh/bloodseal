@@ -66,6 +66,7 @@ pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails {
     let path = "$top/.github/workflows/release.yml"
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal github again" } }
     let blood = pinned_version(p)?
+    if blood.is_empty() { blood = locked_version(p)? }
     if blood.is_empty() { fail Problem { message: "package.blood doesn't say which Blood release the app is for", fix: "add a line such as toolchain: \"0.0.22\" to it" } }
     let text = release_workflow(Release {
         folder,

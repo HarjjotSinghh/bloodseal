@@ -1,0 +1,16 @@
+/// Tests for reading the app's lock file.
+namespace bloodseal
+
+test "the Blood release the packages came with" {
+    let blood = "    url: \"https://github.com/anomalyco/blood.git\"\n"
+    let other = "    url: \"https://github.com/someone/else.git\"\n"
+    let v19 = "    ref: \"refs/tags/v0.0.19\"\n"
+    let v22 = "    ref: \"refs/tags/v0.0.22\"\n"
+    let dep = "LockedDep {\n"
+    assert version_locked_in("$dep$blood$v19") == "0.0.19"
+    assert version_locked_in("$dep$other$v22$dep$blood$dep$blood$v19") == "0.0.19"
+    assert version_locked_in("$dep$blood$v19$dep$blood$v19") == "0.0.19"
+    assert version_locked_in("$dep$blood$v19$dep$blood$v22").is_empty()
+    assert version_locked_in("$dep$blood$dep$v22").is_empty()
+    assert version_locked_in("Lock {\n  deps: []\n}\n").is_empty()
+}

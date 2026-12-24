@@ -47,7 +47,7 @@ The `.dmg` is named after the version in `package.blood`, so change that before 
 | `certificate` | none | A `.p12` file in base64. |
 | `certificate-password` | none | The password of that file. |
 | `sign` | none | Which certificate to use, like `--sign`. Only needed when the `.p12` file holds more than one. `"-"` makes an ad hoc signature. |
-| `blood` | from `package.blood` | The Blood release to build with. |
+| `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). |
 
 It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.

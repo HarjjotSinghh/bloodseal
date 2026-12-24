@@ -100,3 +100,27 @@ pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } 
     let path = "${p.top}/workspace.blood"
     if is_there(path)? { parse_manifest(read_text(path)?).toolchain.clone() } else { "" }
 }
+
+/// The compiler version whose packages this app uses, from its `package.lock`, or "".
+pub fn locked_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let path = "${p.top}/package.lock"
+    if is_there(path)? { version_locked_in(read_text(path)?) } else { "" }
+}
+
+/// Blood's own packages carry the tag of the release they came with, and no other release takes them.
+pub fn version_locked_in(lock: str) -> str {
+    let bloods = false
+    let found = ""
+    for line in lock.split("\n") {
+        let text = line.trim()
+        if text == "LockedDep {" { bloods = false }
+        if text == "url: \"https://github.com/anomalyco/blood.git\"" { bloods = true }
+        if !bloods { continue }
+        let tag = text.strip_prefix("ref: \"refs/tags/v") ?? ""
+        let version = tag.strip_suffix("\"") ?? ""
+        if version.is_empty() || version == found { continue }
+        if !found.is_empty() { return "" }
+        found = version
+    }
+    found
+}

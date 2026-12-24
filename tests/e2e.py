@@ -416,9 +416,77 @@ def action_finds_the_blood_version(root):
         said = run(script, env=env, code=1)
         assert "/v0.0.22/" in said, text + said
     package.write_text("Package { " + fields + " }\n")
-    assert "names no Blood release" in run(script, env=env, code=1)
+    assert "names one Blood release" in run(script, env=env, code=1)
+    # Then the packages say it. In a workspace the lock file is at the top.
+    (folder / "package.lock").write_text(LOCK)
+    assert "/v0.0.20/" in run(script, env=env, code=1)
+    (folder / "package.lock").write_text(LOCK.replace("v9.9.9", "v0.0.21").replace("someone/else", "anomalyco/blood"))
+    assert "names one Blood release" in run(script, env=env, code=1)
+    (folder / "package.lock").unlink()
+    workspace.write_text('Workspace {\n    members: ["tiny app"]\n}\n')
+    (root / "package.lock").write_text(LOCK)
+    assert "/v0.0.20/" in run(script, env=env, code=1)
     workspace.write_text('Workspace {\n    members: ["tiny app"]\n    toolchain: "0.0.21"\n}\n')
     assert "/v0.0.21/" in run(script, env=env, code=1)
+
+
+LOCK = """Lock {
+  deps: [
+    LockedDep {
+      name: "abi"
+      url: "https://github.com/anomalyco/blood.git"
+    }
+    LockedDep {
+      name: "other"
+      url: "https://github.com/someone/else.git"
+      ref: "refs/tags/v9.9.9"
+    }
+    LockedDep {
+      name: "toml"
+      url: "https://github.com/anomalyco/blood.git"
+      ref: "refs/tags/v0.0.20"
+    }
+  ]
+}
+"""
+
+
+def packages(root):
+    """An app that was just cloned has no packages yet, and `blood build` doesn't get them."""
+    folder = project(root)
+    fake = root / "blood"
+    fake.write_text(f"""#!/bin/sh
+echo "$PWD: $*" >>"{root}/asked"
+case "$1 $2" in
+    "pkg fetch") [ ! -e "{root}/offline" ] || {{ echo "pkg: no network" >&2; exit 1; }}; touch "{root}/fetched" ;;
+    build*) [ -e "{root}/fetched" ] || {{ echo "error: run blood pkg fetch" >&2; exit 1; }}
+        while [ "$1" != -o ]; do shift; done; cp "{ready_program()}" "$2" ;;
+    --version*) echo "blood 0.0.22" ;;
+esac
+""")
+    fake.chmod(0o755)
+    env = {**ENV, "BLOOD": str(fake)}
+    (folder / "package.lock").write_text(LOCK)
+
+    (root / "offline").touch()
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "blood pkg fetch could not get its packages: pkg: no network" in said and "try again if the download failed" in said, said
+    (root / "offline").unlink()
+    assert "Built " in run(SEAL, "build", folder, env=env)
+    # Packages that are here already are enough, network or not.
+    (root / "offline").touch()
+    said = run(SEAL, "build", folder, env=env)
+    assert "Built " in said and "no network" not in said, said
+    assert all(line.startswith(f"{folder}: ") for line in (root / "asked").read_text().splitlines() if "pkg" in line or ": build" in line)
+
+    # Without a toolchain line, the lock says which release the packages go with.
+    package = folder / "package.blood"
+    package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
+    said = run(SEAL, "doctor", folder, env=env, code=1)
+    assert "the app's packages are for Blood 0.0.20 and this is Blood 0.0.22" in said, said
+    run("/usr/bin/git", "init", "-q", folder)
+    run(SEAL, "github", folder, env=env)
+    assert "blood: '0.0.20'" in (folder / ".github/workflows/release.yml").read_text()
 
 
 def signing(root):
@@ -1212,9 +1280,13 @@ def quiet_copies(root):
     folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet")
     (root / "quiet.c").write_text("""#include <stdio.h>
 #include <unistd.h>
-int main(void) { freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", stderr); sleep(40); return 0; }
+int main(void) {
+    freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", stderr);
+    char path[2000]; snprintf(path, sizeof path, "%s/quiet-%d", ROOT, getpid()); fclose(fopen(path, "w"));
+    sleep(60); return 0;
+}
 """)
-    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "quiet.c", "-o", root / "quiet")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", f'-DROOT="{root}"', root / "quiet.c", "-o", root / "quiet")
     run(SEAL, "build", "--binary", root / "quiet", folder)
     app = folder / "dist/Tiny Quiet.app"
     program = app / "Contents/MacOS/tiny-quiet"
@@ -1236,7 +1308,8 @@ int main(void) { freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", st
         run("/usr/bin/open", "-n", app)
         assert until(lambda: len(running(program)) == 2, 20)
         assert scripts()
-        time.sleep(1)  # Until both have sent their output away; before that, run can tell which is its own.
+        # Before both have sent their output away, run can tell which is its own.
+        assert until(lambda: len(list(root.glob("quiet-*"))) == 2, 20)
         os.killpg(child.pid, signal.SIGINT)
         child.wait(10)
         assert until(lambda: not scripts(), 15), "still looking for the app"
@@ -1408,7 +1481,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

@@ -14,7 +14,7 @@ inputs:
   sign:
     description: Which certificate to use, like --sign on the command line. Only needed when the .p12 file holds more than one, or to ask for an ad hoc signature with "-".
   blood:
-    description: The Blood release to build with, such as 0.0.22. The default is the one package.blood names.
+    description: The Blood release to build with, such as 0.0.22. The default is the one package.blood names, or the one package.lock has packages from.
   cask:
     description: Set to true to also write a cask, the file Homebrew installs the app from.
     default: "false"

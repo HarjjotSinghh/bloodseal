@@ -263,11 +263,19 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
     let blood = compiler_path()?
     say("Building ${entry} with Blood")
+    // `blood build` doesn't get missing packages, so an app just cloned would never build. This is
+    // quick when they are here. A failure only counts when the build can't do without them.
+    let missing = ""
+    if is_there("${p.top}/package.lock")? {
+        let got = ask(blood, ["pkg", "fetch"], p.folder) catch { e => fail no_compiler(e) }
+        if !got.ok { missing = got.err.trim() }
+    }
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
     let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
         let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
+        if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
         fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" }
     }
 }
