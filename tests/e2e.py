@@ -2712,6 +2712,102 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def watches_the_files(root):
+    """`run --watch` builds and opens the app again after a change."""
+    # A new name each time: macOS writes only so many reports a day about one program.
+    folder = project(root, 'menu_bar_only = true\nresources = ["out/words.txt"]\nbefore_build = ["./before.sh"]\n', name=f"Tiny Watch {os.getpid()}", app_id="com.test.watch")
+    (folder / "out").mkdir()
+    (folder / "out/words.txt").write_text("one")
+    # It makes a new file each time, which must not count as a change.
+    (folder / "before.sh").write_text("#!/bin/sh\ndate +%s%N >made.txt\n")
+    (folder / "before.sh").chmod(0o755)
+    fake = root / "blood"
+    fake.write_text("""#!/bin/sh
+[ "$1" = build ] || exit 0
+echo built >>"$ROOT/builds"
+while [ "$1" != "-o" ]; do shift; done
+/usr/bin/clang -mmacosx-version-min=14.0 src/app.c -o "$2" || exit 1
+if [ -e "$ROOT/slow" ]; then rm "$ROOT/slow"; touch "$ROOT/compiled"; sleep 2; fi
+""")
+    fake.chmod(0o755)
+    env = {**ENV, "BLOOD": str(fake), "ROOT": str(root)}
+    program = folder / f"dist/Tiny Watch {os.getpid()}.app/Contents/MacOS/tiny-watch-{os.getpid()}"
+
+    def write(says, then):
+        (folder / "src/app.c").write_text(f"""#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(int n, char **said) {{ printf("{says} [%s]\\n", n > 1 ? said[1] : ""); fflush(stdout); {then} }}
+""")
+
+    for words in (["--no-build"], ["--binary", ready_program()]):
+        assert "can't be used with " + words[0] in run(SEAL, "run", "--watch", *words, folder, code=1)
+    write("first", "sleep(100); return 0;")
+    said = root / "said"
+    with open(said, "w") as to:
+        child = subprocess.Popen([SEAL, "run", "--watch", folder, "--", "a word"], stdout=to, stderr=to, env=env, start_new_session=True)
+
+    def until(text, times=1):
+        for _ in range(300):
+            if said.read_text().count(text) >= times:
+                return
+            assert child.poll() is None, said.read_text()
+            time.sleep(0.1)
+        raise AssertionError(f"no {text!r} in: {said.read_text()}")
+
+    try:
+        until("first [a word]")
+        until("Watching for changes")
+        time.sleep(1.5)
+        assert (root / "builds").read_text() == "built\n"
+        old = running(program)
+        assert len(old) == 1
+
+        # A build that fails leaves the open copy alone.
+        write("second", "oops")
+        until("src/app.c changed, building again")
+        until("The last copy that did build stays open")
+        assert running(program) == old
+        write("second", "sleep(100); return 0;")
+        until("second [a word]")
+        assert len(running(program)) == 1 and running(program) != old
+
+        # So do wrong settings.
+        settings = (folder / "bloodseal.toml").read_text()
+        (folder / "bloodseal.toml").write_text(settings + "nonsense = 1\n")
+        until("stays open", 2)
+        (folder / "bloodseal.toml").write_text(settings)
+        until("second [a word]", 2)
+
+        # A resource counts wherever it is. What is saved during a build counts too.
+        (root / "slow").touch()
+        (folder / "out/words.txt").write_text("another")
+        until("out/words.txt changed")
+        while not (root / "compiled").exists():
+            time.sleep(0.05)
+        write("third", "return 3;")
+        until("third [a word]")
+        # An app that ends with an error waits for the next change.
+        until("quit with exit code 3")
+        until("Waiting for changes.", 1)
+        assert not running(program)
+        write("fourth", "sleep(100); return 0;")
+        until("fourth [a word]")
+        time.sleep(1.5)
+        assert (root / "builds").read_text().count("built") == 7, said.read_text()
+        os.killpg(child.pid, signal.SIGINT)
+        assert child.wait(15) == 0, said.read_text()
+        assert not running(program)
+
+        # When the app quits by itself, there is nothing left to watch.
+        write("fifth", "sleep(1); return 0;")
+        assert "fifth []" in run(SEAL, "run", "--watch", folder, env=env)
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGINT)
+            child.wait(15)
+
+
 def crashed_app(root):
     """`run` says how the app ended, and why it crashed."""
     # A new name each time: macOS writes only so many reports a day about one program.
@@ -3686,7 +3782,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
