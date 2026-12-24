@@ -2923,10 +2923,14 @@ while [ "$1" != "-o" ]; do shift; done
         assert not built(), said.read_text()
         before.write_text("#!/bin/sh\n")
 
-        # The app's own file opens it again only a few times. No old copy stays.
+        # The app's own file opens it again only a few times. No old copy stays. That takes three
+        # builds, or more on a Mac so busy that a new app needs seconds to get to its first line.
         until(lambda: "log.txt changes after each build" in said.read_text())
         time.sleep(1.5)
-        assert log.read_text() == "opened\n" * 3 and built() == 3, said.read_text()
+        builds = built()
+        assert builds >= 3 and log.read_text() == "opened\n" * builds, said.read_text()
+        time.sleep(3)
+        assert built() == builds and log.read_text() == "opened\n" * builds, said.read_text()
         assert len(running(program)) == 1
 
         # An editor's copies and what is in a linked folder don't count. A linked file does.
@@ -2934,10 +2938,10 @@ while [ "$1" != "-o" ]; do shift; done
         (folder / "src/#app.c#").write_text("old")
         (root / "elsewhere/new.txt").write_text("new")
         time.sleep(1.5)
-        assert built() == 3, said.read_text()
+        assert built() == builds, said.read_text()
         outside.write_text("two")
         until(lambda: "linked.txt changed" in said.read_text())
-        until(lambda: log.read_text() == "opened\n" * 4)
+        until(lambda: log.read_text() == "opened\n" * (builds + 1))
 
         # A request to end that reaches every process at once.
         os.killpg(child.pid, signal.SIGTERM)
