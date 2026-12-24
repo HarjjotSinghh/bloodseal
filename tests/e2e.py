@@ -3760,7 +3760,10 @@ def release_workflow(root):
     path.write_text("name: Release\n")
     said = run(SEAL, "github", folder, code=1)
     assert "bloodseal didn't write it" in said and "docs/github.md#a-workflow-of-your-own" in said and path.read_text() == "name: Release\n", said
-    path.unlink()
+    # GitHub also runs a file with the longer ending, so a second one would release everything twice.
+    longer = path.rename(path.with_suffix(".yaml"))
+    assert "release.yaml is already there, and bloodseal didn't write it" in run(SEAL, "github", folder, code=1) and not path.exists()
+    longer.unlink()
     assert "package.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)
     (top / "workspace.blood").write_text("Workspace {}\n")
     assert "workspace.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)

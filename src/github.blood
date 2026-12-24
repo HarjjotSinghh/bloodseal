@@ -118,6 +118,9 @@ pub fn write_workflow(p: Project, c: Config, tap: str) -> str needs { std.sys.Fs
     if folder.starts_with("/") { folder = folder.strip_prefix("/") ?? "" }
     if folder.contains("\n") || folder.contains("$${{") { fail Problem { message: "GitHub can't use a folder with this name: $folder", fix: "rename it" } }
     let path = "$top/.github/workflows/release.yml"
+    // GitHub runs files with either ending, and two would make the same release.
+    let other = "$top/.github/workflows/release.yaml"
+    if !is_there(path)? && is_there(other)? { path = other }
     if is_there(path)? {
         // Projects that already release for other systems have one, and it does more than bloodseal's would.
         if !read_text(path)?.contains(WRITTEN_BY) { fail Problem { message: "$path is already there, and bloodseal didn't write it", fix: "add the ${noun(c)} to it with the steps in https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#a-workflow-of-your-own" } }
