@@ -262,6 +262,8 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             let app = made_in(out_folder(p, "")?, c)
             if no_build {
                 if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build" } }
+                // Before 0.29 an accented letter became a hyphen in the program's name. Ctrl-C needs that name.
+                if !c.tool && (bundle_text(app, "CFBundleExecutable")? ?? "") != program_name(c) { fail Problem { message: "the program in $app has another name than a build gives it now", fix: "leave out --no-build" } }
                 // Not on the program's own output, which may go to a file.
                 if older_than_code(p, c, app)? is .Some(fault) { std.sys.Stdio.eprintln("note: ${fault.message}\n  fix: ${fault.fix}") }
             }
