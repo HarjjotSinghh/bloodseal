@@ -153,6 +153,7 @@ priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let signer = find_signer(m.sign, c)?
     let app = "${out_folder(p, "")?}/${c.name}.app"
     if !m.no_build { let _ = build_any(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })? }
+    else if is_there(app)? { if older_than_code(p, c, app)? is .Some(fault) { say_note(fault) } }
     Made { project: p, config: c, signer, app }
 }
 
@@ -258,6 +259,8 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             let app = made_in(out_folder(p, "")?, c)
             if no_build {
                 if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build" } }
+                // Not on the program's own output, which may go to a file.
+                if older_than_code(p, c, app)? is .Some(fault) { std.sys.Stdio.eprintln("note: ${fault.message}\n  fix: ${fault.fix}") }
             }
             else {
                 let signer = find_signer(sign, c)?

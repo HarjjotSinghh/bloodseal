@@ -6,3 +6,19 @@ pub fn say_note(fault: Problem) needs { std.sys.Stdio } {
     say("note: ${fault.message}")
     say("  fix: ${fault.fix}")
 }
+
+/// The first code file it finds in the folder `$2` that is newer than `$3`, going by the time that
+/// `$1` compares with. It passes over the same folders as `run --watch`.
+priv const NEWER: str = r#"
+/usr/bin/find "$2" -mindepth 1 \( -name '.*' -o -type d \( -name dist -o -name out -o -name node_modules \) \) -prune -o -type f \( -name '*.blood' -o -name package.lock \) "$1" "$3" -print -quit
+"#
+
+/// What to say when code of the project changed after the build `made`, or `None`.
+pub fn older_than_code(p: Project, c: Config, made: str) -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    // An app's folder for the program is made just before the compiler reads the code, and a change
+    // during the build counts too. A tool is one file, from the end of its build.
+    let args: Vec<str> = if c.tool { ["-newer", p.top.clone(), made.clone()] } else { ["-newermB", p.top.clone(), "$made/Contents/MacOS"] }
+    let found = ask("/bin/sh", ["-c", NEWER.clone(), "bloodseal", args[0].clone(), args[1].clone(), args[2].clone()], "")?.out.trim().clone()
+    if found.is_empty() { return .None }
+    .Some(Problem { message: "${told([found], p)} is newer than this build, which --no-build leaves as it is", fix: "leave out --no-build to build it again" })
+}
