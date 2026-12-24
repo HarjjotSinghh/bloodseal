@@ -3948,9 +3948,130 @@ pub fn main() -> u8 {
         assert left == "off: done\nstate: State.Off\n", f"the test app may still open at login: {left}"
 
 
+def inspects_downloads(root):
+    """What someone on another Mac will meet, told from the finished file alone."""
+    temp = Path(run("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").strip())
+    def nothing_left():
+        assert not list(temp.glob("bloodseal-inspect.*")), "the folder to work in is still there"
+        assert "/bloodseal-inspect." not in run("/usr/bin/hdiutil", "info"), "a disk is still open"
+    def look(file, code=0):
+        said = run(SEAL, "inspect", file, code=code)
+        nothing_left()
+        return said
+    def state(file):
+        return file.stat().st_mtime_ns, file.read_bytes(), run("/usr/bin/xattr", "-l", file), sorted(os.listdir(file.parent))
+
+    # A program that leaves a mark when it runs.
+    ran = root / "ran"
+    (root / "mark.c").write_text(f'#include <stdio.h>\nint main(void) {{ fclose(fopen("{ran}", "w")); return 0; }}\n')
+    old = "-mmacosx-version-min=14.0"
+    run("/usr/bin/clang", old, "-arch", "arm64", "-arch", "x86_64", root / "mark.c", "-o", root / "mark")
+    folder = project(root)
+    run(SEAL, "dmg", "--binary", root / "mark", folder)
+    dist = folder / "dist"
+    dmg = next(dist.glob("*.dmg"))
+    before = state(dmg)
+    said = look(dmg)
+    assert state(dmg) == before, "the .dmg or its folder has changed"
+    for line in ("ok       Tiny Tool 1.2.0, com.test.tiny\n", "and later\n", "ok       runs on Macs with Apple silicon and with Intel\n",
+                 "ok       every library it needs", "ok       the signature is whole: ad hoc", "note     macOS blocks the first open", "Open Anyway",
+                 f"ok       the checksum in {dmg.name}.sha256 fits\n", " to download, and the app takes ", "\n\nNo problems found.\n"):
+        assert line in said, (line, said)
+    # It needs no project, and a name without a folder will do.
+    assert run(SEAL, "inspect", dmg.name, cwd=dist) == said
+
+    # Stopped at any moment, it closes the disk.
+    for wait in (0.05, 0.2, 0.4, 0.7, 1.0, 1.4):
+        started = subprocess.Popen([SEAL, "inspect", dmg], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        time.sleep(wait)
+        try:
+            os.killpg(started.pid, signal.SIGINT)
+        except (ProcessLookupError, PermissionError):
+            pass
+        said = started.communicate(timeout=60)[0]
+        assert started.returncode in (0, 130, -signal.SIGINT) and "failed" not in said, (wait, started.returncode, said)
+        nothing_left()
+
+    (dist / f"{dmg.name}.sha256").write_text("0" * 64 + f"  {dmg.name}\n")
+    said = look(dmg, code=1)
+    assert f"problem  {dmg.name}.sha256 doesn't fit" in said and "\n1 problem found.\n" in said, said
+
+    # A .zip, and an app that someone changed after it was signed.
+    run(SEAL, "zip", "--no-build", folder)
+    before = state(next(dist.glob("*.zip")))
+    assert "Tiny Tool 1.2.0" in look(next(dist.glob("*.zip"))) and state(next(dist.glob("*.zip"))) == before
+    app = root / "Changed.app"
+    shutil.copytree(next(dist.glob("*.app")), app)
+    assert "ok       the app takes " in look(app)
+    (app / "Contents/Resources/more.txt").write_text("hi")
+    said = look(app, code=1)
+    assert "problem  the signature is broken" in said and "Contents/Resources/more.txt" in said and "Open Anyway" not in said, said
+
+    # The half for Apple silicon always asks for macOS 11, which is no news for the other half.
+    (app / "Contents/Resources/more.txt").unlink()
+    program = next((app / "Contents/MacOS").iterdir())
+    run("/usr/bin/clang", "-mmacosx-version-min=10.15", "-arch", "arm64", "-arch", "x86_64", root / "mark.c", "-o", program)
+    run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.15", app / "Contents/Info.plist")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "ok       for macOS 10.15 and later" in look(app)
+    run("/usr/bin/clang", "-mmacosx-version-min=26.0", root / "mark.c", "-o", program)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
+
+    # A library that only this Mac has.
+    (root / "lib.c").write_text("int f(void) { return 0; }\n")
+    (root / "main.c").write_text("int f(void); int main(void) { return f(); }\n")
+    run("/usr/bin/clang", old, "-dynamiclib", root / "lib.c", "-install_name", root / "libf.dylib", "-o", root / "libf.dylib")
+    run("/usr/bin/clang", old, root / "main.c", root / "libf.dylib", "-o", root / "linked")
+    said = look(root / "linked", code=1)
+    assert "ok       linked, a program for the terminal" in said and f"problem  it needs {root / 'libf.dylib'}, which other Macs won't have" in said, said
+
+    # Archives with a program for the terminal.
+    pack = root / "pack"
+    pack.mkdir()
+    shutil.copy(root / "mark", pack / "count")
+    run("/usr/bin/tar", "-czf", root / "bare.tar.gz", "-C", pack, ".")
+    said = look(root / "bare.tar.gz")
+    assert "count, a program for the terminal" in said and "ok       the half for Apple silicon is signed ad hoc" in said and "xattr -d com.apple.quarantine count" in said and "note     no license goes along" in said, said
+    (pack / "LICENSE").write_text("Do as you like.\n")
+    (pack / "more").mkdir()
+    shutil.copy(root / "mark", pack / "more/other")
+    run("/usr/bin/tar", "-czf", root / "two.tgz", "-C", pack, ".")
+    said = look(root / "two.tgz")
+    assert "two.tgz holds 2 programs and libraries; this is about count" in said and "its license goes along, in LICENSE" in said, said
+    run("/usr/bin/codesign", "--remove-signature", pack / "count")
+    assert "problem  the tool is not signed" in look(pack / "count", code=1)
+
+    # Files that nobody can open, or that nobody should.
+    def refused(file, *words):
+        said = look(file, code=1)
+        assert all(word in said for word in words) and "fix: " in said and "ok  " not in said, said
+    for whole in (dmg, next(dist.glob("*.zip")), root / "two.tgz"):
+        cut = root / f"cut{whole.suffix}"
+        cut.write_bytes(whole.read_bytes()[:whole.stat().st_size // 2])
+        refused(cut, "damaged or cut short")
+    (root / "notes.txt").write_text("hi")
+    refused(root / "notes.txt", "can't look inside notes.txt")
+    refused(root / "missing.dmg", "does not exist")
+    refused(pack, "pack is a folder")
+    subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", pack, "-encryption", "-stdinpass", root / "secret.dmg"], input=b"secret", check=True, capture_output=True)
+    refused(root / "secret.dmg", "has a password")
+    run("/usr/bin/zip", "-qr", "-P", "secret", root / "secret.zip", "count", cwd=pack)
+    refused(root / "secret.zip", "has a password")
+    away = root / "away.txt"
+    for number, (name, target) in enumerate([("../../../../../../../.." + str(away), None), (str(away), None), ("link", str(root)), ("a/link", "../../..")]):
+        member = tarfile.TarInfo(name)
+        if target:
+            member.type, member.linkname = tarfile.SYMTYPE, target
+        with tarfile.open(root / f"bad{number}.tar.gz", "w:gz") as bad:
+            bad.addfile(member)
+        refused(root / f"bad{number}.tar.gz", "out of it, to " if target else "outside the folder")
+    assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
+
+
 CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 
 def main():
