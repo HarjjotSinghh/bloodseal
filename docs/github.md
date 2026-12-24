@@ -60,7 +60,7 @@ For a [command-line tool](config.md#command-line-tools), the release gets the `.
 
 ## A workflow of your own
 
-When your repository already has a `release.yml`, `bloodseal github` leaves it alone. Add a job to it that builds the Mac app and puts it into the release the other jobs make. Here that job is called `release`:
+When your repository already has a `release.yml` or `release.yaml`, `bloodseal github` leaves it alone. Add a job to it that builds the Mac app and puts it into the release the other jobs make. Here that job is called `release`:
 
 ```yaml
   mac:
@@ -81,6 +81,13 @@ When your repository already has a `release.yml`, `bloodseal github` leaves it a
 ```
 
 For a command-line tool, take `steps.seal.outputs.archive` in place of `dmg`. When the app isn't at the top of the repository, give the action its [`folder`](#settings).
+
+A few things that the file from `bloodseal github` takes care of are up to you here:
+
+- `TAG` is the tag only when a pushed tag starts the workflow. If something else starts yours, put the name of the release there.
+- Nothing compares the tag with the version of your app. The action gives you that version as `steps.seal.outputs.version`.
+- With `build = "git"` in `bloodseal.toml`, `actions/checkout` needs `fetch-depth: 0`, because the build number counts all commits.
+- With a `min_macos` of 26 or later, the job needs `runs-on: macos-26`.
 
 ## Making a release
 
