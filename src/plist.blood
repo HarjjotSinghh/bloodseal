@@ -6,8 +6,8 @@ pub fn escape_xml(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
-const PLIST_START: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
-const PLIST_END: str = "</dict>\n</plist>\n"
+pub const PLIST_START: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
+pub const PLIST_END: str = "</dict>\n</plist>\n"
 
 priv fn push_text(mut out: str, key: str, value: str) {
     out.push("    <key>${escape_xml(key)}</key>\n    <string>${escape_xml(value)}</string>\n")

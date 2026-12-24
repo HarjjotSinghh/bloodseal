@@ -15,6 +15,9 @@ inputs:
     description: Which certificate to use, like --sign on the command line. Only needed when the .p12 file holds more than one, or to ask for an ad hoc signature with "-".
   blood:
     description: The Blood release to build with, such as 0.0.22. The default is the one package.blood names.
+  cask:
+    description: Set to true to also write a cask, the file Homebrew installs the app from.
+    default: "false"
 outputs:
   dmg:
     description: The path of the .dmg.
@@ -25,6 +28,9 @@ outputs:
   app:
     description: The path of the .app.
     value: ${{ steps.pack.outputs.app }}
+  cask:
+    description: The path of the cask, if you asked for one.
+    value: ${{ steps.pack.outputs.cask }}
 runs:
   using: composite
   steps:
@@ -37,3 +43,4 @@ runs:
         CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
         SIGN: ${{ inputs.sign }}
         BLOOD_VERSION: ${{ inputs.blood }}
+        CASK: ${{ inputs.cask }}

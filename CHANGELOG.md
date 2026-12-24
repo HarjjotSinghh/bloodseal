@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- `bloodseal run` builds the app and opens it the way Finder does, with its output in your terminal. Ctrl-C stops it.
+- `bloodseal cask` writes the file that lets people install the app with Homebrew. The GitHub Action does it too, with `cask: true`. See [docs/homebrew.md](docs/homebrew.md).
+- The `.dmg` opens as a small window with large icons: your app on the left, the Applications folder on the right.
+
 ## 0.3.0
 
 - A GitHub Action that installs Blood and bloodseal, builds the `.dmg` and checks it. It can sign with a certificate from your repository's secrets. See [docs/github.md](docs/github.md).

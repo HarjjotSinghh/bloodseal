@@ -1,0 +1,51 @@
+namespace bloodseal
+
+priv const LAMP: str = "name = \"Lamp\"\nid = \"com.a.lamp\"\nabout = \"Switches a lamp on and off\"\n"
+
+test "a cask for an app on GitHub" {
+    let c = parse_config("${LAMP}homepage = \"https://github.com/a/lamp/\"\n", "1.2.0")?
+    let text = cask_text(c, "arm64\n", "abc", false)
+    assert text.starts_with("cask \"lamp\" do\n  version \"1.2.0\"\n  sha256 \"abc\"\n")
+    assert text.contains("  url \"https://github.com/a/lamp/releases/download/v#{version}/lamp-#{version}-arm64.dmg\"\n")
+    assert text.contains("  depends_on macos: :sequoia\n  depends_on arch: :arm64\n")
+    assert text.contains("  app \"Lamp.app\"\n")
+    assert text.contains("caveats")
+    assert !cask_text(c, "x86_64 arm64", "abc", true).contains("caveats")
+    assert !cask_text(c, "x86_64 arm64", "abc", true).contains("arch")
+}
+
+test "a cask for an app from anywhere else" {
+    let c = parse_config("${LAMP}homepage = \"https://a.com\"\ndownloads = \"https://a.com/get/{version}/\"\nmin_macos = \"26.1\"\n", "1.2.0")?
+    let text = cask_text(c, "arm64", "abc", false)
+    assert text.contains("  url \"https://a.com/get/#{version}/lamp-#{version}-arm64.dmg\"\n")
+    assert text.contains("  depends_on macos: :tahoe\n")
+    assert download_folder(parse_config("${LAMP}homepage = \"https://a.com\"\n", "1.2.0")?) == ""
+}
+
+test "names can't end the Ruby text they are in" {
+    assert ruby_text("a\"b\\c#{d}\ne") == "\"a\\\"b\\\\c\\#{d} e\""
+}
+
+test "web addresses" {
+    assert is_web_address("https://a.com/b?c=d&e=~f")
+    for bad in ["", "https://", "http://a.com", "https://a.com/\"", "https://a.com/a b", "https://a.com/{x}", "https://a.com/#top", "https://a.com/ü"] { assert !is_web_address(bad) }
+}
+
+test "Homebrew's names for macOS" {
+    assert homebrew_macos("15.4") == .Some("sequoia")
+    assert homebrew_macos("11.0") == .Some("")
+    assert homebrew_macos("19") is .None
+}
+
+test "what bloodseal run was given" {
+    let alone = launch_words([], [])?
+    assert alone.folder == "." && alone.args.is_empty()
+    let named = launch_words(["lamp"], [])?
+    assert named.folder == "lamp" && named.args.is_empty()
+    let handed = launch_words(["--on", "x"], ["--on", "x"])?
+    assert handed.folder == "." && handed.args.len() == 2
+    let both = launch_words(["lamp", "x"], ["x"])?
+    assert both.folder == "lamp" && both.args[0] == "x"
+    let refused = try launch_words(["lamp", "x"], [])
+    assert refused is .Err(_)
+}

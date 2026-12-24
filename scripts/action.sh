@@ -78,6 +78,7 @@ unset CERTIFICATE CERTIFICATE_PASSWORD
 
 "$seal" dmg ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
 "$seal" doctor "$APP_FOLDER"
-for name in app:Built dmg:Packed checksum:"Checksum in"; do
+if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee -a "$work/said"; fi
+for name in app:Built dmg:Packed checksum:"Checksum in" cask:Wrote; do
     echo "${name%%:*}=$(sed -n "s/^${name#*:} //p" "$work/said")" >>"${GITHUB_OUTPUT:-/dev/stdout}"
 done

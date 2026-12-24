@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.4.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -20,12 +20,24 @@ pub enum Cli {
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Build the app and open it, with its output here; Ctrl-C stops it")
+    Run {
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
+        @cli.Command(help: "Open the app that is already in dist") no_build: bool,
+        @cli.Command(positional: true, value_name: "FOLDER] [-- ARGUMENT", help: "The app's folder (default: this one), then -- and what to hand to the app") words: Vec<str>,
+    },
     @cli.Command(help: "Build the app and pack it in a .dmg to share")
     Dmg {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the .dmg (default: dist)") out: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Write the file that lets people install the .dmg with Homebrew")
+    Cask {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the .dmg is (default: dist)") out: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
     @cli.Command(help: "Look for anything that would stop the app from opening, and say how to fix it")
@@ -41,6 +53,17 @@ priv fn tell_built(b: Built, c: Config, by: Signer) needs { std.sys.Stdio } {
     if !b.outside.is_empty() { say("warning: it needs ${join(b.outside, ", ")}, which other Macs won't have") }
     let too_new = minimum_fault(b.program_min, c)
     if !too_new.is_empty() { say("warning: $too_new") }
+}
+
+/// The words after the first `--` on the command line.
+priv fn words_after_dashes() -> Vec<str> needs { std.sys.Env } {
+    let after: Vec<str> = []
+    let passed = false
+    for i in 1..65536 {
+        let word = std.sys.Env.arg(i) ?? break
+        if passed { after.push(word) } else if word == "--" { passed = true }
+    }
+    after
 }
 
 priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
@@ -59,6 +82,22 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, c, signer)
             0
         }
+        .Run { binary, sign, no_build, words } => {
+            if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
+            let asked = launch_words(words, words_after_dashes())?
+            let p = open_project(asked.folder)?
+            let c = load_config(p)?
+            let app = "${out_folder(p, "")?}/${c.name}.app"
+            if no_build {
+                if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build" } }
+            }
+            else {
+                let signer = find_signer(sign, c)?
+                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, c, signer)
+            }
+            launch(app, c, asked.args)?
+            0
+        }
         .Dmg { out, binary, sign, no_build, folder } => {
             if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
             let p = open_project(folder ?? ".")?
@@ -73,6 +112,13 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say("")
             say("Apple has not checked this app, so a Mac that downloads it blocks the first open.")
             say("Tell people: open it once, then System Settings, Privacy & Security, Open Anyway.")
+            0
+        }
+        .Cask { out, folder } => {
+            let p = open_project(folder ?? ".")?
+            let c = load_config(p)?
+            say("Wrote ${write_cask(p, c, out_folder(p, out)?)?}")
+            say("Next: publish the .dmg, then put this file in the Casks folder of your homebrew-tap repository.")
             0
         }
         .Doctor { out, folder } => {

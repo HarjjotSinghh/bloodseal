@@ -1,0 +1,100 @@
+/// `bloodseal cask`: the file that lets people install the app with Homebrew.
+namespace bloodseal
+
+/// Homebrew's name for the oldest macOS an app opens on. Empty for those older than Homebrew
+/// itself, and `.None` for one it has no name for yet.
+pub fn homebrew_macos(version: str) -> Option<str> {
+    let major = version.split(".")[0].clone()
+    let names = [("10", ""), ("11", ""), ("12", "monterey"), ("13", "ventura"), ("14", "sonoma"), ("15", "sequoia"), ("26", "tahoe"), ("27", "golden_gate")]
+    for (number, name) in names { if number == major { return .Some(name.clone()) } }
+    .None
+}
+
+/// `text` as a Ruby string.
+pub fn ruby_text(text: str) -> str {
+    let safe = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("#", "\\#").replace("\n", " ")
+    "\"$safe\""
+}
+
+/// Whether `s` is a web address that needs nothing escaped.
+pub fn is_web_address(s: str) -> bool {
+    if !s.starts_with("https://") || s.len() < 12 { return false }
+    for i in 0..s.len() {
+        let b = std.text.byte(s, i)
+        // Space, ", #, <, >, \, `, { and } have to be escaped in an address; # leads into a page.
+        if b <= 35 && b != 33 || b == 60 || b == 62 || b == 92 || b == 96 || b == 123 || b >= 125 && b != 126 { return false }
+    }
+    true
+}
+
+/// The address of the folder the `.dmg` is downloaded from, with `{version}` still in it.
+pub fn download_folder(c: Config) -> str {
+    let folder = if !c.downloads.is_empty() { c.downloads.clone() }
+        else if c.homepage.starts_with("https://github.com/") { "${without_slash(c.homepage)}/releases/download/v{version}" }
+        else { "" }
+    without_slash(folder)
+}
+
+priv fn without_slash(address: str) -> str { std.text.strip_suffix(address, "/") ?? address.clone() }
+
+/// The cask for the app. `archs` are the processors the program runs on, `sum` is the SHA-256 of
+/// the `.dmg`, and `checked` is whether Apple notarized it.
+pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
+    let token = program_name(c)
+    let file = dmg_name(Config { version: "#{version}", ..c.clone() }, archs)
+    let folder = download_folder(c).replace("{version}", "#{version}")
+    let least = homebrew_macos(c.min_macos) ?? ""
+    let oldest = if least.is_empty() { ":macos" } else { "macos: :$least" }
+    let arch = match archs.trim() {
+        "arm64" => "  depends_on arch: :arm64\n",
+        "x86_64" => "  depends_on arch: :x86_64\n",
+        _ => "",
+    }
+    let out = "cask \"$token\" do\n  version \"${c.version}\"\n  sha256 \"$sum\"\n\n"
+    out.push("  url \"$folder/$file\"\n  name ${ruby_text(c.name)}\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n\n")
+    out.push("  depends_on $oldest\n$arch\n")
+    out.push("  app ${ruby_text("${c.name}.app")}\n\n")
+    out.push("  uninstall quit: \"${c.id}\"\n\n")
+    out.push("  zap trash: [\n")
+    out.push("    \"~/Library/Caches/${c.id}\",\n    \"~/Library/HTTPStorages/${c.id}\",\n    \"~/Library/Preferences/${c.id}.plist\",\n    \"~/Library/Saved Application State/${c.id}.savedState\",\n  ]\n")
+    if !checked {
+        out.push("\n  caveats <<~EOS\n    Apple has not checked this app, so macOS blocks the first open.\n    Open it once, then choose System Settings, Privacy & Security, Open Anyway.\n  EOS\n")
+    }
+    out.push("end\n")
+    out
+}
+
+/// Writes the cask for the `.dmg` in `out`, next to it. Answers its path.
+pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if c.homepage.is_empty() { fail Problem { message: "$CONFIG_FILE has no homepage", fix: "add homepage = \"https://github.com/you/${program_name(c)}\"; Homebrew shows it to people" } }
+    if c.about.is_empty() { fail Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"Switches a lamp on and off\"; Homebrew shows it to people" } }
+    if download_folder(c).is_empty() { fail Problem { message: "don't know where people download the .dmg", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" } }
+    if homebrew_macos(c.min_macos) is .None { fail Problem { message: "Homebrew has no name for macOS ${c.min_macos}", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
+    let found: Vec<str> = []
+    for archs in ["arm64", "x86_64", "x86_64 arm64"] { if is_there("$out/${dmg_name(c, archs)}")? { found.push(archs.clone()) } }
+    if found.is_empty() { fail Problem { message: "no .dmg of ${c.name} ${c.version} in $out", fix: "run bloodseal dmg first" } }
+    if found.len() > 1 { fail Problem { message: "there is more than one .dmg of ${c.name} ${c.version} in $out", fix: "delete the ones you don't publish" } }
+    let dmg = "$out/${dmg_name(c, found[0])}"
+    if !is_marked(dmg, c.id)? { fail Problem { message: "bloodseal didn't make $dmg for this app", fix: "run bloodseal dmg first" } }
+    let printed = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", "-b", dmg.clone()], "")?
+    let sum = printed.trim().split(" ")[0].clone()
+    // shasum puts a backslash first when the path has odd characters in it.
+    sum = std.text.strip_prefix(sum, "\\") ?? sum.clone()
+    let checked = ask("/usr/bin/codesign", ["--verify", "-R=notarized", dmg.clone()], "")?.ok
+    let text = cask_text(c, found[0], sum, checked)
+    let path = "$out/${program_name(c)}.rb"
+    check_ours(path, c.id)?
+    let work = make_work_folder(out)?
+    let result = try put_marked(text, "$work/cask.rb", path, c.id)
+    std.sys.Fs.remove_tree(work) catch { e => fail io_problem("could not remove $work", e) }
+    match move result {
+        .Ok(_) => path,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn put_marked(text: str, made: str, path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    std.sys.write_text(made, text) catch { e => fail io_problem("could not write the cask", e) }
+    let _ = must("marking the cask", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
+    std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put the cask in place", e) }
+}

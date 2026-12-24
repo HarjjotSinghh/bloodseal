@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import os, plistlib, shutil, struct, subprocess, sys, tempfile, traceback, zlib
+import json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -384,6 +384,77 @@ def disk_image(root):
     assert sorted(p.suffix for p in (root / "third").iterdir()) == [".dmg", ".sha256"]
 
 
+def finder_records(data):
+    """What a .DS_Store says, as (name, code, value), read the way Finder walks it."""
+    def numbers(at, count=1):
+        return struct.unpack_from(f">{count}I", data, at)
+
+    def block(number):
+        place = places[number]
+        start, size = place & ~31, 1 << (place & 31)
+        assert start % size == 0 and 4 + start + size <= len(data), f"block {number} is at {start} with {size} bytes"
+        return 4 + start
+
+    assert data[:8] == b"\0\0\0\1Bud1"
+    at, size, again = numbers(8, 3)
+    assert at == again and 4 + at + size <= len(data)
+    count = numbers(4 + at)[0]
+    places = numbers(4 + at + 8, count)
+    after = 4 + at + 8 + 4 * 256  # the list of blocks always has room for 256
+    assert numbers(after)[0] == 1 and data[after + 4:after + 9] == b"\4DSDB"
+    top, levels, total, nodes, page = numbers(block(numbers(after + 9)[0]), 5)
+    assert (levels, nodes, page) == (0, 1, 4096)
+    spot = block(top)
+    below, here = numbers(spot, 2)
+    assert below == 0 and here == total
+    spot += 8
+    records = []
+    for _ in range(total):
+        letters = 2 * numbers(spot)[0]
+        name = data[spot + 4:spot + 4 + letters].decode("utf-16-be")
+        spot += 4 + letters
+        code, kind = data[spot:spot + 4].decode(), data[spot + 4:spot + 8].decode()
+        spot += 8
+        size = 4
+        if kind == "blob":
+            size = numbers(spot)[0]
+            spot += 4
+        records.append((name, code, data[spot:spot + size]))
+        spot += size
+    return records
+
+
+def dmg_window(root):
+    """The .dmg opens as a small window with the app on the left and Applications on the right."""
+    for number, name in enumerate(["Tiny Tool", "😀 Löwe & Söhne 가", "A Remarkably Long Application Name For Checking Finder Labels"]):
+        folder = project(root / str(number), name=name)
+        run(SEAL, "dmg", "--binary", ready_program(), folder)
+        mount = root / f"mount {number}"
+        mount.mkdir()
+        run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, next((folder / "dist").glob("*.dmg")))
+        try:
+            # Finder needs the app's name letter for letter as the disk spells it.
+            shown = [n for n in os.listdir(mount) if not n.startswith(".")]
+            records = finder_records((mount / ".DS_Store").read_bytes())
+        finally:
+            run("/usr/bin/hdiutil", "detach", "-force", mount)
+        app = next(n for n in shown if n.endswith(".app"))
+        assert sorted(shown) == sorted([app, "Applications"])
+        order = [(n.lower().encode("utf-16-be"), code) for n, code, _ in records]
+        assert order == sorted(order)
+        said = {(n, code): value for n, code, value in records}
+        assert {n for n, code in said if code == "Iloc"} == set(shown)
+        window, icons = plistlib.loads(said[".", "bwsp"]), plistlib.loads(said[".", "icvp"])
+        assert not window["ShowToolbar"] and not window["ShowSidebar"] and not window["ShowStatusBar"]
+        assert said[".", "icvl"] == b"icnv" and icons["arrangeBy"] == "none"
+        width, height = [float(n) for n in window["WindowBounds"].strip("{}").split("{")[-1].split(",")]
+        half = icons["iconSize"] / 2
+        (left, top), (right, level) = [struct.unpack(">2I", said[n, "Iloc"][:8]) for n in (app, "Applications")]
+        assert top == level and half < left and left + half < right - half and right + half < width and half < top
+        assert top + half + 40 < height - 32, "no room for the names under the icons"
+        assert icons["iconSize"] == (192 if number == 2 else 128)
+
+
 def other_files_are_safe(root):
     """A .dmg or checksum bloodseal didn't make for this app is never replaced."""
     folder = project(root)
@@ -516,6 +587,108 @@ def odd_names(root):
     assert (folder / "dist/Löwe & Söhne $HOME.app/Contents/Info.plist").exists()
 
 
+def running(program):
+    listed = subprocess.run(["/bin/ps", "-axwwo", "pid=,comm="], capture_output=True, text=True, env={**os.environ, "LC_ALL": "en_US.UTF-8"}).stdout
+    listed = unicodedata.normalize("NFD", listed)
+    return [line.split(None, 1)[0] for line in listed.splitlines() if line.split(None, 1)[1:] == [unicodedata.normalize("NFD", str(program))]]
+
+
+def opens_the_app(root):
+    """`bloodseal run` opens the app like Finder does, brings its output back and can stop it."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü")
+    (root / "talks.c").write_text("""#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    printf("parent %d word [%s] mode [%s]\\n", getppid(), n > 1 ? said[1] : "", getenv("TINY_MODE"));
+    fflush(stdout);
+    fprintf(stderr, "a complaint\\n");
+    if (n > 1 && !strcmp(said[1], "deaf")) signal(SIGTERM, SIG_IGN);
+    if (n > 1 && strcmp(said[1], "--on now")) sleep(60);
+    return 3;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "talks.c", "-o", root / "talks")
+    env = {**ENV, "TINY_MODE": "a b"}
+    program = folder / "dist/Tiny $HOME [a+b] ü.app/Contents/MacOS/tiny-home-a-b"
+    assert "does not exist" in run(SEAL, "run", "--no-build", folder, code=1)
+    done = subprocess.run([SEAL, "run", "--binary", root / "talks", folder, "--", "--on now"], capture_output=True, text=True, env=env, timeout=60)
+    assert done.returncode == 0, done
+    # Parent 1 is macOS itself, so the permissions it asks for are the app's own.
+    assert "parent 1 word [--on now] mode [a b]\n" in done.stdout and "a complaint\n" in done.stderr, done
+    assert "word []" in run(SEAL, "run", "--no-build", env=env, cwd=folder)
+
+    def start(word):
+        there = set(running(program))
+        child = subprocess.Popen([SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+        assert f"word [{word}]" in child.stdout.readline()
+        return child, (set(running(program)) - there).pop()
+
+    def stop(child, pid):
+        os.killpg(child.pid, signal.SIGINT)
+        child.wait(10)
+        for _ in range(100):
+            if pid not in running(program):
+                return
+            time.sleep(0.1)
+        raise AssertionError("the app is still running")
+    # Ctrl-C stops the app it started, and no copy opened before or after it.
+    before, this, after = start("wait"), start("wait"), start("wait")
+    stop(*this)
+    assert sorted(running(program)) == sorted([before[1], after[1]])
+    stop(*before)
+    stop(*after)
+    stop(*start("deaf"))
+
+    # Nothing left waiting when macOS can't open it.
+    program.unlink()
+    assert "macOS did not open" in run(SEAL, "run", "--no-build", folder, code=1)
+    assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
+
+
+def homebrew(root):
+    folder = project(root, 'min_macos = "14.0"\n', name=r'Tiny \"Tool\" #{x}')
+    settings = folder / "bloodseal.toml"
+    def add(line):
+        settings.write_text(settings.read_text() + line + "\n")
+    assert "has no homepage" in run(SEAL, "cask", folder, code=1)
+    add('homepage = "https://github.com/someone/tiny"')
+    assert "has no about" in run(SEAL, "cask", folder, code=1)
+    add('about = "Says \\"hi\\" and quits"')
+    assert "run bloodseal dmg first" in run(SEAL, "cask", folder, code=1)
+    run(SEAL, "dmg", "--binary", ready_program(), folder)
+    dmg = next((folder / "dist").glob("*.dmg"))
+    run(SEAL, "cask", folder)
+    cask = folder / "dist/tiny-tool-x.rb"
+    text = cask.read_text()
+    run("/usr/bin/ruby", "-c", cask)
+    (root / "read.rb").write_text("""require "json"
+SEEN = {}
+def cask(token) SEEN["token"] = token; yield end
+def version(v = nil) v ? SEEN["version"] = v : SEEN["version"] end
+%w[sha256 url name desc homepage app caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
+%w[depends_on uninstall zap].each { |k| define_singleton_method(k) { |v| (SEEN[k] ||= {}).merge!(v) } }
+load ARGV[0]
+puts JSON.generate(SEEN)
+""")
+    seen = json.loads(run("/usr/bin/ruby", "-Ku", root / "read.rb", cask))
+    assert seen["url"] == f"https://github.com/someone/tiny/releases/download/v1.2.0/{dmg.name}", seen
+    assert seen["sha256"] == Path(f"{dmg}.sha256").read_text().split()[0]
+    assert seen["name"] == 'Tiny "Tool" #{x}' and seen["app"] == seen["name"] + ".app" and seen["desc"] == 'Says "hi" and quits'
+    assert seen["depends_on"] == {"macos": "sonoma", "arch": "arm64"}, seen
+    assert "Open Anyway" in seen["caveats"]
+
+    # Again is fine; a file bloodseal didn't write is left alone.
+    run(SEAL, "cask", folder)
+    assert cask.read_text() == text and not leftovers(folder / "dist")
+    cask.unlink()
+    cask.write_text("mine")
+    assert "is in the way" in run(SEAL, "cask", folder, code=1)
+    assert cask.read_text() == "mine"
+
+
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
@@ -528,11 +701,11 @@ def github_action(root):
     script = Path(SEAL).parent.parent / "scripts/action.sh"
     app, dmg = folder / "dist/Tiny Tool.app", folder / "dist/tiny-tool-1.2.0-arm64.dmg"
 
-    def works(**more):
+    def works(cask="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
         assert "No problems found" in said
-        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\n", outputs.read_text()
+        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\ncask={cask}\n", outputs.read_text()
         assert dmg.exists() and Path(f"{dmg}.sha256").exists()
         return said
 
@@ -542,6 +715,9 @@ def github_action(root):
         assert not list(temp.iterdir()), "it left something behind"
     works()
     assert "adhoc" in signature(app)
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + 'homepage = "https://github.com/a/tiny"\nabout = "Says hi"\n')
+    works(cask=folder / "dist/tiny-tool.rb", CASK="true")
     certificate = subprocess.run(["/usr/bin/base64", "-i", root / "maker/certificate.p12"], capture_output=True, text=True, check=True).stdout
     keychains = run("/usr/bin/security", "list-keychains", "-d", "user", env=env)
     said = works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test")
@@ -557,12 +733,14 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
-         disk_image, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
+CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+         disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
 
 def main():
+    # A shell that starts this in the background makes it ignore Ctrl-C, and every program below it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     failed = 0
     cases = [c for c in CASES if c.__name__ in sys.argv[2:]] or CASES
     with tempfile.TemporaryDirectory(prefix="bloodseal-test-") as top:

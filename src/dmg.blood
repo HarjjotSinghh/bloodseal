@@ -12,14 +12,18 @@ pub fn dmg_name(c: Config, archs: str) -> str {
 }
 
 /// The mark on files bloodseal made: the id of the app they are for.
-const MADE_FOR: str = "bloodseal.app-id"
+pub const MADE_FOR: str = "bloodseal.app-id"
 
 /// Stops unless `path` is free or holds an earlier file made for the same app.
-priv fn check_ours(path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    if !is_there(path)? { return }
-    let mark = ask("/usr/bin/xattr", ["-p", MADE_FOR, path.clone()], "")?
-    if mark.ok && mark.out.trim() == id { return }
+pub fn check_ours(path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if !is_there(path)? || is_marked(path, id)? { return }
     fail Problem { message: "$path is in the way: bloodseal didn't make it for this app", fix: "move it away, or pack into another folder with --out" }
+}
+
+/// Whether bloodseal made `path` for the app `id`.
+pub fn is_marked(path: str, id: str) -> bool needs { std.sys.Process } fails { Problem } {
+    let mark = ask("/usr/bin/xattr", ["-p", MADE_FOR, path.clone()], "")?
+    mark.ok && mark.out.trim() == id
 }
 
 /// Packs the finished app at `app` into `out`. The app must be whole, match the settings, and be
@@ -56,6 +60,7 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) ->
     let disk = "$work/disk"
     let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), "$disk/${c.name}.app"], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
+    arrange_window(disk, c.name, work)?
     let made = "$work/$name"
     let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
     if !by.is_ad_hoc() {

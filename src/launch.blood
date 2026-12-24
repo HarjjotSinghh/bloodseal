@@ -1,0 +1,69 @@
+/// `bloodseal run`: opening the built app the way Finder does, with its output in the terminal.
+///
+/// Starting the program inside the bundle directly would be simpler, but macOS then takes it for a
+/// part of the terminal: it asks for the terminal's permissions and not the app's.
+namespace bloodseal
+
+/// `$1` is the app, `$2` the program in it, and the rest are the app's own arguments. `open` brings
+/// the output back through two pipes, and stays until the app has quit. It has no way to stop the
+/// app, so on Ctrl-C the script looks for the process that runs this very file and writes to these
+/// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy. The
+/// search is by file, because macOS may spell the path of a running program differently.
+priv const LAUNCH: str = r#"
+app="$1"; program="$2"; shift 2
+running() { /usr/sbin/lsof -t -w -a -d txt -- "$program" 2>/dev/null; }
+before=" $(running | /usr/bin/tr '\n' ' ')"
+mine=""
+find_mine() {
+    new=""; count=0
+    for pid in $(running); do
+        case "$(/usr/sbin/lsof -w -a -p "$pid" -d 1,2 -Fn 2>/dev/null)" in *"/${pipes##*/}/"*) mine="$pid"; return ;; esac
+        case "$before" in *" $pid "*) ;; *) new="$pid"; count=$((count + 1)) ;; esac
+    done
+    if [ $count -eq 1 ]; then mine="$new"; fi
+}
+stop() { if [ -z "$mine" ]; then find_mine; fi; if [ -n "$mine" ]; then kill "-$1" "$mine" 2>/dev/null; fi; }
+stopping=0
+pipes="$(/usr/bin/mktemp -d)" || exit 1
+/usr/bin/mkfifo "$pipes/out" "$pipes/err" || exit 1
+trap 'stopping=1; stop TERM' INT TERM HUP
+/bin/cat "$pipes/out" & out=$!
+/bin/cat "$pipes/err" >&2 & err=$!
+if [ $# -gt 0 ]; then set -- --args "$@"; fi
+/usr/bin/open -n -W --stdout "$pipes/out" --stderr "$pipes/err" "$app" "$@" 2>"$pipes/open" & opened=$!
+code=0
+while kill -0 $opened 2>/dev/null; do
+    if [ $stopping -eq 0 ]; then wait $opened; code=$?; continue; fi
+    # Asked to stop: two seconds to do it, and then without asking.
+    stopping=$((stopping + 1))
+    if [ $stopping -gt 20 ]; then stop KILL; else stop TERM; fi
+    /bin/sleep 0.1
+done
+if [ $stopping -gt 0 ]; then code=0; fi
+# The app did open, and quit before open could start waiting for it.
+if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
+if [ $code -ne 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
+wait $out $err 2>/dev/null
+/bin/rm -r "$pipes"
+exit $code
+"#
+
+/// Opens `app` with `args`, and answers once it has quit.
+pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
+    let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}"]
+    for a in args { all.push(a.clone()) }
+    if !show("/bin/sh", all, "")? { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
+}
+
+/// What `bloodseal run` was given: the app's folder, and what comes after `--`, for the app itself.
+pub struct Launch {
+    folder: str,
+    args: Vec<str>,
+}
+
+/// `words` are all of them, without the `--`, and `after` are the ones that came after it.
+pub fn launch_words(words: Vec<str>, after: Vec<str>) -> Launch fails { Problem } {
+    let before = words.len() - after.len()
+    if before > 1 { fail Problem { message: "don't know what \"${words[1]}\" is for", fix: "put -- before the app's own arguments, as in: bloodseal run -- ${words[1]}" } }
+    Launch { folder: if before == 1 { words[0].clone() } else { "." }, args: after.clone() }
+}

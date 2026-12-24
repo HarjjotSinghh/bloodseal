@@ -53,6 +53,7 @@ jobs:
           folder: example
           certificate: ${{ steps.certificate.outputs.p12 }}
           certificate-password: test
+          cask: true
       - name: Check what the action made
         env:
           DMG: ${{ steps.action.outputs.dmg }}
@@ -61,3 +62,20 @@ jobs:
         run: |
           (cd "$(dirname "$DMG")" && shasum -a 256 -c "$CHECKSUM")
           codesign -d -vv "$APP" 2>&1 | grep "Authority=Apple Development: bloodseal action"
+      - name: Install it with Homebrew
+        env:
+          DMG: ${{ steps.action.outputs.dmg }}
+          CASK: ${{ steps.action.outputs.cask }}
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew tap-new --no-git test/tap
+          casks="$(brew --repository test/tap)/Casks"
+          mkdir -p "$casks"
+          cp "$CASK" "$casks/"
+          brew style --cask test/tap/lamp
+          # The release isn't there yet, so take the .dmg from here.
+          sed -i '' "s|^  url .*|  url \"file://$DMG\"|" "$casks/lamp.rb"
+          brew install --cask test/tap/lamp
+          codesign --verify --deep --strict /Applications/Lamp.app
+          brew uninstall --cask --zap test/tap/lamp
+          test ! -e /Applications/Lamp.app
