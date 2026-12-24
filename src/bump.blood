@@ -124,13 +124,28 @@ priv fn is_own_name(before: str) -> bool {
 /// Whether `b` can be in the name of a repository or of a folder in it.
 priv fn is_repository_byte(b: u8) -> bool { is_letter_or_digit(b) || b == 45 || b == 46 || b == 95 }
 
+/// Whether `line` has the repository's name `name`, and not only as a part of another one's.
+priv fn has_whole_name(line: str, name: str) -> bool {
+    let from: u64 = 0
+    while from < line.len() {
+        let start = std.text.find_from(line, name, from) ?? return false
+        from = start + name.len()
+        if start > 0 && is_repository_byte(std.text.byte(line, start - 1)) { continue }
+        // A dot may end a sentence, or start the `.git` of an address.
+        let end = if line[from..].starts_with(".git") { from + 4 } else { from }
+        if end < line.len() && std.text.byte(line, end) == 46 { end += 1 }
+        if end >= line.len() || !is_repository_byte(std.text.byte(line, end)) { return true }
+    }
+    false
+}
+
 /// The numbers of the lines that name both the repository `ours` and the version `now`.
 pub fn lines_with(text: str, ours: str, now: str) -> Vec<u64> {
     let found: Vec<u64> = []
     let number: u64 = 0
-    for line in in_lowercase(text).split("\n") {
+    for line in in_plain_lowercase(text).split("\n") {
         number += 1
-        if !line.contains(in_lowercase(ours)) { continue }
+        if !has_whole_name(line, in_lowercase(ours)) { continue }
         let from: u64 = 0
         while from < line.len() {
             let at = std.text.find_from(line, now, from) ?? break

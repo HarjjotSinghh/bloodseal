@@ -69,4 +69,11 @@ test "the project's own repository gets the new version in its pages" {
 test "lines that may be about the version are found" {
     let text = "Ann/lamp\n1.2.0\nhttps://github.com/ann/lamp/releases/download/v1.2.0/Lamp.dmg\nAnn/lamp 11.2.0, 1.2.01, 1.2.0.1\nAnn/lamp needs 1.2.0."
     assert lines_with(text, "Ann/lamp", "1.2.0") == [3, 5]
+    for line in ["Get 1.2.0 from Ann/lamp.", "git clone git@github.com:Ann/lamp.git # 1.2.0", "“Ann/lamp” 1.2.0", "Jo-Ann/lamp or Ann/lamp 1.2.0", "https://raw.githubusercontent.com/Ann/lamp/v1.2.0/x"] {
+        assert lines_with(line, "Ann/lamp", "1.2.0") == [1]
+    }
+    // What another repository's page says about its own version is not ours to change.
+    for line in ["Jo-Ann/lamp@v1.2.0", "Ann/lamp-oil 1.2.0", "Ann/lamp.js 1.2.0", "Ann/lamp.github 1.2.0", "Ann/lamps 1.2.0"] {
+        assert lines_with(line, "Ann/lamp", "1.2.0").is_empty()
+    }
 }
