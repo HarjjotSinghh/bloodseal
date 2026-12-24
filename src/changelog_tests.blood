@@ -40,29 +40,87 @@ All that changed, version by version. 9.9.9 is not a heading.
 """
 
 test "a version's part of the changelog ends at the next version" {
-    assert changes_in(KEPT, "1.10.0").text == "### Added\n\n- A dimmer.\n\n```sh\n# 1.2.0 is no heading in here\n```\n\n### Fixed since 1.2.0\n\n- The switch."
-    assert changes_in(KEPT, "1.2.0").text == "- Quieter."
-    assert changes_in(KEPT, "1.2").text == "- Quieter."
-    assert changes_in(KEPT, "1.1.0").text == "- Brighter."
-    assert changes_in(KEPT, "1.0.0").text == "- First."
+    assert changes_in(KEPT, "1.10.0", "Lamp").text == "### Added\n\n- A dimmer.\n\n```sh\n# 1.2.0 is no heading in here\n```\n\n### Fixed since 1.2.0\n\n- The switch."
+    assert changes_in(KEPT, "1.2.0", "Lamp").text == "- Quieter."
+    assert changes_in(KEPT, "1.2", "Lamp").text == "- Quieter."
+    assert changes_in(KEPT, "1.1.0", "Lamp").text == "- Brighter."
+    assert changes_in(KEPT, "1.0.0", "Lamp").text == "- First."
 }
 
 test "a version the changelog doesn't name has no changes" {
     for odd in ["1.1.1", "9.9.9", "10.0"] {
-        let changes = changes_in(KEPT, odd)
+        let changes = changes_in(KEPT, odd, "Lamp")
         assert changes.has_versions && changes.text.is_empty()
     }
-    assert !changes_in("# Changelog\n\nSee the commits.\n", "1.0").has_versions
-    assert !changes_in("", "1.0").has_versions
+    assert !changes_in("# Changelog\n\nSee the commits.\n", "1.0", "Lamp").has_versions
+    assert !changes_in("", "1.0", "Lamp").has_versions
 }
 
 test "headings of any level and with the app's name count" {
-    assert changes_in("# Lamp 2.0\r\n\r\nWarmer.\r\n\r\n# Lamp 1.0\r\n\r\nFirst.\r\n", "2.0").text == "Warmer."
-    assert changes_in("# Lamp\n\n### Version 2.0: warm\nWarmer.\n#### More\nx\n### 1.0\nFirst.\n", "2.0.0").text == "Warmer.\n#### More\nx"
+    assert changes_in("# Lamp 2.0\r\n\r\nWarmer.\r\n\r\n# Lamp 1.0\r\n\r\nFirst.\r\n", "2.0", "Lamp").text == "Warmer."
+    assert changes_in("# Lamp\n\n### Version 2.0: warm\nWarmer.\n#### More\nx\n### 1.0\nFirst.\n", "2.0.0", "Lamp").text == "Warmer.\n#### More\nx"
     // A heading above the versions ends the last one.
-    assert changes_in("## 1.0\nFirst.\n# Thanks\nTo you.\n", "1.0").text == "First."
-    assert changes_in("## 1.0\n## 0.9\nx\n", "1.0").text.is_empty()
-    assert changes_in("## 2\nTwo.\n## 1\nOne.\n", "2").text == "Two."
-    assert !changes_in("# 3 things to know\nx\n", "3").has_versions
-    assert !changes_in("#1.0\nx\n", "1.0").has_versions
+    assert changes_in("## 1.0\nFirst.\n# Thanks\nTo you.\n", "1.0", "Lamp").text == "First."
+    assert changes_in("## 1.0\n## 0.9\nx\n", "1.0", "Lamp").text.is_empty()
+    assert changes_in("## 2\nTwo.\n## 1\nOne.\n", "2", "Lamp").text == "Two."
+    assert !changes_in("# 3 things to know\nx\n", "3", "Lamp").has_versions
+    assert !changes_in("#1.0\nx\n", "1.0", "Lamp").has_versions
+}
+
+priv fn said(text: str, version: str) -> str { changes_in(text, version, "Tiny Tool").text }
+
+test "examples keep their fences, and what follows them stays out" {
+    assert said("## 1.2.0\n- ```sh\n  lamp --blink\n  ```\n## 1.1.0\n- Old.\n", "1.2.0") == "- ```sh\n  lamp --blink\n  ```"
+    assert said("## 1.2.0\n1. ```sh\n   # 1.1.0\n   ```\n## 1.1.0\nOld.\n", "1.2.0") == "1. ```sh\n   # 1.1.0\n   ```"
+    assert said("## 1.2.0\n```code``` works.\n## 1.1.0\nOld.\n", "1.2.0") == "```code``` works."
+    assert said("## 1.2.0\n````\n```\n## 1.1.0\n```\n````\nEnd.\n## 1.1.0\nOld.\n", "1.2.0") == "````\n```\n## 1.1.0\n```\n````\nEnd."
+    assert said("## 1.2.0\n~~~\n## 1.1.0\n~~~\nEnd.\n## 1.1.0\nOld.\n", "1.2.0") == "~~~\n## 1.1.0\n~~~\nEnd."
+}
+
+test "versions at different levels stay apart" {
+    for (big, small) in [("#", "##"), ("##", "###")] {
+        let text = "$big [1.2.0](x) (2026-12-24)\n\n### Features\n\n* More.\n\n$small [1.1.1](x) (2026-12-01)\n\n### Bug Fixes\n\n* Less.\n\n$big [1.1.0](x)\n\n* Old.\n"
+        assert said(text, "1.2.0").ends_with("* More.")
+        assert said(text, "1.1.1").ends_with("* Less.")
+        assert said(text, "1.1.0") == "* Old."
+    }
+    let nested = "## 1.2\n\n### 1.2.1\n\nTwo.\n\n### 1.2.0\n\nOne.\n"
+    assert said(nested, "1.2.1") == "Two."
+    assert said(nested, "1.2.0") == "One."
+    let titled = "# Changelog v1\n\nAll of it.\n\n## 1.1.0\n\nTwo.\n\n## 1.0.0\n\nOne.\n"
+    assert said(titled, "1.1.0") == "Two."
+    assert said(titled, "1.0.0") == "One."
+    // What a version brings along is no version of the app.
+    assert said("## 1.2.0\n### Blood 0.0.22\nFaster.\n## 1.1.0\nOld.\n", "1.2.0") == "### Blood 0.0.22\nFaster."
+}
+
+test "hidden comments stay hidden" {
+    assert said("<!--\n## 1.2.0\nDraft.\n-->\n## 1.2.0\nReal.\n", "1.2.0") == "Real."
+    assert said("## 1.2.0\nReal.\n<!--\n## 1.1.5\nDraft.\n-->\n## 1.1.0\nOld.\n", "1.2.0") == "Real."
+    assert said("## 1.2.0\n<!-- note -->\nReal, with `<!--` in it.\n## 1.1.0\nOld.\n", "1.2.0") == "Real, with `<!--` in it."
+}
+
+test "underlined headings" {
+    let text = "Changes\n=======\n\n1.2.0\n-----\nNew.\n\n- Item\n\n1.1.0 / 2026-01-01\n------------------\n\nOld.\n"
+    assert said(text, "1.2.0") == "New.\n\n- Item"
+    assert said(text, "1.1.0") == "Old."
+    assert said("## 1.2.0\nNew.\n\n1.1.0\n-----\nOld.\n", "1.2.0") == "New."
+    // A line below a list or a paragraph only divides the text.
+    assert said("## 1.2.0\n\n- 1.1.0 files open again\n---\nMore.\n", "1.2.0") == "- 1.1.0 files open again\n---\nMore."
+}
+
+test "ways to write a version" {
+    for title in ["2026-12-24 - 1.2.0", "2026-12-24 1.2.0", "**1.2.0**", "`1.2.0`", "V1.2.0", "Tiny Tool 1.2.0", "Tiny Tool v1.2.0 – 2026-12-24", "Version 1.2.0", "1.2"] {
+        assert said("## $title\nNew.\n## 1.1.0\nOld.\n", "1.2.0") == "New."
+        assert said("\u{feff}## $title\r\nNew.\r\n", "1.2.0") == "New."
+    }
+    for title in ["1.2.0 beta 1", "1.2.0-beta", "1.2.0.4", "Since 1.1.0 and 1.2.0"] {
+        let changes = changes_in("## $title\nEarly.\n## 1.1.0\nOld.\n", "1.2.0", "")
+        assert changes.has_versions && changes.text.is_empty()
+    }
+}
+
+test "only link targets are cut from the end" {
+    assert said("## 1.2.0\n[Fixed]: the switch works again\n", "1.2.0") == "[Fixed]: the switch works again"
+    assert said("## 1.2.0\nNew.\n\n[1.2.0]: https://example.com \"The release\"\n", "1.2.0") == "New."
 }

@@ -3,36 +3,144 @@ namespace bloodseal
 
 pub const CHANGELOG: str = "CHANGELOG.md"
 
+/// The longest changelog that is read, in bytes.
+priv const LONGEST: u64 = 16777216
+
 priv struct Heading {
     level: u64,
-    /// The version it is about, or "".
-    version: str,
+    /// Whether it is about a version at all.
+    is_version: bool = false,
+    /// Whether the version is the first thing in it.
+    is_first: bool = false,
+    /// The version, or "" for one that `version` in the settings can't be, such as 1.2.0-beta.
+    version: str = "",
 }
 
-/// `line` as a heading, such as `## [1.2.0] - 2026-12-24` or `# Lamp v1.2.0`. The version is
-/// its first or second word, so that "Fixed since 1.1.0" is not about 1.1.0.
-priv fn heading(line: str) -> Option<Heading> {
+/// Whether `word` starts like a version with a dot in it: 1.2, 1.2.0-beta or 1.2.3.4.
+priv fn is_like_version(word: str) -> bool {
+    let dots: u64 = 0
+    let after_digit = false
+    for i in 0..word.len() {
+        let b = std.text.byte(word, i)
+        if b >= 48 && b <= 57 { after_digit = true }
+        else if b == 46 && after_digit { dots += 1; after_digit = false }
+        else { return dots > 0 && after_digit && (b == 45 || b == 43) }
+    }
+    dots > 0 && after_digit
+}
+
+/// 2026-12-24, which some people write before the version.
+priv fn is_date(word: str) -> bool { word.len() == 10 && is_version(word.replace("-", ".")) && !word.contains(".") }
+
+/// What the words of a heading say, such as `[1.2.0] - 2026-12-24` or `Lamp v1.2.0`. The version
+/// comes first, or after one other word or the app's name, so that "Fixed since 1.1.0" is not about 1.1.0.
+priv fn heading_of(level: u64, text: str, name: str) -> Heading {
+    let bare_text = text.clone()
+    for mark in ["[", "]", "(", ")", ":", ",", "*", "`", "\t", "–", "—"] { bare_text = bare_text.replace(mark, " ") }
+    bare_text = bare_text.trim().clone()
+    let named = !name.is_empty() && bare_text.starts_with("$name ")
+    if named { bare_text = bare_text[name.len()..].trim().clone() }
+    let words: Vec<str> = [w.clone() for w in bare_text.split(" ") if !w.is_empty() && w != "-" && !is_date(w)]
+    for place in 0..words.len() {
+        if place == 2 { break }
+        let word = words[place]
+        let bare = word.strip_prefix("v") ?? word.strip_prefix("V") ?? word
+        // A bare number may be a date or a count, unless it is all there is.
+        if !is_like_version(bare) && !(place == 0 && is_version(bare) && (bare != word || words.len() == 1)) { continue }
+        let next = if place + 1 < words.len() { in_lowercase(words[place + 1]) } else { "" }
+        let early = next == "alpha" || next == "beta" || next == "rc" || next == "pre" || next == "preview"
+        return Heading { level, is_version: true, is_first: place == 0 && !named, version: if is_version(bare) && !early { bare.clone() } else { "" } }
+    }
+    Heading { level }
+}
+
+/// `line` as a heading, such as `## [1.2.0]`.
+priv fn heading(line: str, name: str) -> Option<Heading> {
     let level: u64 = 0
     while line[level..].starts_with("#") { level += 1 }
     if level == 0 || level > 6 || !(line[level..].starts_with(" ") || line[level..].starts_with("\t")) { return .None }
-    let place: u64 = 0
-    let words = line[level..].clone()
-    for word in words.replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ").replace(":", " ").replace(",", " ").replace("\t", " ").split(" ") {
-        if word.is_empty() { continue }
-        let bare = word.strip_prefix("v") ?? word
-        // A bare number may be a date or a count, unless it is all there is.
-        let certain = word.contains(".") || word != bare || words.trim() == word
-        if certain && is_version(bare) { return .Some(Heading { level, version: bare.clone() }) }
-        place += 1
-        if place == 2 { break }
+    .Some(heading_of(level, line[level..], name))
+}
+
+/// The level of a heading whose next line is `line`, or 0 when that line doesn't make it one.
+priv fn underline(line: str) -> u64 {
+    if line.len() < 2 { 0 } else if line.replace("=", "").is_empty() { 1 } else if line.replace("-", "").is_empty() { 2 } else { 0 }
+}
+
+/// The marks that open an example in `line`, which may be the start of a list item, or "".
+priv fn fence_of(line: str) -> str {
+    let rest = line.clone()
+    while rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") || rest.starts_with("> ") { rest = rest[2..].trim().clone() }
+    let digits: u64 = 0
+    while digits < rest.len() && std.text.byte(rest, digits) >= 48 && std.text.byte(rest, digits) <= 57 { digits += 1 }
+    if digits > 0 && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") ")) { rest = rest[digits + 2..].trim().clone() }
+    for mark in ["`", "~"] {
+        let n: u64 = 0
+        while rest[n..].starts_with(mark) { n += 1 }
+        // ```like this``` is a word in a sentence.
+        if n >= 3 && !(mark == "`" && rest[n..].contains("`")) { return rest[..n].clone() }
     }
-    .Some(Heading { level, version: "" })
+    ""
+}
+
+/// A line of the changelog that is part of the finished page.
+priv struct Line {
+    text: str,
+    /// Set for a heading outside of examples.
+    title: Option<Heading>,
+    /// Whether it only underlines the heading above it.
+    is_rule: bool = false,
+}
+
+/// The lines of `text` without its hidden comments.
+priv fn lines_of(text: str, name: str) -> Vec<Line> {
+    let all: Vec<Line> = []
+    let raw: Vec<str> = [r.trim_end().clone() for r in (text.strip_prefix("\u{feff}") ?? text).split("\n")]
+    let fence = ""
+    let hidden = false
+    let after_gap = true
+    for i in 0..raw.len() {
+        let line = raw[i].clone()
+        let start = line.trim().clone()
+        let starts_block = after_gap
+        after_gap = start.is_empty()
+        if !fence.is_empty() {
+            if start.starts_with(fence) && start.replace(fence[..1], "").is_empty() { fence = "" }
+            all.push(Line { text: line, title: .None })
+            continue
+        }
+        if hidden || start.starts_with("<!--") {
+            hidden = !start.contains("-->")
+            after_gap = true
+            continue
+        }
+        let open = fence_of(start)
+        if !open.is_empty() {
+            fence = open
+            all.push(Line { text: line, title: .None })
+            continue
+        }
+        let level = if i + 1 < raw.len() && starts_block && !start.is_empty() { underline(raw[i + 1]) } else { 0 }
+        if level > 0 && !(start.starts_with("- ") || start.starts_with("* ") || start.starts_with("> ") || start.starts_with("#")) {
+            all.push(Line { text: line, title: .Some(heading_of(level, start, name)) })
+            continue
+        }
+        let title = heading(line, name)
+        if title is .Some(_) { after_gap = true }
+        let ruled = all.len() > 0 && underline(line) > 0 && all[all.len() - 1].title is .Some(_) && !all[all.len() - 1].text.starts_with("#")
+        all.push(Line { text: line, title, is_rule: ruled })
+    }
+    all
 }
 
 priv fn is_same_version(a: str, b: str) -> bool { !is_newer(a, b) && !is_newer(b, a) }
 
 /// `[1.2.0]: https://...`, which readers of the finished page don't see.
-priv fn is_link_target(line: str) -> bool { line.starts_with("[") && line.contains("]: ") }
+priv fn is_link_target(line: str) -> bool {
+    if !line.starts_with("[") { return false }
+    let parts: Vec<str> = [w.clone() for w in line.split("]: ")]
+    parts.len() == 2 && (!parts[1].trim().contains(" ") || parts[1].contains(" \""))
+}
 
 pub struct Changes {
     /// Whether any heading in the file names a version.
@@ -41,29 +149,26 @@ pub struct Changes {
     text: str = "",
 }
 
-/// What the changelog in `text` says about `version`. The first heading that names a version sets
-/// the level: headings below it belong to what a version changed.
-pub fn changes_in(text: str, version: str) -> Changes {
+/// What the changelog in `text` says about `version` of the app called `name`. A heading that
+/// starts with a version begins a new part at any level, because some tools put small releases
+/// one level below big ones. Other headings below the versions belong to what a version changed.
+pub fn changes_in(text: str, version: str, name: str) -> Changes {
+    let lines = lines_of(text, name)
     let level: u64 = 0
-    let fence = ""
+    for l in lines { if l.title is .Some(h) { if h.is_version && (level == 0 || h.level < level) { level = h.level } } }
     let here = false
     let found: Vec<str> = []
-    for raw in text.split("\n") {
-        let line = raw.trim_end()
-        let start = line.trim()
-        // A # in an example is no heading.
-        if !fence.is_empty() { if start.starts_with(fence) { fence = "" } }
-        else if start.starts_with("```") { fence = "```" }
-        else if start.starts_with("~~~") { fence = "~~~" }
-        else if heading(line) is .Some(h) {
-            if level == 0 && !h.version.is_empty() { level = h.level }
-            if level > 0 && h.level <= level {
-                if here { break }
-                here = h.level == level && !h.version.is_empty() && is_same_version(h.version, version)
+    for l in lines {
+        if l.title is .Some(h) {
+            let is_new = h.is_version && (h.is_first || h.level <= level)
+            if level > 0 && (is_new || h.level <= level) {
+                if here && !found.is_empty() && !std.text.join([a.clone() for a in found], "").trim().is_empty() { break }
+                here = is_new && !h.version.is_empty() && is_same_version(h.version, version)
+                found = []
                 continue
             }
         }
-        if here { found.push(line.clone()) }
+        if here && !(l.is_rule && found.is_empty()) { found.push(l.text.clone()) }
     }
     let last = found.len()
     while last > 0 && (found[last - 1].is_empty() || is_link_target(found[last - 1])) { last -= 1 }
@@ -74,16 +179,24 @@ pub fn changes_in(text: str, version: str) -> Changes {
 priv fn changelog_of(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     let top = repository(p.folder) ?? p.top.clone()
     for folder in [p.folder.clone(), p.top.clone(), top] {
-        if is_there("$folder/$CHANGELOG")? { return "$folder/$CHANGELOG" }
+        // Passes over a link to nowhere as well.
+        let real = std.sys.Fs.resolve("$folder/$CHANGELOG") ?? continue
+        if is_there(real)? { return "$folder/$CHANGELOG" }
     }
     ""
+}
+
+/// Only a file of a sane size: a link to a device would never end.
+priv fn read_changelog(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, LONGEST) catch { e => fail Problem { message: "could not read $path: ${e.kind}", fix: "it has to be a text file of 16 MB or less" } }
+    bytes.to_str() catch { _ => fail Problem { message: "$path is not UTF-8 text" } }
 }
 
 /// What the changelog says about the version in the settings.
 pub fn changes_of(p: Project, c: Config) -> str needs { std.sys.Fs } fails { Problem } {
     let path = changelog_of(p)?
     if path.is_empty() { fail Problem { message: "there is no $CHANGELOG in ${p.folder}", fix: "make one with a heading for each version, such as ## ${c.version}, and what changed below it" } }
-    let changes = changes_in(read_text(path)?, c.version)
+    let changes = changes_in(read_changelog(path)?, c.version, c.name)
     if changes.text.is_empty() { fail no_changes(path, c) }
     changes.text.clone()
 }
@@ -96,7 +209,7 @@ priv fn no_changes(path: str, c: Config) -> Problem {
 pub fn changelog_fault(p: Project, c: Config) -> Option<Problem> needs { std.sys.Fs } fails { Problem } {
     let path = changelog_of(p)?
     if path.is_empty() { return .None }
-    let changes = changes_in(read_text(path)?, c.version)
+    let changes = changes_in(read_changelog(path)?, c.version, c.name)
     if !changes.has_versions || !changes.text.is_empty() { return .None }
     .Some(no_changes(path, c))
 }
