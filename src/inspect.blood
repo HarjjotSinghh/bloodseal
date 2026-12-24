@@ -401,7 +401,7 @@ priv fn has_ticket(path: str) -> bool needs { std.sys.Process } fails { Problem 
 pub fn told_signature(s: Signature, noun: str) -> Finding {
     if s.trust == .Unsigned && !s.needed { return Finding { level: .Note, text: "the $noun is not signed, which Macs allow for code that isn't for Apple silicon", fix: "sign it all the same; bloodseal build does" } }
     if s.trust == .Unsigned { return Finding { level: .Bad, text: "the $noun is not signed, and Macs with Apple silicon refuse to run it", fix: "sign it; bloodseal build does" } }
-    if !s.fault.is_empty() { return Finding { level: .Bad, text: "the signature is broken, so macOS says the $noun is damaged: ${s.fault}", fix: "build and pack it again, and don't change it in between" } }
+    if !s.fault.is_empty() { return Finding { level: .Bad, text: "the signature is broken, so macOS ${if noun == "app" { "says the app is damaged" } else { "may refuse to run the $noun" }}: ${s.fault}", fix: "build and pack it again, and don't change it in between" } }
     let whose = match s.trust {
         .DeveloperId => "by ${s.by}",
         .NotForDownloads => "by ${s.by}, a certificate for testing or the App Store",

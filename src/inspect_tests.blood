@@ -66,6 +66,11 @@ test "whose signature it is, and the first open" {
     assert told_signature(old, "app").level == .Note
     assert (first_open(old, false, "") ?? told_signature(old, "app")).text.starts_with("macOS blocks the first open")
 
+    // Finder has a message for apps alone.
+    let changed = Signature { trust: .Nobody, fault: "changed" }
+    assert told_signature(changed, "app").text.ends_with("so macOS says the app is damaged: changed")
+    assert told_signature(changed, "tool").text.ends_with("so macOS may refuse to run the tool: changed")
+
     // Nothing opens these, so there is no way round to tell.
     for s in [Signature { trust: .Unsigned }, Signature { trust: .Nobody, fault: "changed" }] {
         assert told_signature(s, "app").level == .Bad && first_open(s, false, "") is .None
