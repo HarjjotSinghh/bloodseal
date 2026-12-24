@@ -2755,6 +2755,16 @@ def unusual_libraries(root):
     assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
     assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
 
+    # A library put together from two builds, each with its own name for itself. One is for other Macs.
+    halves = [library(f"half{arch}", arch, "-Wl,-headerpad_max_install_names", code="int half(void) { return 1; }\n", at=at) for arch, at in (("arm64", libs / "libhalf.dylib"), ("x86_64", "/usr/local/nowhere/libhalf.dylib"))]
+    run("/usr/bin/lipo", "-create", *halves, "-output", libs / "libhalf.dylib")
+    both = [linked(f"half{arch}", arch, "int half(void); int main(void) { return half() == 1 ? 0 : 1; }\n", libs / "libhalf.dylib", "-Wl,-headerpad_max_install_names") for arch in ("arm64", "x86_64")]
+    run("/usr/bin/install_name_tool", "-change", "/usr/local/nowhere/libhalf.dylib", libs / "libhalf.dylib", both[1])
+    run("/usr/bin/lipo", "-create", *both, "-output", root / "halves")
+    ready(root / "halves")
+    assert [p.name for p in copies.iterdir()] == ["libhalf.dylib"]
+    assert "nowhere" not in run("/usr/bin/otool", "-arch", "all", "-l", copies / "libhalf.dylib")
+
     # A library that is missing, and may be, leaves nothing to copy.
     gone = library("gone")
     maybe = linked("maybe", "arm64", "extern int gone(void) __attribute__((weak_import)); int main(void) { return gone ? 1 : 0; }\n", f"-Wl,-weak_library,{gone}", f"-Wl,-rpath,{libs}")

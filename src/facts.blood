@@ -110,20 +110,31 @@ priv fn facts_in(file: str, archs: Vec<str>, commands: str, loads: str) -> Facts
     let is = nature_of(commands)
     let listed: u64 = 0
     for line in commands.split("\n") { if line.trim() == "cmd LC_RPATH" { listed = listed + 1 } }
-    let others = outside_libraries(without_own_name(loads, is.own))
+    let others = outside_libraries(without_own_name(loads, own_names(commands)))
     let repeats = listed > is.folders.len()
     Facts { file: file.clone(), archs: archs.clone(), is, loads: outside_libraries(loads), others, repeats }
 }
 
-/// `otool -L` output without the name `own` that a library has for itself. It is there once for each
-/// processor, and can also be the name of another library that this one loads.
-pub fn without_own_name(otool: str, own: str) -> str {
-    if own.is_empty() { return otool.clone() }
+/// The names a library has for itself in `otool -l` output. Each processor's part can have another one,
+/// as in a file that was put together from two builds.
+pub fn own_names(commands: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = commands.split("cmd LC_ID_DYLIB\n")
+    for i in 1..parts.len() {
+        let name = nature_of("cmd LC_ID_DYLIB\n${parts[i]}").own
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// `otool -L` output without the names `own` that a library has for itself. There is one for each
+/// processor, and it can also be the name of another library that this one loads.
+pub fn without_own_name(otool: str, own: Vec<str>) -> str {
     let out = ""
     let gone = false
     for line in otool.split("\n") {
         if !line.starts_with("\t") { gone = false }
-        else if !gone && line.starts_with("\t$own (compatibility version ") { gone = true; continue }
+        else if !gone && own.contains((std.text.strip_prefix(line, "\t") ?? "").split(" (compatibility version ")[0]) { gone = true; continue }
         out.push(line)
         out.push("\n")
     }

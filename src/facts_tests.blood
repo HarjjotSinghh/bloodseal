@@ -22,9 +22,20 @@ test "the processors of several files" {
 
 test "a library's own name goes, and another library with that name stays" {
     let line = "\t@rpath/libz.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
-    assert outside_libraries(without_own_name("z:\n$line", "@rpath/libz.dylib")).is_empty()
-    assert outside_libraries(without_own_name("z:\n$line$line", "@rpath/libz.dylib")).len() == 1
-    let fat = without_own_name("z (architecture x86_64):\n${line}z (architecture arm64):\n$line", "@rpath/libz.dylib")
+    assert outside_libraries(without_own_name("z:\n$line", ["@rpath/libz.dylib"])).is_empty()
+    assert outside_libraries(without_own_name("z:\n$line$line", ["@rpath/libz.dylib"])).len() == 1
+    let fat = without_own_name("z (architecture x86_64):\n${line}z (architecture arm64):\n$line", ["@rpath/libz.dylib"])
     assert outside_libraries(fat).is_empty()
-    assert outside_libraries(without_own_name("z:\n$line", "")).len() == 1
+    assert outside_libraries(without_own_name("z:\n$line", [])).len() == 1
+}
+
+test "the parts of a library can have different names for themselves" {
+    let id = "Load command 3\n          cmd LC_ID_DYLIB\n      cmdsize 48\n         name"
+    let load = "Load command 4\n          cmd LC_LOAD_DYLIB\n         name /c.dylib (offset 24)\n"
+    let own = own_names("z (architecture x86_64):\n$id /a b/z.dylib (offset 24)\n${load}z (architecture arm64):\n$id /b/z.dylib (offset 24)\n$load")
+    assert own == ["/a b/z.dylib", "/b/z.dylib"]
+    assert own_names("z:\n$load").is_empty()
+    let after = " (compatibility version 1.0.0, current version 1.0.0)\n"
+    let loads = outside_libraries(without_own_name("z (architecture x86_64):\n\t/a b/z.dylib$after\t/c.dylib${after}z (architecture arm64):\n\t/b/z.dylib$after\t/c.dylib$after", own))
+    assert loads.len() == 1 && loads[0].path == "/c.dylib"
 }
