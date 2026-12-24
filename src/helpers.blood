@@ -86,7 +86,10 @@ pub fn way_to_libraries(inner: str) -> str {
 pub fn extras_of(p: Project, c: Config, app: str, program_home: str) -> Extras needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let resources = "$app/Contents/Resources"
     let all = programs_among(resources)?
-    let out = Extras { loaders: [], names: [std.path.file_name(path) ?? "" for path in all], left: [] }
+    // A link to a library is as good as the library to whoever looks for that name.
+    let named = all.clone()
+    for link in links_among(resources)? { named.push(link.clone()) }
+    let out = Extras { loaders: [], names: [std.path.file_name(path) ?? "" for path in named], left: [] }
     for inner in loose_programs(app, all) {
         let file = "$resources/$inner"
         let looked: Result<Nature, Problem> = try look_at(file)

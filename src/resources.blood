@@ -41,7 +41,7 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
 /// Stops at a link in `folder`, which `what` names, that leads out of it. Other Macs won't have the rest.
 pub fn refuse_links_out(folder: str, what: str, fix: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let home = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not look in $what", e) }
-    for link in lines_in(find([folder.clone(), "-type", "l"], "")?) {
+    for link in links_among(folder)? {
         let shown = std.text.strip_prefix(link, "$folder/") ?? link
         let leads = std.sys.Fs.resolve(link) catch { e => fail io_problem("could not follow the link $shown in $what", e) }
         if !leads.starts_with("$home/") { fail Problem { message: "the link $shown in $what leads out of the app, to $leads", fix: fix.clone() } }
@@ -91,6 +91,11 @@ priv fn depth(path: str) -> u64 {
 /// The programs and libraries in `folder`.
 pub fn programs_among(folder: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
     programs_in(find([folder.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?)
+}
+
+/// The links in `folder`.
+pub fn links_among(folder: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    lines_in(find([folder.clone(), "-type", "l"], "")?)
 }
 
 /// Signs the programs and libraries among the resources in `folder`. With a certificate, all of

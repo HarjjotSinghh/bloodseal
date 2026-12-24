@@ -305,7 +305,9 @@ priv fn point(file: str, changes: Vec<str>, add: str, name: str, work: str) need
     let apart = "$work/apart"
     std.sys.Fs.make_dir_all(apart) catch { e => fail io_problem("could not make a folder to work in", e) }
     for arch in archs {
-        let piece = "$apart/$arch"
+        // Its signature gets the name of the file for an identifier, so that name stays.
+        std.sys.Fs.make_dir_all("$apart/$arch") catch { e => fail io_problem("could not make a folder to work in", e) }
+        let piece = "$apart/$arch/$name"
         let _ = must("taking the program apart", "/usr/bin/lipo", [file.clone(), "-thin", arch.clone(), "-output", piece.clone()], "")?
         point(piece, changes, add, name, work)?
         joined.push(piece)
@@ -327,7 +329,7 @@ pub struct Gathered {
 /// The programs and libraries among the resources, for `bundle_libraries`.
 pub struct Extras {
     loaders: Vec<Loader>,
-    /// The file names of all programs and libraries there, those in frameworks too.
+    /// The file names of all programs and libraries there and of all links, those in frameworks too.
     names: Vec<str>,
     /// Why some of them can't be looked at.
     left: Vec<Problem>,
@@ -387,8 +389,11 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, 
 /// What to call `file` of the app: a resource by its path among them, anything else by its name.
 priv fn shown_name(app: str, file: str) -> str { std.text.strip_prefix(file, "$app/Contents/Resources/") ?? std.path.file_name(file) ?? file }
 
-/// The copy of a program or library among the resources that gets the changes.
-priv fn changed_copy(g: Gathering) -> str { "${g.work}/changed" }
+/// The folder for the copy of a program or library among the resources that gets the changes. The copy
+/// has the name of the original, which its signature can take for an identifier.
+priv fn changed_folder(g: Gathering) -> str { "${g.work}/changed" }
+
+priv fn changed_copy(g: Gathering, file: str) -> str { "${changed_folder(g)}/${std.path.file_name(file) ?? ""}" }
 
 /// Copies all that `first` leads to and points each at the next. One among the resources changes last,
 /// and only when all of that worked.
@@ -400,7 +405,7 @@ priv fn connect_all(mut g: Gathering, first: Loader) needs { std.sys.Fs, std.sys
         next = next + 1
         connect(mut g, l)?
     }
-    let changed = changed_copy(g)
+    let changed = changed_copy(g, first.file)
     if is_there(changed)? { std.sys.Fs.rename(changed, first.file) catch { e => fail io_problem("could not replace ${first.file}", e) } }
 }
 
@@ -416,7 +421,7 @@ priv fn take_back(mut g: Gathering, copied: Vec<Copied>, taken: Vec<str>) needs 
         else if is_there("$to/$first")? { std.sys.Fs.remove_tree("$to/$first") catch { e => fail io_problem("could not tidy up", e) } }
     }
     if copied.is_empty() && is_there(to)? { std.sys.Fs.remove_tree(to) catch { e => fail io_problem("could not tidy up", e) } }
-    for rest in [changed_copy(g), "${g.work}/apart"] {
+    for rest in [changed_folder(g), "${g.work}/apart"] {
         if is_there(rest)? { std.sys.Fs.remove_tree(rest) catch { e => fail io_problem("could not tidy up", e) } }
     }
     g.copied = copied.clone()
@@ -462,16 +467,20 @@ priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process
     let is_known = is_plugin
     for w in wanted {
         let name = copy_in(mut g, w.name, w.from, l, folders, runs_on)?
+        // Another file with this name in the app may be found first, so then only the full way will do.
+        // It is not always the way, because a program can lack the room for longer names.
+        let way = if is_beside(g, name) { "${way_from(g, l)}/" } else { BY_SEARCH.clone() }
+        let new_name = "$way$name"
         // macOS refuses a file that names one library twice, as one may that knew it by two names.
-        let new_name = "$BY_SEARCH$name"
-        while given.contains(new_name) { new_name = new_name.replace(BY_SEARCH, "$BY_SEARCH./") }
+        while given.contains(new_name) { new_name = new_name.replace(way, "$way./") }
         given.push(new_name.clone())
         if new_name != w.name || !g.program_names.contains(new_name) { is_known = false }
         for word in ["-change", w.name.clone(), new_name] { names.push(word.clone()) }
     }
     let file = l.file.clone()
     if l.may_fail && is_own {
-        file = changed_copy(g)
+        file = changed_copy(g, l.file)
+        std.sys.Fs.make_dir_all(changed_folder(g)) catch { e => fail io_problem("could not make a folder to work in", e) }
         copy_plain(l.file, l.file, file)?
     }
     let done: Result<(), Problem> = try point(file, names, if names.is_empty() { "" } else { l.rpath.clone() }, std.path.file_name(l.file) ?? "", g.work)
@@ -480,6 +489,21 @@ priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process
         // It would only have learned to find them without the program.
         std.sys.Fs.remove(file) catch { x => fail io_problem("could not tidy up", x) }
     }
+}
+
+/// Whether something among the resources has the file name of `name`, a library in `LIBRARIES`.
+priv fn is_beside(g: Gathering, name: str) -> bool {
+    let last = in_lowercase(std.path.file_name(name) ?? "")
+    for other in g.beside { if in_lowercase(other) == last { return true } }
+    false
+}
+
+/// The way from the file of `l` to `LIBRARIES`, whoever loads it.
+priv fn way_from(g: Gathering, l: Loader) -> str {
+    if !l.rpath.is_empty() { return l.rpath.clone() }
+    let way = "@loader_path"
+    for _ in 1..(std.text.strip_prefix(l.file, "${g.app}/$LIBRARIES/") ?? "").split("/").len() { way.push("/..") }
+    way
 }
 
 /// Copies the library at `from`, which `l` calls `path`, unless it is in the app already. Gives its name there.
@@ -499,7 +523,8 @@ priv fn copy_in(mut g: Gathering, path: str, from: str, l: Loader, folders: Vec<
     let name = if in_framework { "${std.path.file_name(whole) ?? ""}${std.text.strip_prefix(from, whole) ?? ""}" }
         else { std.path.file_name(path) catch { std.NotFound => fail Problem { message: "the app needs $path, which is not a library" } } }
     let copy = "$to/$name"
-    let own = "$BY_SEARCH$name"
+    // macOS takes a loaded library for any other that is wanted by the name it has for itself.
+    let own = if is_beside(g, name) { "$FROM_LOADER$name" } else { "$BY_SEARCH$name" }
     if !g.taken.contains(used) || !in_framework {
         // Two versions of one framework share its name.
         let first = name.split("/")[0]
