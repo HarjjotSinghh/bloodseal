@@ -8,6 +8,8 @@ pub struct BuildOptions {
     /// A program that is already built, to package as it is.
     binary: str = "",
     signer: Signer = Signer {},
+    /// Whether what the app needs before a build has just run.
+    prepared: bool = false,
 }
 
 pub struct Built {
@@ -296,7 +298,7 @@ pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { 
     // Asked now, so that nobody waits for a build that can't be saved.
     let _ = check_replaceable(app, c.id)?
     // First of all: it may make the icon or the resources too.
-    if options.binary.is_empty() { prepare(p, c)? }
+    if options.binary.is_empty() && !options.prepared { prepare(p, c)? }
     let work = make_work_folder(out)?
     let result = try assemble(p, c, options, work, app)
     tidy_up(work, result is .Err(_))?
