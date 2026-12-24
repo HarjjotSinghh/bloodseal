@@ -1,0 +1,58 @@
+namespace updates
+
+test "GitHub is asked once a day" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Says(answer("v2.0"), "200", 0) } {
+        std.sys.Env.Test.set("HOME", "/Users/ann")
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 40 * DAY * 1_000_000_000 })
+        assert newer_daily("you/lamp", "1.0", "com.example.lamp")? is .Some(_)
+        assert std.sys.Fs.exists("/Users/ann/Library/Caches/com.example.lamp/updates.json")?
+        // The answer stays for the day, and goes once the person has the new version.
+        assert newer_daily("you/lamp", "1.0", "com.example.lamp")? is .Some(Release { version: "2.0", .. })
+        assert newer_daily("you/lamp", "2.0", "com.example.lamp")? is .None
+        assert Runs.so_far().len() == 1
+        std.sys.Clock.Test.advance(std.time.Duration { ns: DAY * 1_000_000_000 })
+        assert newer_daily("you/lamp", "1.0", "com.example.lamp")? is .Some(_)
+        assert Runs.so_far().len() == 2
+    }
+}
+
+test "a failed request counts for the day too" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Says("", "000", 6) } {
+        std.sys.Env.Test.set("HOME", "/Users/ann")
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 40 * DAY * 1_000_000_000 })
+        assert (try newer_daily("you/lamp", "1.0", "com.example.lamp")) == .Err(Problem { message: "could not reach GitHub" })
+        assert newer_daily("you/lamp", "1.0", "com.example.lamp")? is .None
+        assert Runs.so_far().len() == 1
+    }
+}
+
+test "a memory that can't be right is asked again" {
+    let file = "/Users/ann/Library/Caches/com.example.lamp/updates.json"
+    let now = 40 * DAY
+    for text in [
+        "", "{}", "not json"
+        std.json.encode(Look { repository: "you/other", at: now, tag: "v9.0", notes: "" })
+        std.json.encode(Look { repository: "you/lamp", at: now + 1, tag: "v9.0", notes: "" })
+        std.json.encode(Look { repository: "you/lamp", at: now - DAY, tag: "v9.0", notes: "" })
+    ] {
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Says(answer("v2.0"), "200", 0) } {
+            std.sys.Env.Test.set("HOME", "/Users/ann")
+            std.sys.Clock.Test.advance(std.time.Duration { ns: now * 1_000_000_000 })
+            std.sys.Fs.make_dir_all("/Users/ann/Library/Caches/com.example.lamp")?
+            std.sys.Fs.write_atomic(file, std.bytes.of_str(text).view_of())?
+            assert newer_daily("you/lamp", "1.0", "com.example.lamp")? is .Some(Release { version: "2.0", .. })
+            assert Runs.so_far().len() == 1
+        }
+    }
+}
+
+test "without a place to remember nothing is asked" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Says(answer("v2.0"), "200", 0) } {
+        assert (try newer_daily("you/lamp", "1.0", "com.example.lamp")) is .Err(_)
+        std.sys.Env.Test.set("HOME", "/Users/ann")
+        for bad in ["", ".hidden", "../up", "a/b", "-x", "a b"] {
+            assert (try newer_daily("you/lamp", "1.0", bad)) is .Err(_)
+        }
+        assert Runs.so_far().is_empty()
+    }
+}
