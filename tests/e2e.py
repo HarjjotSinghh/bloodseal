@@ -314,6 +314,17 @@ def stopped_builds(root):
     assert sorted(leftovers(dist)) == sorted(f".bloodseal-{n}" for n in (f"{gone.pid}-1", f"{here}-0", f"{gone.pid}", "mine-0", f"{gone.pid}-3"))
     assert str(root) not in run("/usr/bin/hdiutil", "info") and (root / "elsewhere/kept.txt").exists()
 
+    # A last good app goes once there is a whole one again, even when it is locked in Finder.
+    aside = dist / f".bloodseal-{gone.pid}-4"
+    aside.mkdir()
+    (dist / "Tiny Tool.app").rename(aside / "last.app")
+    run("/usr/bin/chflags", "-R", "uchg", aside / "last.app/Contents")
+    assert "a stopped build left your last app" in run(SEAL, "doctor", folder)
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    assert aside.exists()
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    assert not aside.exists()
+
 
 def programs_in_resources(root):
     """Programs and libraries that come along run as well, whoever signs."""
@@ -624,6 +635,12 @@ def zip_file(root):
     run(SEAL, "zip", "--no-build", "--out", root / "elsewhere", folder)
     assert sorted(p.suffix for p in (root / "elsewhere").iterdir()) == [".sha256", ".zip"]
     run(SEAL, "zip", "--no-build", folder)  # packing twice replaces the first
+    # An app that is a link is packed under its own name.
+    (folder / "dist/Tiny Tool.app").rename(root / "moved.app")
+    (folder / "dist/Tiny Tool.app").symlink_to(root / "moved.app")
+    run(SEAL, "zip", "--no-build", folder)
+    run("/usr/bin/ditto", "-x", "-k", packed, root / "linked")
+    assert os.listdir(root / "linked") == ["Tiny Tool.app"]
     packed.unlink()
     packed.write_text("someone's own file")
     assert "in the way" in run(SEAL, "zip", "--no-build", folder, code=1)
@@ -647,13 +664,34 @@ def install(root):
     opened = subprocess.Popen([app / "Contents/MacOS/tiny-tool"])
     try:
         time.sleep(0.5)
-        assert "Tiny Tool is open" in run(SEAL, "install", "--binary", waits, "--to", apps, folder, code=1)
+        assert f"Tiny Tool is still running (process {opened.pid})" in run(SEAL, "install", "--binary", waits, "--to", apps, folder, code=1)
         assert "1.2.0" in run("/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", app / "Contents/Info.plist")
     finally:
         opened.kill()
         opened.wait()
-    assert "in place of version 1.2.0" in run(SEAL, "install", "--no-build", "--to", apps, folder)
+    assert "in place of version 1.2.0" in run(SEAL, "install", "--binary", waits, "--to", apps, folder)
     assert os.listdir(apps) == ["Tiny Tool.app"]
+
+    # A helper that outlives the app counts as the app.
+    helper = app / "Contents/Resources/helper"
+    shutil.copy(app / "Contents/MacOS/tiny-tool", helper)
+    opened = subprocess.Popen([helper])
+    try:
+        time.sleep(0.5)
+        assert f"(process {opened.pid})" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+    finally:
+        opened.kill()
+        opened.wait()
+    run("/usr/bin/chflags", "uchg", app / "Contents/Info.plist")
+    run(SEAL, "install", "--no-build", "--to", apps, folder)
+    assert not helper.exists() and os.listdir(apps) == ["Tiny Tool.app"]
+
+    # A ~ that the shell left alone. And a folder that can't be used is refused before the build.
+    run(SEAL, "install", "--no-build", "--to", "~/Mine/Apps", folder, env={**ENV, "HOME": str(root)})
+    assert (root / "Mine/Apps/Tiny Tool.app").is_dir()
+    for place, expect in (("", "--to is empty"), (root / "waits.c", "is not a folder")):
+        said = run(SEAL, "install", "--binary", waits, "--to", place, folder, code=1)
+        assert expect in said and "Built" not in said, said
 
     # A link to the built app is replaced. The app it led to stays.
     shutil.rmtree(app)
@@ -665,7 +703,8 @@ def install(root):
 
     apps.chmod(0o555)
     try:
-        assert "--to ~/Applications" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+        said = run(SEAL, "install", "--binary", waits, "--to", apps, folder, code=1)
+        assert "--to ~/Applications" in said and "Built" not in said, said
     finally:
         apps.chmod(0o755)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.someone.else"}))
@@ -677,12 +716,15 @@ def counted_builds(root):
     """build = "git" numbers the build after the commits, and never guesses."""
     folder = project(root, 'build = "git"\n')
     git = ["/usr/bin/git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    assert "can't count the commits" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    assert "can't count the commits" in said and "commit something" not in said, said
     run(*git, "init", "-q", cwd=root)
     assert "commit something first" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
     for n in range(3):
         run(*git, "commit", "-q", "--allow-empty", "-m", f"change {n}", cwd=root)
-    run(SEAL, "build", "--binary", ready_program(), folder)
+    # As from a git hook of another repository.
+    run(*git, "init", "-q", root / "other", cwd=root)
+    run(SEAL, "build", "--binary", ready_program(), folder, env={**ENV, "GIT_DIR": str(root / "other/.git"), "GIT_WORK_TREE": str(root / "other")})
     info = plistlib.loads((folder / "dist/Tiny Tool.app/Contents/Info.plist").read_bytes())
     assert info["CFBundleVersion"] == "3" and info["CFBundleShortVersionString"] == "1.2.0"
     run(*git, "commit", "-q", "--allow-empty", "-m", "one more", cwd=root)
@@ -847,27 +889,49 @@ def for_a_newer_mac(root):
 
 
 def last_build_survives(root):
-    """The disk refuses both the new app and putting the old one back."""
+    """When the disk refuses the new app, the last one stays where it is."""
     folder = project(root)
     dist = folder / "dist"
     run(SEAL, "build", "--binary", ready_program(), folder)
+    before = (dist / "Tiny Tool.app").stat().st_ino
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
 while [ "$1" != "-o" ]; do shift; done
 /bin/cp "{ready_program()}" "$2"
-/bin/chmod +a "everyone deny add_subdirectory" "{dist}"
+/bin/chmod +a "everyone deny add_subdirectory,delete_child" "{dist}"
 """)
     fake.chmod(0o755)
     try:
         said = run(SEAL, "build", folder, code=1, env={**ENV, "BLOOD": str(fake)})
     finally:
         run("/bin/chmod", "-N", dist)
-    assert "the last build is safe in" in said, said
-    kept = list(dist.glob(".bloodseal-*/last.app/Contents/Info.plist"))
-    assert len(kept) == 1, said
-    assert "a stopped build left your last app" in run(SEAL, "doctor", folder)
+    assert "could not replace the last build" in said, said
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", dist / "Tiny Tool.app")
+    assert (dist / "Tiny Tool.app").stat().st_ino == before
     run(SEAL, "build", "--binary", ready_program(), folder)
-    assert kept[0].exists()
+    assert os.listdir(dist) == ["Tiny Tool.app"]
+
+
+def other_disks(root):
+    """A disk in the older Mac format: apps get replaced there too, and one it would break is refused."""
+    folder = project(root)
+    disk = root / "disk"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "20m", "-fs", "HFS+", "-volname", "older", root / "older.dmg")
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", disk, root / "older.dmg")
+    try:
+        for _ in range(2):
+            run(SEAL, "install", "--binary", ready_program(), "--to", disk / "Apps", folder)
+            assert os.listdir(disk / "Apps") == ["Tiny Tool.app"]
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", disk / "Apps/Tiny Tool.app")
+        (folder / "\u00dcn\u00ef.txt").write_text("hi")
+        with open(folder / "bloodseal.toml", "a") as settings:
+            settings.write('resources = ["\u00dcn\u00ef.txt"]\n')
+        said = run(SEAL, "install", "--binary", ready_program(), "--to", disk / "Apps", folder, code=1)
+        assert "APFS" in said, said
+        assert os.listdir(disk / "Apps") == ["Tiny Tool.app"]
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", disk / "Apps/Tiny Tool.app")
+    finally:
+        run("/usr/bin/hdiutil", "detach", "-force", disk)
 
 
 def installed_places(root):
@@ -904,6 +968,18 @@ def first_run(root):
     assert 'name = "Tiny"' in text and 'icon = "icon.png"' in text
     assert "mac_icon_shape = true" in text
     assert "already there" in run(SEAL, "init", folder, code=1)
+    # Things that only look like an icon.
+    (folder / "bloodseal.toml").unlink()
+    (folder / "AppIcon.icns").mkdir()
+    (folder / "icon.icns").symlink_to(root / "nowhere.icns")
+    png(root / "outside.png", 1024, 1024)
+    (folder / "icon.png").rename(folder / "assets.png")
+    (folder / "icon.png").symlink_to(root / "outside.png")
+    (folder / "assets").mkdir()
+    (folder / "assets.png").rename(folder / "assets/icon.png")
+    run(SEAL, "init", folder)
+    assert 'icon = "assets/icon.png"' in (folder / "bloodseal.toml").read_text()
+    (folder / "AppIcon.icns").rmdir()
     png(folder / "clear.png", 1024, 1024, clear=100)
     for icon in ("clear.png", "missing.png", "AppIcon.icns"):
         (folder / "bloodseal.toml").unlink()
@@ -1227,7 +1303,7 @@ def release_workflow(root):
 
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, stopped_builds, installed_places,
+         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 

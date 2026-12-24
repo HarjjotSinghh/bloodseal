@@ -34,7 +34,7 @@ bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg
 bloodseal doctor    # looks for problems and changes nothing
 ```
 
-The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it. While it's open, its disk shows your app's icon. If you'd rather send a `.zip`, use `bloodseal zip`.
+The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it. While it's open, its disk shows your app's icon. If you'd rather send a `.zip`, use `bloodseal zip`. Finder and `unzip` open it as it was; if your app has files with accented names, some other unpacking tools misspell them, which breaks the signature.
 
 The settings file is short:
 
@@ -62,7 +62,7 @@ note     not built yet
 
 `bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`.
 
-`bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it runs.
+`bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
 
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program you already compiled, pass `--binary path/to/program`.
 
@@ -109,7 +109,7 @@ bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that do
 
 - Upload your app. The only network request is for a timestamp from Apple when you sign with a Developer ID, which sends a fingerprint of the signature. The Blood compiler may download your app's packages when it builds.
 - Replace an app with another id, or a `.dmg` or `.zip` it didn't make for your app.
-- Leave you without an app when a build fails. The last good one stays until the new one is ready.
+- Leave you without an app when a build or an install fails or is stopped. The last good one stays until the new one takes its place.
 - Pack or install an app whose signature is broken, or that was built before its settings, icon or resources last changed.
 - Pack an app that won't open on other Macs: one that needs a newer macOS than its settings say, or that links to libraries those Macs don't have, such as Homebrew's.
 

@@ -63,12 +63,24 @@ pub fn load_config(p: Project) -> Config needs { std.sys.Fs, std.sys.Process } f
 
 /// How many commits led to the one that is checked out in `folder`.
 priv fn commits(folder: str) -> str needs { std.sys.Process } fails { Problem } {
-    let count = ask("/usr/bin/git", ["rev-list", "--count", "HEAD"], folder)?
-    if !count.ok { fail Problem { message: "can't count the commits for build = \"git\": ${count.err.trim()}", fix: "commit something first, or give build a number" } }
-    if ask("/usr/bin/git", ["rev-parse", "--is-shallow-repository"], folder)?.out.trim() == "true" {
+    let count = git(["rev-list", "--count", "HEAD"], folder)?
+    if !count.ok {
+        let why = count.err.trim()
+        let fix = if why.contains("'HEAD'") { "commit something first, or give build a number" } else { "put right what git says, or give build a number" }
+        fail Problem { message: "can't count the commits for build = \"git\": $why", fix }
+    }
+    if git(["rev-parse", "--is-shallow-repository"], folder)?.out.trim() == "true" {
         fail Problem { message: "this copy of the repository doesn't have all its commits, so build = \"git\" would count too few", fix: "run git fetch --unshallow; on GitHub, give actions/checkout fetch-depth: 0" }
     }
     count.out.trim()
+}
+
+/// Asks git about the repository around `folder`. In a git hook, these variables would point it at
+/// the repository the hook is for.
+priv fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "/usr/bin/git"]
+    for w in words { args.push(w.clone()) }
+    ask("/usr/bin/env", args, folder)?
 }
 
 /// The compiler: `$$BLOOD` when set, else `blood` on the `PATH`.

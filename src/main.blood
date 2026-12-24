@@ -161,6 +161,10 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
         .Dmg { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Dmg)?,
         .Zip { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Zip)?,
         .Install { to, binary, sign, no_build, folder } => {
+            // Before the build, so that nobody waits for one that can't go there.
+            let p = open_project(folder ?? ".")?
+            let c = load_config(p)?
+            let _ = find_place(c, "${out_folder(p, "")?}/${c.name}.app", to)?
             let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
             let done = install_app(made.project, made.config, made.app, to, made.signer)?
             say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })

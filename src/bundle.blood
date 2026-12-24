@@ -47,7 +47,7 @@ priv fn refuse_installed_place(folder: str) fails { Problem } {
 }
 
 /// Where `folder` really is, links followed, even when its last parts don't exist yet.
-priv fn whole_path(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn whole_path(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
     let at = std.path.normalize(folder)
     if !at.starts_with("/") {
         let here = std.sys.Fs.resolve(".") catch { e => fail io_problem("could not open this folder", e) }
@@ -92,12 +92,31 @@ priv fn clear_stopped(out: str) needs { std.sys.Fs, std.sys.Process, std.sys.Std
         if parts.len() != 2 || !is_version(parts[0]) || parts[0].contains(".") { continue }
         if ask("/bin/ps", ["-p", parts[0].clone()], "")?.ok { continue }
         let work = "$out/${e.name}"
-        if is_there("$work/last.app")? { continue }
+        if is_there("$work/last.app")? && !is_replaced("$work/last.app", out, entries)? { continue }
         // It may have been stopped with a disk open.
         let _ = try close_disks(work)
-        // It is only tidying up, so a folder that won't go is no reason to stop this build.
-        std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
+        remove_work(work)?
     }
+}
+
+/// Whether `out` holds a whole app with the same id as the one at `old`.
+priv fn is_replaced(old: str, out: str, entries: Vec<std.sys.DirEntry>) -> bool needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let id = bundle_id(old)? ?? ""
+    if id.is_empty() { return false }
+    for e in entries {
+        let app = "$out/${e.name}"
+        if e.name.ends_with(".app") && (bundle_id(app)? ?? "") == id && (try check_signature(app)) is .Ok(_) { return true }
+    }
+    false
+}
+
+/// Removes a work folder. It is only tidying up, so one that won't go is no reason to stop.
+pub fn remove_work(work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if (try std.sys.Fs.remove_tree(work)) is .Ok(_) { return }
+    // An app locked in Finder, moved here to be replaced, can't go while it is locked.
+    let _ = ask("/usr/bin/chflags", ["-R", "nouchg,nouappnd", work.clone()], "")?
+    let _ = ask("/bin/chmod", ["-R", "u+rwX", work.clone()], "")?
+    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
 }
 
 /// A new, empty folder in `out` to work in. It never takes over one that is already there.
@@ -234,10 +253,10 @@ pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { 
 }
 
 /// Removes the work folder, unless something failed while the last good app was in it.
-pub fn tidy_up(work: str, failed: bool) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+pub fn tidy_up(work: str, failed: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let old = "$work/last.app"
     if failed && is_there(old)? { say("note: the last build is safe in $old"); return }
-    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
+    remove_work(work)?
 }
 
 priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
@@ -307,9 +326,21 @@ pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {
     if !ran.ok { fail Problem { message: "the signature on $app is broken: ${ran.err.trim()}", fix: "run bloodseal build again, and don't change files inside the app afterwards" } }
 }
 
-/// Moves the new bundle to `app`, keeping the old one until the new one is there.
+/// Moves the new bundle to `app`. An old one trades places with it in one step, so there is a whole
+/// app at `app` whenever this stops, and the old one ends up in the work folder.
 pub fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let replaces = check_replaceable(app, id)?
+    if replaces {
+        let traded = try {
+            std.sys.Fs.exchange(bundle, app)?
+            true
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Other { code }, .. } if code == std.os.ENOTSUP => false,
+            e => fail io_problem("could not replace the last build", e),
+        }
+        if traded { return }
+    }
+    // Disks that aren't APFS can't trade: move the old one aside until the new one is there.
     let old = "$work/last.app"
     if replaces { std.sys.Fs.rename(app, old) catch { e => fail io_problem("could not replace the last build", e) } }
     std.sys.Fs.rename(bundle, app) catch { e => {

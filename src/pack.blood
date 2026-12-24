@@ -58,7 +58,7 @@ pub fn pack_app(p: Project, c: Config, app: str, out: str, by: Signer, kind: Kin
     let work = make_work_folder(out)?
     let result = try pack(c, app, work, name, out, by, kind)
     if result is .Err(_) { let _ = try close_disks(work) }
-    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
+    remove_work(work)?
     match move result {
         .Ok(packed) => packed,
         .Err(e) => fail e,
@@ -70,7 +70,16 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer, ki
     if kind == .Dmg { make_dmg(c, app, work, made, by)? }
     // The signature is in files of its own, so nothing is lost without the extra attributes. With
     // them, some programs would unpack a second folder of odd files next to the app.
-    else { let _ = must("making the .zip", "/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", app.clone(), made.clone()], "")? }
+    else {
+        let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not open the app", e) }
+        // The .zip takes its folder's name from the app's, which is another when the app is a link.
+        if whole != app {
+            let copy = "$work/${c.name}.app"
+            let _ = must("copying the app", "/usr/bin/ditto", [whole, copy.clone()], "")?
+            whole = copy
+        }
+        let _ = must("making the .zip", "/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", whole, made.clone()], "")?
+    }
     let sum = must("adding up $name", "/usr/bin/shasum", ["-a", "256", name.clone()], work)?
     let made_sums = "$made.sha256"
     std.sys.write_text(made_sums, sum) catch { e => fail io_problem("could not write the checksum", e) }

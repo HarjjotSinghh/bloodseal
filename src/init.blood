@@ -48,9 +48,10 @@ priv fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
         for place in places {
             for name in names {
                 let path = "$up$place$name"
-                if !is_there("${p.folder}/$path")? { continue }
-                let bytes = std.sys.Fs.read("${p.folder}/$path") catch { e => fail io_problem("could not read $path", e) }
-                if icon_fault(path, bytes.view_of()) is .None { return path }
+                if !is_there("${p.folder}/$path")? || (try own_file(p, path, path)) is .Err(_) { continue }
+                // A folder with such a name, or a file that can't be read, is not the icon.
+                let read = try std.sys.Fs.read("${p.folder}/$path")
+                if read is .Ok(bytes) && icon_fault(path, bytes.view_of()) is .None { return path }
             }
         }
         if std.path.normalize("${p.folder}/$up") == p.top { break }
