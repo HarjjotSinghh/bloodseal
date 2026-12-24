@@ -6,6 +6,6 @@ test "programs in what file says" {
 }
 
 test "what is inside gets signed first" {
-    let all = signing_order(["/r/H.app/Contents/MacOS/h", "/r/H.app/Contents/Frameworks/F.framework/Versions/A/F", "/r/H.app/Contents/Frameworks/l.dylib", "/r/tool"], ["/r/H.app", "/r/H.app/Contents/Frameworks/F.framework", "/r/Pictures.bundle"])
+    let all = signing_order(["/r/H.app/Contents/MacOS/h", "/r/H.app/Contents/Frameworks/F.framework/Versions/A/F", "/r/H.app/Contents/Frameworks/l.dylib", "/r/tool"], ["/r/H.app", "/r/H.app/Contents/Frameworks/F.framework"])
     assert join(all, " ") == "/r/H.app/Contents/Frameworks/F.framework/Versions/A/F /r/H.app/Contents/Frameworks/l.dylib /r/H.app/Contents/Frameworks/F.framework /r/H.app/Contents/MacOS/h /r/tool /r/H.app"
 }

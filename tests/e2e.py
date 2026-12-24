@@ -459,6 +459,13 @@ def bundles_by_name(root):
     built = folder / "dist/Tiny Tool.app"
     run(SEAL, "build", "--binary", ready_program(), folder)
     run("/usr/bin/codesign", "--verify", "--strict", built / "Contents/Resources/Helper.app")
+    # A plug-in of the helper is signed too, even when it holds no program.
+    (helper / "PlugIns/words.bundle/Contents/Resources").mkdir(parents=True)
+    (helper / "PlugIns/words.bundle/Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.test.words", "CFBundlePackageType": "BNDL"}))
+    (helper / "PlugIns/words.bundle/Contents/Resources/words.txt").write_text("words")
+    (helper / "Resources/tool").unlink()
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    run("/usr/bin/codesign", "--verify", "--strict", built / "Contents/Resources/Helper.app")
     # macOS wants all of its plug-ins to be bundles, so this one can't be signed.
     (helper / "PlugIns/x.bundle").mkdir(parents=True)
     (helper / "PlugIns/x.bundle/words.txt").write_text("words")
@@ -466,8 +473,25 @@ def bundles_by_name(root):
     assert "signing Helper.app failed" in said and "x.bundle" in said and "add the Info.plist that a bundle has" in said, said
     shutil.rmtree(helper / "PlugIns")
     (helper / "Info.plist").unlink()
-    said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
-    assert "signing Helper.app failed" in said and "add the Info.plist" in said, said
+    for program in ("script", "program"):
+        said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+        assert "Helper.app has no Info.plist" in said and "add the Info.plist" in said, said
+        # On a disk where capitals don't count, codesign finds this one by the app's name.
+        shutil.copy(ready_program(), helper / "MacOS/helper")
+
+    # A framework that codesign can't read is a folder like any other, and so is a data file's name.
+    folder = project(root / "third", 'resources = ["fw", "Data.bundle"]\n')
+    (folder / "fw/Foo.framework/Versions/A/Resources").mkdir(parents=True)
+    (folder / "fw/Foo.framework/Versions/A/Resources/Info.plist").write_bytes(plist)
+    (folder / "fw/plain.framework").mkdir()
+    (folder / "Data.bundle/Resources").mkdir(parents=True)
+    (folder / "Data.bundle/Resources/Info.plist").write_bytes(plist)
+    shutil.copy(ready_program(), folder / "fw/Foo.framework/Versions/A/Foo")
+    shutil.copy(ready_program(), folder / "fw/plain.framework/tool")
+    run("clang", old, root / "main.c", root / "gone/libf.dylib", "-o", folder / "Data.bundle/tool")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: Data.bundle/tool in the resources can't run on other Macs" in said, said
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", folder / "dist/Tiny Tool.app")
 
 
 def action_finds_the_blood_version(root):
@@ -1618,6 +1642,65 @@ def helpers_same_name(root):
     assert "No problems found" in run(SEAL, "doctor", folder)
 
 
+def names_twice(root):
+    """A library gets its own name in the app when something else there has the same one."""
+    folder = project(root, 'resources = ["libs"]\nbundle_libraries = true\n')
+    old, room, away = "-mmacosx-version-min=14.0", "-Wl,-headerpad_max_install_names", root / "brew"
+    libs, app = folder / "libs", folder / "dist/Tiny Tool.app"
+    libs.mkdir()
+    away.mkdir()
+    for number in (1, 9):
+        (root / f"{number}.c").write_text(f"int x(void) {{ return {number}; }}\n")
+    (root / "foo.c").write_text("int x(void); int foo(void) { return x(); }\n")
+    (root / "main.c").write_text("int x(void); int main(void) { return x(); }\n")
+    (root / "calls.c").write_text("int foo(void); int main(void) { return foo(); }\n")
+
+    def library(source, to, name="", *more):
+        to.parent.mkdir(parents=True, exist_ok=True)
+        run("clang", old, room, "-dynamiclib", root / source, *more, "-install_name", name or to, "-o", to)
+
+    def packed(program):
+        said = run(SEAL, "build", "--binary", program, folder)
+        assert "warning" not in said and "note" not in said, said
+        away.rename(root / "gone")
+        run(app / "Contents/MacOS/tiny-tool", code=1)
+        assert "No problems found" in run(SEAL, "doctor", folder)
+        (root / "gone").rename(away)
+
+    # A framework, a program in the resources that is called the same, and the framework's own library
+    # with the name of another one that it loads.
+    library("1.c", away / "libz9.dylib")
+    inside = away / "Foo.framework/Versions/A"
+    library("foo.c", inside / "Foo", "", away / "libz9.dylib", "-Wl,-rpath,@loader_path/Libraries")
+    library("9.c", inside / "Libraries/libz9.dylib", "@rpath/libz9.dylib")
+    (inside / "Resources").mkdir()
+    (inside / "Resources/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.test.foo", "CFBundleExecutable": "Foo", "CFBundlePackageType": "FMWK"}))
+    (away / "Foo.framework/Versions/Current").symlink_to("A")
+    for name in ("Foo", "Resources"):
+        (away / "Foo.framework" / name).symlink_to(f"Versions/Current/{name}")
+    shutil.copy(ready_program(), libs / "foo")
+    run("clang", old, room, root / "calls.c", inside / "Foo", "-o", root / "calls")
+    packed(root / "calls")
+    run(SEAL, "dmg", "--no-build", folder)
+    (libs / "foo").unlink()
+
+    # Nothing leads the program to the other one, so it needs no room for a longer name.
+    library("9.c", libs / "libz9.dylib", "@rpath/libz9.dylib")
+    run("clang", old, root / "main.c", away / "libz9.dylib", "-o", root / "tight")
+    packed(root / "tight")
+
+    # An accent is one letter, or a letter and a mark. The disk takes the two for the same.
+    (libs / "libz9.dylib").unlink()
+    one, two = unicodedata.normalize("NFC", "libé.dylib"), unicodedata.normalize("NFD", "libé.dylib")
+    library("1.c", away / one)
+    library("9.c", libs / two, f"@rpath/{two}")
+    run("clang", old, room, root / "main.c", away / one, "-o", libs / "tool", "-Wl,-rpath,@loader_path")
+    shutil.copy(ready_program(), root / "ready")
+    assert "note" not in run(SEAL, "build", "--binary", root / "ready", folder)
+    away.rename(root / "gone")
+    run(app / "Contents/Resources/libs/tool", code=1)
+
+
 def helpers_left_alone(root):
     """Programs among the resources that need nothing from outside the app stay as they are."""
     folder = project(root, 'resources = ["bin", "lib"]\nbundle_libraries = true\n')
@@ -2675,7 +2758,7 @@ def release_workflow(root):
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
