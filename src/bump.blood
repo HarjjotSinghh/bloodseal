@@ -110,8 +110,12 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
     let c = parse_config(settings, p.manifest.version)?
     let now = c.version.clone()
     let next = next_version(now, step)?
-    let tagged = git(["tag", "--list", "v$next"], p.folder)?
-    if tagged.ok && !tagged.out.trim().is_empty() { fail Problem { message: "the tag v$next is there already", fix: "pick a higher version" } }
+    // Without Apple's tools, git would only open a window that offers to install them.
+    let has_git = tools_fault()? is .None
+    if has_git {
+        let tagged = git(["tag", "--list", "v$next"], p.folder)?
+        if tagged.ok && !tagged.out.trim().is_empty() { fail Problem { message: "the tag v$next is there already", fix: "pick a higher version" } }
+    }
 
     // Everything is worked out before the first file changes.
     let changes: Vec<Change> = []
@@ -169,7 +173,7 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
     if !built.is_empty() { say("The build number is now $built") }
     if !title.is_empty() { say("\"Unreleased\" in $CHANGELOG is now \"$title\"") }
     for n in notes { say("note: $n") }
-    if git(["rev-parse", "--is-inside-work-tree"], p.folder)?.out.trim() != "true" { return }
+    if !has_git || git(["rev-parse", "--is-inside-work-tree"], p.folder)?.out.trim() != "true" { return }
     say("Next: look it over with git diff, and then")
     say("  git commit -am \"Version $next\"")
     // With a message, because git asks for one when it is set to sign tags.
