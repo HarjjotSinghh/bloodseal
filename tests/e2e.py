@@ -191,6 +191,64 @@ MODE = "a <b> & c"
     assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
 
 
+def translated_texts(root):
+    """macOS itself picks the texts, for people with different languages."""
+    source = root / "speaks.m"
+    source.write_text("""#import <Foundation/Foundation.h>
+int main(void) {
+    NSBundle *b = NSBundle.mainBundle;
+    for (NSString *key in @[@"CFBundleDisplayName", @"NSHumanReadableCopyright", @"NSMicrophoneUsageDescription"]) puts([[b objectForInfoDictionaryKey:key] UTF8String]);
+    puts([[NSFileManager.defaultManager displayNameAtPath:b.bundlePath] UTF8String]);
+}
+""")
+    program = root / "speaks"
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", "-framework", "Foundation", source, "-o", program)
+    folder = project(root, '''copyright = "Me"
+[permissions]
+microphone = "To hear"
+[translations.de]
+name = "Lämpchen"
+copyright = "Ich"
+microphone = "Hört \\"zu\\" & <mehr>;\\nimmer"
+[translations.zh-Hans]
+microphone = "听"
+''', name="Lamp")
+    app = folder / "dist/Lamp.app"
+
+    def seen(language):
+        return run(app / "Contents/MacOS/lamp", "-AppleLanguages", f"({language})").splitlines()
+
+    run(SEAL, "build", "--binary", program, folder)
+    # Finder leaves .app out of a name when people hide extensions, so only the start counts.
+    *texts, shown = seen("de-AT")
+    assert texts == ["Lämpchen", "Ich", 'Hört "zu" & <mehr>;', "immer"] and shown.startswith("Lämpchen"), (texts, shown)
+    for language in ["en-IN", "fr-FR"]:
+        *texts, shown = seen(language)
+        assert texts == ["Lamp", "Me", "To hear"] and shown.startswith("Lamp"), (texts, shown)
+    # A language without a text of its own for something gets the original.
+    assert seen("zh-Hans-CN")[:3] == ["Lamp", "Me", "听"]
+    for file in (app / "Contents/Resources").glob("*.lproj/InfoPlist.strings"):
+        run("/usr/bin/plutil", "-lint", file)
+        assert file.stat().st_mode & 0o777 == 0o644
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+    assert "changed since" not in run(SEAL, "doctor", folder)
+
+    settings = folder / "bloodseal.toml"
+    kept = settings.read_text()
+    settings.write_text(kept.replace("听", "听见"))
+    assert "changed since" in run(SEAL, "doctor", folder)
+
+    # Files of the project's own for a language stay, as long as they aren't the same file.
+    (folder / "de.lproj").mkdir()
+    (folder / "de.lproj/Localizable.strings").write_text('"a" = "b";')
+    settings.write_text('resources = ["de.lproj"]\n' + kept)
+    run(SEAL, "build", "--binary", program, folder)
+    assert (app / "Contents/Resources/de.lproj/Localizable.strings").exists() and seen("de")[0] == "Lämpchen"
+    (folder / "de.lproj/InfoPlist.strings").write_text('"CFBundleName" = "x";')
+    assert "already have a de.lproj/InfoPlist.strings" in run(SEAL, "build", "--binary", program, folder, code=1)
+    assert seen("de")[0] == "Lämpchen" and not leftovers(folder)
+
+
 def changes_are_noticed(root):
     """Whatever goes into the app makes the built one out of date when it changes."""
     folder = project(root, 'resources = ["data"]\n')
@@ -3262,7 +3320,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
