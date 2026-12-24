@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.0
+
+- macOS can show your app's name, its copyright line and the reasons for its permissions in people's own language. Add a table such as `[translations.de]` to `bloodseal.toml`; [docs/config.md](docs/config.md#other-languages) shows how.
+
 ## 0.20.0
 
 - Releases made by the workflow from `bloodseal github` start with what your `CHANGELOG.md` says about the version. It may be in the app's folder, or at the top of the workspace or repository. A workflow file you already have stays as it is; [docs/github.md](docs/github.md#release-notes) shows the two lines to add.
