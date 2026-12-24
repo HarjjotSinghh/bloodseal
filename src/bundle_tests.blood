@@ -134,3 +134,11 @@ test "the framework a library is in, and the version of it" {
     assert version_of("/x/Flat.framework", "/x/Flat.framework/Flat") == "/x/Flat.framework"
     assert framework_of("/x/libz.dylib") == ""
 }
+
+test "which build flags leave the last program usable" {
+    let none: Vec<str> = []
+    assert can_keep(none)
+    assert can_keep(["--opt=size", "--lto=thin"])
+    assert !can_keep(["--opt=size", "--symbols"])
+    assert !can_keep(["--pgo=run.profile"])
+}

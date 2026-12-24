@@ -243,8 +243,32 @@ pub fn compiler_path() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem 
     std.sys.Fs.resolve(program) catch { e => fail io_problem("could not find the compiler in BLOOD", e) }
 }
 
+/// Whether the compiler can tell from its last program that nothing changed, also with these flags. Not
+/// known for a profile, and the symbols of `--symbols` go next to the program.
+pub fn can_keep(flags: Vec<str>) -> bool {
+    for f in flags { if !f.starts_with("--opt=") && !f.starts_with("--lto=") { return false } }
+    true
+}
+
+/// Compiles to a place in the compiler's own folder and copies the program to `to`. When nothing has
+/// changed, the compiler finds its last program there and doesn't link it again. While another
+/// bloodseal uses that place, this one compiles straight to `to`.
 priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let entry = if c.entry.is_empty() { p.manifest.entry.clone() } else { c.entry.clone() }
+    let place = "${p.top}/.blood/bloodseal/$entry"
+    if entry.is_empty() || entry.contains("/") || !can_keep(c.build_flags) { compile_to(p, c, entry, to)?; return }
+    let made = try std.sys.Fs.make_dir_all(place)
+    if made is .Err(_) { compile_to(p, c, entry, to)?; return }
+    let .Ok(lock) = try std.sys.Fs.open("$place/.lock", .ReadWriteCreateNoFollow) else { compile_to(p, c, entry, to)?; return }
+    let free = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+    let kept = "$place/${std.path.file_name(to) ?? "program"}"
+    let done = if free is .Ok(_) { try { compile_to(p, c, entry, kept)?; copy_plain("the program", kept, to)? } } else { try compile_to(p, c, entry, to) }
+    // This also gives the place to the next one.
+    let _ = try std.sys.Fs.close(move lock)
+    done?
+}
+
+priv fn compile_to(p: Project, c: Config, entry: str, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
     let blood = compiler_path()?
     let have = own_version(blood)?
@@ -262,7 +286,7 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
     let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}"]
     for s in release { args.push(s.clone()) }
-    for w in [blood, "build", entry, "--release", "-o", to.clone()] { args.push(w.clone()) }
+    for w in [blood, "build", entry.clone(), "--release", "-o", to.clone()] { args.push(w.clone()) }
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
         let locked = locked_version(p)?

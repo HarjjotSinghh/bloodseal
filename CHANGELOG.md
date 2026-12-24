@@ -6,6 +6,7 @@
 - `bundle_libraries = true` is much quicker with many libraries: a build with 300 small ones takes 8 seconds and no longer a minute. The app is the same.
 - `bloodseal run | head -1` ends and stops the app, the next time the app prints something. It used to wait forever with an app that prints a lot. The exit code is 141, as for other commands.
 - Vietnamese letters become plain ones in ids and file names, as other accented letters do: `Phở` gives `pho`, where it was `ph`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
+- `bloodseal build` takes less than half as long when your code hasn't changed: 0.6 seconds instead of 1.4 for the example app. It keeps the last program in `.blood/bloodseal`, where the compiler sees that nothing has to be linked again. Icon sizes that are the same picture are drawn once.
 
 ## 0.29.0
 

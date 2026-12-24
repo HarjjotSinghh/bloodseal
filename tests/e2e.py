@@ -126,6 +126,41 @@ def compiles_and_runs(root):
     assert "tiny runs" in run(signed / "Contents/MacOS/tiny-tool")
 
 
+def compiles_again(root):
+    """The program of the last build is used again only while it is the right one."""
+    folder = project(root, 'min_macos = "14.0"\n')
+    program = folder / "dist/Tiny Tool.app/Contents/MacOS/tiny-tool"
+    run(SEAL, "build", folder)
+    first = program.read_bytes()
+    run(SEAL, "build", folder)
+    assert program.read_bytes() == first
+
+    kept = [f for f in (folder / ".blood/bloodseal").rglob("tiny-tool") if f.is_file()]
+    assert len(kept) == 1, kept
+    kept[0].write_bytes(Path("/usr/bin/true").read_bytes())
+    run(SEAL, "build", folder)
+    assert "tiny runs" in run(program)
+
+    source = folder / "src/main.blood"
+    source.write_text(source.read_text().replace("tiny runs", "tiny walks"))
+    (folder / "bloodseal.toml").write_text((folder / "bloodseal.toml").read_text().replace("14.0", "15.0"))
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+    said = run("/usr/bin/vtool", "-show-build", program)
+    assert "minos 15.0" in said, said
+
+    # Two at once don't get in each other's way, and a file in the place of the folder is no problem.
+    both = [subprocess.Popen([SEAL, "build", "--out", root / name, folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in ("one", "two")]
+    for at, name in zip(both, ("one", "two")):
+        said = at.communicate(timeout=300)[0]
+        assert at.returncode == 0, said
+        assert "tiny walks" in run(root / name / "Tiny Tool.app/Contents/MacOS/tiny-tool")
+    shutil.rmtree(folder / ".blood/bloodseal")
+    (folder / ".blood/bloodseal").write_text("in the way")
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+
+
 def compile_error_keeps_last_app(root):
     folder = project(root)
     run(SEAL, "build", "--binary", ready_program(), folder)
@@ -4449,7 +4484,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
