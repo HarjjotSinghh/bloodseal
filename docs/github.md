@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.22.0
+        uses: HarjjotSinghh/bloodseal@v0.23.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
           [ -z "$CHANGES" ] || NOTES="$(cat "$CHANGES"; echo; echo "$NOTES")"
@@ -43,7 +43,7 @@ jobs:
 
 The release starts with what your [changelog](#release-notes) says about the version. `NOTES` comes next, above the list of changes that GitHub writes. It tells people how to open an app that Apple hasn't checked. Change it as you like. Once you [notarize](signing.md) your app, the second paragraph can go.
 
-If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
+If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). With `bloodseal github --tap you/homebrew-tap`, each release puts that file into your tap too; it needs [a key](homebrew.md#a-key-for-the-tap). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
 
 The `.dmg` is named after the version in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
@@ -108,7 +108,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.22.0
+        uses: HarjjotSinghh/bloodseal@v0.23.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}

@@ -99,14 +99,14 @@ homepage = "https://github.com/you/lamp"
 about = "Switches a lamp on and off"
 ```
 
-[docs/homebrew.md](docs/homebrew.md) has the steps.
+[docs/homebrew.md](docs/homebrew.md) has the steps. `bloodseal github --tap you/homebrew-tap` has every release update your tap by itself.
 
 ## When you release a new version
 
 People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.22.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.23.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.

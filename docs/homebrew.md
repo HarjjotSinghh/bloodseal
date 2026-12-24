@@ -19,7 +19,7 @@ People then install the app with:
 brew install --cask you/tap/lamp
 ```
 
-For each new version, make the `.dmg` and the cask again and replace the file in `Casks`.
+For each new version, make the `.dmg` and the cask again and replace the file in `Casks`. [GitHub can do that for you](#from-a-workflow).
 
 ## Command-line tools
 
@@ -50,16 +50,45 @@ bloodseal adds the name of the file to that address. `{version}` stands for the 
 
 ## From a workflow
 
-The [GitHub Action](github.md) writes the cask when you ask for it:
+A release on [GitHub](github.md) can put the new cask or formula into your tap by itself. In your app's folder, run:
 
-```yaml
-      - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.22.0
-        with:
-          cask: true
+```sh
+bloodseal github --tap you/homebrew-tap
 ```
 
-`steps.seal.outputs.cask` is the path of the file. Add it to the release next to the `.dmg`, then copy it to your tap. A tool needs no setting for this: when `tar` writes a formula, `steps.seal.outputs.formula` is its path.
+The workflow then ends with this step, after the one that makes the release:
+
+```yaml
+      - uses: HarjjotSinghh/bloodseal/tap@v0.23.0
+        with:
+          tap: you/homebrew-tap
+          file: ${{ steps.seal.outputs.cask }}
+          key: ${{ secrets.HOMEBREW_TAP_KEY }}
+```
+
+If you already have a `release.yml`, add the step to it by hand, and `cask: true` to the settings of the first action. For a tool, the file is `${{ steps.seal.outputs.formula }}`, and it needs no `cask: true`.
+
+### A key for the tap
+
+The workflow of one repository can't write to another, so it needs a key. This one opens your tap and nothing else. The tap has to exist on GitHub, but it may be empty. In your app's repository, run:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "releases of lamp" -f tap-key
+gh repo deploy-key add tap-key.pub --repo you/homebrew-tap --title "Releases of lamp" --allow-write
+gh secret set HOMEBREW_TAP_KEY < tap-key
+rm tap-key tap-key.pub
+```
+
+Every app needs a key of its own. To take one back, delete it under Settings, Deploy keys in your tap.
+
+### What it does
+
+- A cask goes into `Casks`, a formula into `Formula`. If your tap keeps its formulas in `HomebrewFormula` or at the top, it goes there. A file that is already in a subfolder is replaced where it is.
+- If the tap already has a newer version, it stays. Running an old release again changes nothing for people.
+- If two releases update the tap at the same moment, the later one tries again, three times at most.
+- If the tap can't be updated, the release is still there, and it has the file. Put it into the tap by hand.
+
+This was tested with git repositories on the same Mac, not yet with a real tap on GitHub.
 
 ## Apps Apple hasn't checked
 
