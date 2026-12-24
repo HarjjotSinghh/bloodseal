@@ -42,11 +42,13 @@ pub fn release_workflow(r: Release) -> str {
     // The file Homebrew reads: a cask for an app, and a formula for a tool.
     let brew = if r.tool.is_empty() { "CASK" } else { "FORMULA" }
     let brew_file = if r.cask { " \"$$$brew\"" } else { "" }
+    out.push("          [ -z \"$$CHANGES\" ] || NOTES=\"$$(cat \"$$CHANGES\"; echo; echo \"$$NOTES\")\"\n")
     out.push("          gh release create \"$$TAG\" --verify-tag --notes \"$$NOTES\" --generate-notes \"$$$file\" \"$$CHECKSUM\"$brew_file\n")
     out.push("        env:\n          GH_TOKEN: $${{ github.token }}\n          TAG: $${{ github.ref_name }}\n")
     out.push("          VERSION: $${{ steps.seal.outputs.version }}\n")
     out.push("          $file: $${{ steps.seal.outputs.${in_lowercase(file)} }}\n")
     out.push("          CHECKSUM: $${{ steps.seal.outputs.checksum }}\n")
+    out.push("          CHANGES: $${{ steps.seal.outputs.changes }}\n")
     if r.cask { out.push("          $brew: $${{ steps.seal.outputs.${in_lowercase(brew)} }}\n") }
     // GitHub puts these above the notes it writes itself.
     if !r.tool.is_empty() {
