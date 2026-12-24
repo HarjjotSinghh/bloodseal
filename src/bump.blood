@@ -125,8 +125,10 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
     let built = next_build(build, now, next)
     if !build.is_empty() && !c.counts_commits {
         let made = if built.is_empty() { "" } else { with_setting(settings, "build", build, built) }
-        if made.is_empty() { notes.push("build = \"$build\" in $CONFIG_FILE is as it was; macOS wants a higher one for each release") }
-        else { put_in(mut changes, path, made) }
+        if made.is_empty() {
+            built = ""
+            notes.push("build = \"$build\" in $CONFIG_FILE is as it was; macOS wants a higher one for each release")
+        } else { put_in(mut changes, path, made) }
     }
     let m = p.manifest.clone()
     if m.version == now {
