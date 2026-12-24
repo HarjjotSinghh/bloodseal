@@ -10,10 +10,16 @@ test "a step raises its part of the version and clears the ones after it" {
 }
 
 test "a version has to go up" {
-    for step in ["1.2.3", "1.2.2", "0.9.0", "v1.2.3", "1.3.0-beta", "examples/lamp", "", "Major", "1.2.3.4"] {
+    for step in ["1.2.3", "1.2.2", "0.9.0", "v1.2.3", "1.3.0-beta", "examples/lamp", "", "Major", "1.2.3.4", "01.3.0", "1.03.0"] {
         let got: Result<str, Problem> = try next_version("1.2.3", step)
         assert got is .Err(_)
     }
+}
+
+test "a step doesn't lead to a version that the settings can't have" {
+    let got: Result<str, Problem> = try next_version("1.2.999999999", "patch")
+    assert got is .Err(_)
+    assert next_version("1.2.999999999", "minor")? == "1.3.0"
 }
 
 test "a build number goes up, whatever way it is written" {

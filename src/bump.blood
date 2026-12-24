@@ -11,14 +11,18 @@ pub fn next_version(now: str, step: str) -> str fails { Problem } {
     let place: u64 = if step == "major" { 0 } else if step == "minor" { 1 } else if step == "patch" { 2 } else { 3 }
     if place == 3 {
         let to = std.text.strip_prefix(step, "v") ?? step
-        if !is_version(to) { fail Problem { message: "\"$step\" is neither a step nor a version", fix: "use major, minor, patch, or a version such as 1.2.0" } }
+        let has_spare_zero = false
+        for p in to.split(".") { if p.len() > 1 && p.starts_with("0") { has_spare_zero = true } }
+        if !is_version(to) || has_spare_zero { fail Problem { message: "\"$step\" is neither a step nor a version", fix: "use major, minor, patch, or a version such as 1.2.0" } }
         if !is_newer(to, now) { fail Problem { message: "version $to does not come after $now, the version in the settings", fix: "a new release needs a higher version" } }
         return to.clone()
     }
     while parts.len() <= place { parts.push(0) }
     parts[place] += 1
     for i in place + 1..parts.len() { parts[i] = 0 }
-    join(["$p" for p in parts], ".")
+    let next = join(["$p" for p in parts], ".")
+    if !is_version(next) { fail Problem { message: "there is no $step version after $now", fix: "a part of a version has 9 digits at most, so raise one before it" } }
+    next
 }
 
 /// The text that `key` has at the top of `bloodseal.toml`, or "" when it isn't there.
