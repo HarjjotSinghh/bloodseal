@@ -1786,7 +1786,8 @@ int main(int n, char **said) {
 
 def crashed_app(root):
     """`run` says why the app crashed, from the report macOS writes."""
-    name = "Tiny Crash With Many Words"
+    # A new name each time: macOS writes only so many reports a day about one program.
+    name = f"Tiny Crash With Many Words {os.getpid()}"
     folder = project(root, "menu_bar_only = true\n", name=name)
     (root / "crash.c").write_text("""#include <dlfcn.h>
 #include <stdio.h>
@@ -1828,7 +1829,7 @@ def missing_permissions(root):
 #include <stdio.h>
 int main(int n, char **said) {
     if (n > 5) { AudioQueueRef q; AudioQueueNewInput(0, 0, 0, 0, 0, 0, &q); return objc_getClass("CNContactStore") != objc_getClass("AVCaptureDevice"); }
-    if (n > 6) { puts("we provide"); puts("a sound"); }
+    if (n > 6) { puts("we provide"); puts("a sound"); puts("MyNSAppleScript"); }
     return 0;
 }
 ''')
