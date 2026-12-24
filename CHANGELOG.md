@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The GitHub Action looks at the finished `.dmg` or `.tar.gz` with `bloodseal inspect` and stops before the release when people on other Macs would have a problem with it. Workflows that `bloodseal github` wrote get this with the new version of the action. `inspect: false` switches it off. [docs/github.md](docs/github.md) says more.
+
 ## 0.29.0
 
 - `bloodseal github` refuses a made-up id, one that starts with `com.example.`, because the first release with it would fail. `dmg`, `zip`, `tar` and `cask` print a note about it. If you have no domain, `io.github.yourname.app` works too.

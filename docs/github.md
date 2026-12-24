@@ -1,6 +1,6 @@
 # Building on GitHub
 
-This repository is also a GitHub Action. It installs bloodseal and the Blood release your app asks for, builds the `.dmg`, and runs `bloodseal doctor` on the result.
+This repository is also a GitHub Action. It installs bloodseal and the Blood release your app asks for, builds the `.dmg`, and checks the result with `bloodseal doctor` and `bloodseal inspect`.
 
 Run this in your app's folder:
 
@@ -46,6 +46,15 @@ The release starts with what your [changelog](#release-notes) says about the ver
 If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). With `bloodseal github --tap you/homebrew-tap`, each release puts that file into your tap too; it needs [a key](homebrew.md#a-key-for-the-tap). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
 
 The `.dmg` is named after the version in `bloodseal.toml` or, when there is none, the one in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
+
+It also stops when `bloodseal inspect` finds a problem in the finished `.dmg`: something that people on other Macs would meet, such as a broken signature or a library that only the runner has. The job's log says what it is and how to fix it. Notes, such as the one about the first open, don't stop it. If you have a good reason to publish the file anyway, give the action `inspect: false`:
+
+```yaml
+      - id: seal
+        uses: HarjjotSinghh/bloodseal@v0.29.0
+        with:
+          inspect: false
+```
 
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
 
@@ -101,6 +110,7 @@ A `release.yml` written by bloodseal 0.19 or older doesn't do this yet. Move the
 | `sign` | none | Which certificate to use, like `--sign`. Only needed when the `.p12` file holds more than one. `"-"` makes an ad hoc signature. |
 | `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). Tools don't need it: they get their formula either way. |
+| `inspect` | `true` | `false` leaves out the check with `bloodseal inspect`, so that a problem in the finished file no longer stops the job. |
 
 It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. `changes` is the path of a file with what your changelog says about this version, and empty when it says nothing. A tool has `archive` in place of `dmg`, and `formula` in place of `cask`; `app` is the program itself. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
 
