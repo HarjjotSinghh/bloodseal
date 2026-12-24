@@ -70,7 +70,7 @@ pub fn is_version_constant(line: str, version: str) -> bool {
 /// `text` with `next` in each mention of the version `now` of the GitHub repository `ours`, such as
 /// `owner/name@v1.2.0`, or `owner/name/folder@v1.2.0` for an action in a folder of it.
 pub fn with_mentions(text: str, ours: str, now: str, next: str) -> str {
-    let plain = in_lowercase(text)
+    let plain = in_plain_lowercase(text)
     let name = in_lowercase(ours)
     let out = ""
     let done: u64 = 0
@@ -95,6 +95,17 @@ pub fn with_mentions(text: str, ours: str, now: str, next: str) -> str {
         from = end
     }
     out.push(text[done..])
+    out
+}
+
+/// `text` in lowercase, with a space for each byte outside ASCII. No repository has one in its name, so
+/// a curly quote or a Chinese character next to a name is not a part of it.
+priv fn in_plain_lowercase(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = std.text.byte(text, i)
+        out.push_byte(if b >= 65 && b <= 90 { b + 32 } else if b < 128 { b } else { 32 })
+    }
     out
 }
 
