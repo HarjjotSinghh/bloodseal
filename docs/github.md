@@ -26,6 +26,7 @@ jobs:
         uses: HarjjotSinghh/bloodseal@v0.19.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
+          [ -z "$CHANGES" ] || NOTES="$(cat "$CHANGES"; echo; echo "$NOTES")"
           gh release create "$TAG" --verify-tag --notes "$NOTES" --generate-notes "$DMG" "$CHECKSUM"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,19 +34,48 @@ jobs:
           VERSION: ${{ steps.seal.outputs.version }}
           DMG: ${{ steps.seal.outputs.dmg }}
           CHECKSUM: ${{ steps.seal.outputs.checksum }}
+          CHANGES: ${{ steps.seal.outputs.changes }}
           NOTES: |
             This app needs an Apple silicon Mac with macOS 15.0 or later. Open the `.dmg` and drag the app to Applications.
 
             Apple has not checked this app, so macOS blocks the first open. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.
 ```
 
-`NOTES` goes at the top of the release, above the list of changes that GitHub writes. It tells people how to open an app that Apple hasn't checked. Change it as you like. Once you [notarize](signing.md) your app, the second paragraph can go.
+The release starts with what your [changelog](#release-notes) says about the version. `NOTES` comes next, above the list of changes that GitHub writes. It tells people how to open an app that Apple hasn't checked. Change it as you like. Once you [notarize](signing.md) your app, the second paragraph can go.
 
 If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
 
 The `.dmg` is named after the version in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
+
+## Release notes
+
+Keep a `CHANGELOG.md` with a heading for each version, and each release starts with what is below its heading:
+
+```markdown
+# Changelog
+
+## 1.1.0
+
+- The lamp can blink.
+
+## 1.0.0
+
+- First release.
+```
+
+`## [1.1.0] - 2026-12-24`, `## v1.1.0` and `## Lamp 1.1.0` work too. Smaller headings below a version, such as `### Added`, belong to it. The file can be in the app's folder, or at the top of its workspace or repository. If there are several, the one in the app's folder counts.
+
+To see what a release will say, run this in your app's folder:
+
+```sh
+bloodseal notes
+```
+
+Without a changelog, or without a word about the version, the release still goes ahead with the rest of its notes. `bloodseal doctor` tells you when your changelog lists other versions but not this one.
+
+A `release.yml` written by bloodseal 0.19 or older doesn't do this yet. Move the file away and run `bloodseal github` again, or add the two lines with `CHANGES` shown above and use the newest version of the action.
 
 ## Settings
 
@@ -58,7 +88,7 @@ For a [command-line tool](config.md#command-line-tools), the release gets the `.
 | `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). Tools don't need it: they get their formula either way. |
 
-It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. A tool has `archive` in place of `dmg`, and `formula` in place of `cask`; `app` is the program itself. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
+It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. `changes` is the path of a file with what your changelog says about this version, and empty when it says nothing. A tool has `archive` in place of `dmg`, and `formula` in place of `cask`; `app` is the program itself. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
 
 The action needs an Apple silicon runner: `macos-15` or newer. GitHub doesn't charge public repositories for these.
 
