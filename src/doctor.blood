@@ -11,9 +11,9 @@ pub struct Finding {
     fix: str = "",
 }
 
-priv fn good(mut all: Vec<Finding>, text: str) { all.push(Finding { level: .Good, text: text.clone() }) }
-priv fn note(mut all: Vec<Finding>, text: str, fix: str) { all.push(Finding { level: .Note, text: text.clone(), fix: fix.clone() }) }
-priv fn bad(mut all: Vec<Finding>, text: str, fix: str) { all.push(Finding { level: .Bad, text: text.clone(), fix: fix.clone() }) }
+pub fn good(mut all: Vec<Finding>, text: str) { all.push(Finding { level: .Good, text: text.clone() }) }
+pub fn note(mut all: Vec<Finding>, text: str, fix: str) { all.push(Finding { level: .Note, text: text.clone(), fix: fix.clone() }) }
+pub fn bad(mut all: Vec<Finding>, text: str, fix: str) { all.push(Finding { level: .Bad, text: text.clone(), fix: fix.clone() }) }
 
 pub fn Finding.line(f: Finding) -> str {
     let mark = match f.level { .Good => "ok     ", .Note => "note   ", .Bad => "problem" }

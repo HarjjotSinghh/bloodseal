@@ -1,0 +1,375 @@
+/// `bloodseal inspect`: what someone on another Mac will meet when they open a finished download. It
+/// needs no project, runs nothing that is in the file, and leaves the file as it is.
+namespace bloodseal
+
+/// Runs a command that Ctrl-C must not stop halfway: a disk could then open after bloodseal has
+/// looked for open ones. It gets no input, so that it can't wait for an answer.
+priv const TO_THE_END: str = r#"trap '' INT TERM HUP; exec "$@" </dev/null"#
+
+priv const KINDS: str = "a .dmg, .zip, .tar.gz or .app, or a program for the terminal"
+
+@derive(Eq, Show, Copy)
+pub enum Trust {
+    Unsigned,
+    /// Signed ad hoc, which names nobody.
+    Nobody,
+    /// A certificate that isn't Apple's.
+    Own,
+    /// One of Apple's, but for testing or for the App Store.
+    NotForDownloads,
+    DeveloperId,
+}
+
+pub struct Signature {
+    trust: Trust,
+    /// The certificate's name, or "".
+    by: str = "",
+    /// The identifier it was signed with, or "".
+    id: str = "",
+    /// What is wrong with it, or "".
+    fault: str = "",
+}
+
+/// What to look at, out of the file that was named.
+priv struct Subject {
+    /// An `.app`, or a program for the terminal.
+    path: str,
+    is_app: bool,
+    /// The folder it was unpacked to or the disk it is on, or "" when it is the named file itself.
+    within: str,
+    /// Whether the .dmg around it carries Apple's ticket.
+    ticket: bool,
+}
+
+/// Everything there is to say about `file`, or `.None` when someone pressed Ctrl-C.
+pub fn inspect(file: str) -> Option<Vec<Finding>> needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+    let path = whole_path(file)?
+    if !is_there(path)? { fail Problem { message: "$file does not exist", fix: "check the path" } }
+    if tools_fault()? is .Some(fault) { fail fault }
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    let result = try look_with_work(path)
+    // Whatever Ctrl-C stopped has failed too, and that is no news.
+    let got: Result<Option<std.sys.Signal>, std.sys.IoError> = try std.sys.Signals.try_recv(signals)
+    let _ = try std.sys.Signals.close(move signals)
+    if got is .Ok(.Some(_)) { return .None }
+    .Some(result?)
+}
+
+/// Looks at `path` with a new folder to unpack in, far from the file. Nothing stays open or behind.
+priv fn look_with_work(path: str) -> Vec<Finding> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let made = must("making a folder to work in", "/usr/bin/mktemp", ["-d", "-t", "bloodseal-inspect"], "")?.trim()
+    // hdiutil lists open disks by where their files really are.
+    let work = std.sys.Fs.resolve(made) catch { e => fail io_problem("could not open the folder to work in", e) }
+    let result = try look_at_file(path, work)
+    let closed = try close_for_sure(work)
+    // Never while a disk is open in it.
+    if closed is .Ok(_) { remove_work(work)? }
+    let all = result?
+    closed?
+    all
+}
+
+/// Closes the disks from `work`, also when Ctrl-C comes a second time and stops the first try.
+priv fn close_for_sure(work: str) needs { std.sys.Process } fails { Problem } {
+    for _ in 0..3 { if (try close_disks(work)) is .Ok(_) { return } }
+    close_disks(work)?
+}
+
+priv fn look_at_file(path: str, work: str) -> Vec<Finding> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all: Vec<Finding> = []
+    let found = open_file(mut all, path, work)?
+    if found.is_app { look_at_any_app(mut all, found)? } else { look_at_any_tool(mut all, found)? }
+    if !is_folder(path)? { look_at_sum(mut all, path)? }
+    look_at_size(mut all, path, found)?
+    all
+}
+
+/// Finds the app or program in the file at `path`, which it opens or unpacks in `work`.
+priv fn open_file(mut all: Vec<Finding>, path: str, work: str) -> Subject needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let name = std.path.file_name(path) ?? path
+    let ending = in_lowercase(name)
+    if is_folder(path)? {
+        if ending.ends_with(".app") || is_there("$path/Contents/Info.plist")? { return Subject { path: path.clone(), is_app: true, within: "", ticket: false } }
+        fail Problem { message: "$name is a folder", fix: "name $KINDS" }
+    }
+    if ending.ends_with(".dmg") {
+        let copy = "$work/file.dmg"
+        let within = open_disk(path, name, copy, "$work/disks")?
+        let ticket = has_ticket(copy)?
+        return pick(mut all, name, within, ticket)?
+    }
+    let is_zip = ending.ends_with(".zip")
+    if is_zip || ending.ends_with(".tar.gz") || ending.ends_with(".tgz") {
+        return pick(mut all, name, unpack(path, name, is_zip, "$work/files")?, false)?
+    }
+    if is_program(path)? { return Subject { path: path.clone(), is_app: false, within: "", ticket: false } }
+    fail Problem { message: "bloodseal can't look inside $name", fix: "name $KINDS" }
+}
+
+/// Opens the .dmg at `path` for reading only, in the folder `at`, where Finder doesn't show it.
+priv fn open_disk(path: str, name: str, copy: str, at: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    // hdiutil notes on a .dmg that it has checked it, so it gets a copy. On the same disk that takes
+    // no time and no room.
+    let _ = must("copying $name", "/bin/cp", ["-c", path.clone(), copy.clone()], "")?
+    let _ = must("cleaning the copy", "/usr/bin/xattr", ["-c", copy.clone()], "")?
+    // Asking macOS to open one with a password would bring up a window.
+    if ask("/usr/bin/hdiutil", ["isencrypted", copy.clone()], "")?.out.contains("encrypted: YES") { fail Problem { message: "$name has a password", fix: "open it yourself, then run bloodseal inspect on the app in it" } }
+    let whole = ask("/usr/bin/hdiutil", ["verify", copy.clone()], "")?
+    if !whole.ok && !whole.err.contains("has no checksum") { fail damaged(name) }
+    std.sys.Fs.make_dir_all(at) catch { e => fail io_problem("could not make a folder for the disk", e) }
+    let args: Vec<str> = ["-c", TO_THE_END.clone(), "bloodseal", "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountrandom", at.clone(), copy.clone()]
+    for _ in 0..5 {
+        let opened = ask("/bin/sh", args, "")?
+        if opened.ok { return at.clone() }
+        if !is_busy(opened.err) {
+            // The text of a license is printed where the list of disks would be.
+            if opened.err.contains("cancel") { fail Problem { message: "$name asks people to agree to a license before it opens", fix: "open it yourself, then run bloodseal inspect on the app in it" } }
+            fail Problem { message: "macOS can't open $name: ${opened.err.trim()}", fix: "pack it again" }
+        }
+        let _ = ask("/bin/sleep", ["2"], "")?
+    }
+    fail Problem { message: "macOS is too busy to open $name", fix: "try again in a minute" }
+}
+
+priv fn damaged(name: str) -> Problem { Problem { message: "$name is damaged or cut short", fix: "pack or download it again" } }
+
+/// Unpacks the archive at `path` into the new folder `to`.
+priv fn unpack(path: str, name: str, is_zip: bool, to: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let listed = ask("/usr/bin/tar", ["-tf", path.clone()], "")?
+    if !listed.ok { fail damaged(name) }
+    for entry in listed.out.split("\n") {
+        if leads_out("", entry) { fail Problem { message: "$name would put a file outside the folder it is unpacked in: $entry", fix: "don't open it; pack it again from inside the folder" } }
+    }
+    std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make a folder to unpack in", e) }
+    // The way Finder unpacks a .zip. Neither of the two writes through a link in the archive.
+    let done = if is_zip { ask("/usr/bin/ditto", ["-x", "-k", path.clone(), to.clone()], "")? } else { ask("/usr/bin/tar", ["-xzf", path.clone(), "-C", to.clone()], "")? }
+    if done.err.contains("No password was provided") { fail Problem { message: "$name has a password", fix: "unpack it yourself, then run bloodseal inspect on what is in it" } }
+    // ditto calls a .zip without its end a success.
+    if !done.ok || done.err.contains("Couldn't read") { fail damaged(name) }
+    for link in links_among(to)? {
+        let at = link.strip_prefix("$to/") ?? link
+        let target = ask("/usr/bin/readlink", ["-n", link.clone()], "")?.out
+        if leads_out(at, target) { fail Problem { message: "the link $at in $name leads out of it, to $target", fix: "pack it again without that link" } }
+    }
+    to.clone()
+}
+
+/// Whether `path`, as seen from the file `from` in a folder, is outside that folder.
+pub fn leads_out(from: str, path: str) -> bool {
+    if path.starts_with("/") { return true }
+    let deep: i64 = -1
+    for part in from.split("/") { if part != "." { deep = deep + 1 } }
+    for part in path.split("/") {
+        if part == ".." { deep = deep - 1 } else if !part.is_empty() && part != "." { deep = deep + 1 }
+        if deep < 0 { return true }
+    }
+    false
+}
+
+/// The app in the folder `within`, or the program when there is no app.
+priv fn pick(mut all: Vec<Finding>, name: str, within: str, ticket: bool) -> Subject needs { std.sys.Process } fails { Problem } {
+    // A disk has folders nobody may open, and then find says it failed.
+    let listed = ask("/usr/bin/find", [within.clone(), "-type", "d", "-name", "*.app", "-prune", "-print"], "")?.out
+    let apps = [line.clone() for line in listed.split("\n") if !line.is_empty()]
+    let is_app = !apps.is_empty()
+    let choices = if is_app { apps } else { programs_in(ask("/usr/bin/find", [within.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?.out) }
+    if choices.is_empty() { fail Problem { message: "there is no app or program in $name", fix: "put one in it and pack it again" } }
+    let path = outermost(choices)
+    if choices.len() > 1 { note(mut all, "$name holds ${choices.len()} ${if is_app { "apps" } else { "programs and libraries" }}; this is about ${std.path.file_name(path) ?? path}", "") }
+    Subject { path, is_app, within: within.clone(), ticket }
+}
+
+/// The path with the fewest folders around it, and the first by name among several.
+pub fn outermost(paths: Vec<str>) -> str {
+    let best = ""
+    for path in paths {
+        let less = path.split("/").len() < best.split("/").len() || (path.split("/").len() == best.split("/").len() && path < best)
+        if best.is_empty() || less { best = path.clone() }
+    }
+    best
+}
+
+priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let app = found.path.clone()
+    let file = std.path.file_name(app) ?? app
+    if !ask("/usr/bin/plutil", ["-lint", "-s", "$app/Contents/Info.plist"], "")?.ok { fail Problem { message: "$file is not a whole Mac app: its Info.plist is missing or damaged", fix: "build it again" } }
+    let name = bundle_text(app, "CFBundleDisplayName")? ?? (bundle_text(app, "CFBundleName")? ?? (file.strip_suffix(".app") ?? file))
+    let version = bundle_text(app, "CFBundleShortVersionString")? ?? ""
+    let id = bundle_id(app)? ?? ""
+    good(mut all, join([part.clone() for part in ["$name $version".trim().clone(), id.clone()] if !part.is_empty()], ", "))
+    if version.is_empty() { note(mut all, "the app has no version", "add CFBundleShortVersionString to its Info.plist") }
+    if id.is_empty() { bad(mut all, "the app has no id, so macOS can't keep its permissions", "add CFBundleIdentifier to its Info.plist") }
+
+    let called = bundle_text(app, "CFBundleExecutable")? ?? ""
+    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }
+    let program = if called.is_empty() { "" } else { in_app(whole, "$whole/Contents/MacOS/$called")? }
+    if program.is_empty() || !is_program(program)? { bad(mut all, "the app has no program in it, so it can't open", "build it again"); return }
+    let others: u64 = 0
+    for path in programs_among(whole)? { if path != program && is_program(path)? { others = others + 1 } }
+    if others > 0 { note(mut all, "the app holds ${others + 1} programs; what follows about macOS, processors and libraries is about $called", "") }
+    look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
+
+    let signature = signature_of(app)?
+    all.push(told_signature(signature, "app"))
+    let stapled = found.ticket || has_ticket(app)?
+    if first_open(signature, stapled, "") is .Some(finding) { all.push(finding) }
+}
+
+priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let name = std.path.file_name(found.path) ?? found.path
+    let signature = signature_of(found.path)?
+    good(mut all, if signature.id.is_empty() { "$name, a program for the terminal" } else { "$name, a program for the terminal, ${signature.id}" })
+    look_at_program(mut all, tool_demands(found.path)?, found.path, "", "link it into the program: a tool is a single file, so it can't bring libraries along")?
+    all.push(told_signature(signature, "tool"))
+    if first_open(signature, found.ticket, name) is .Some(finding) { all.push(finding) }
+    if found.within.is_empty() { return }
+    let license = license_beside(found.path)?
+    if license.is_empty() { note(mut all, "no license goes along with it", "most licenses ask for that; add a LICENSE file") }
+    else { good(mut all, "its license goes along, in $license") }
+}
+
+/// What is the same for an app and a tool. `promised` is the oldest macOS the app says it runs on.
+priv fn look_at_program(mut all: Vec<Finding>, asks: Demands, program: str, promised: str, fix: str) needs { std.sys.Process } fails { Problem } {
+    all.push(told_macos(asks, promised))
+    all.push(told_archs(archs_of(program)?))
+    if !can_run(program)? { bad(mut all, "${std.path.file_name(program) ?? program} is not marked as a program, so nobody can start it", "run chmod 755 on it, then sign and pack it again") }
+    if !asks.unfit.is_empty() { bad(mut all, asks.unfit, "use a library for the same processors as the program") }
+    if asks.outside.is_empty() { good(mut all, "every library it needs comes along or is part of macOS") }
+    else { bad(mut all, "it needs ${join(asks.outside, ", ")}, which other Macs won't have", fix) }
+}
+
+pub fn told_macos(asks: Demands, promised: str) -> Finding {
+    if asks.min_macos.is_empty() && promised.is_empty() { return Finding { level: .Note, text: "it doesn't say which macOS it needs" } }
+    if promised.is_empty() || asks.min_macos.is_empty() || !is_newer(asks.min_macos, promised) { return Finding { level: .Good, text: "for macOS ${if promised.is_empty() { asks.min_macos.clone() } else { promised.clone() }} and later" } }
+    let what = if asks.because_of.is_empty() { "its program" } else { "its library ${asks.because_of}" }
+    Finding { level: .Bad, text: "the app says it runs on macOS $promised, but $what needs ${asks.min_macos}", fix: "build that for macOS $promised, or set min_macos = \"${asks.min_macos}\"" }
+}
+
+pub fn told_archs(archs: Vec<str>) -> Finding {
+    let apple = archs.contains("arm64") || archs.contains("arm64e")
+    let intel = archs.contains("x86_64") || archs.contains("x86_64h")
+    if apple && intel { Finding { level: .Good, text: "runs on Macs with Apple silicon and with Intel" } }
+    else if apple { Finding { level: .Good, text: "runs on Macs with Apple silicon, not on those with Intel" } }
+    else if intel { Finding { level: .Note, text: "made for Macs with Intel; those with Apple silicon need Rosetta to run it", fix: "build it for arm64 too" } }
+    else { Finding { level: .Bad, text: "runs on no Mac of today: it is for ${join(archs, " and ")}", fix: "build it for arm64" } }
+}
+
+/// Reads the signature on the app or program at `path`.
+priv fn signature_of(path: str) -> Signature needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    // codesign names files by where they really are.
+    let whole = std.sys.Fs.resolve(path) catch { e => fail io_problem("could not read the signature", e) }
+    let shown = ask("/usr/bin/codesign", ["-d", "--verbose=2", whole.clone()], "")?
+    if shown.err.contains("not signed at all") { return Signature { trust: .Unsigned } }
+    let checked = ask("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", whole.clone()], "")?
+    let by = signer_named_in(shown.err)
+    let id = ""
+    for line in shown.err.split("\n") { if line.starts_with("Identifier=") { id = line.strip_prefix("Identifier=") ?? "" } }
+    Signature { trust: trust_in(whole, by)?, by, id, fault: if checked.ok { "" } else { signature_fault("${checked.err}\n${checked.out}", whole) } }
+}
+
+/// Anyone can call a certificate "Developer ID", so Apple's own marks in it decide.
+priv fn trust_in(path: str, by: str) -> Trust needs { std.sys.Process } fails { Problem } {
+    if by.is_empty() { return .Nobody }
+    let apple = "anchor apple generic"
+    if ask("/usr/bin/codesign", ["--verify", "-R=$apple and certificate leaf[field.1.2.840.113635.100.6.1.13]", path.clone()], "")?.ok { return .DeveloperId }
+    if ask("/usr/bin/codesign", ["--verify", "-R=$apple", path.clone()], "")?.ok { .NotForDownloads } else { .Own }
+}
+
+/// What codesign has against the app at `path`, in one line and without the path.
+pub fn signature_fault(said: str, path: str) -> str {
+    let all: Vec<str> = []
+    for line in said.replace("$path/", "").replace("$path: ", "").split("\n") {
+        if !line.trim().is_empty() && !line.starts_with("--") && all.len() < 3 { all.push(line.trim().clone()) }
+    }
+    if all.is_empty() { "codesign doesn't accept it" } else { join(all, ", ") }
+}
+
+/// Whether Apple's ticket, which says that it checked the app, is in the app or .dmg at `path`.
+/// This asks nobody over the network.
+priv fn has_ticket(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    // This Mac remembers what Apple said about files it has opened, so "notarized" alone can hold
+    // for a file without a ticket.
+    if !ask("/usr/bin/codesign", ["-d", "--verbose=2", path.clone()], "")?.err.contains("\nNotarization Ticket=stapled") { return false }
+    ask("/usr/bin/codesign", ["--verify", "-R=notarized", path.clone()], "")?.ok
+}
+
+pub fn told_signature(s: Signature, noun: str) -> Finding {
+    if s.trust == .Unsigned { return Finding { level: .Bad, text: "the $noun is not signed, and Macs with Apple silicon refuse to run it", fix: "sign it; bloodseal build does" } }
+    if !s.fault.is_empty() { return Finding { level: .Bad, text: "the signature is broken, so macOS says the $noun is damaged: ${s.fault}", fix: "build and pack it again, and don't change it in between" } }
+    let whose = match s.trust {
+        .DeveloperId => "by ${s.by}",
+        .NotForDownloads => "by ${s.by}, a certificate for testing or the App Store",
+        .Own => "by ${s.by}, a certificate that isn't from Apple",
+        _ => "ad hoc, which names nobody",
+    }
+    Finding { level: .Good, text: "the signature is whole: $whose" }
+}
+
+/// What macOS does when someone opens it after a download. `tool` is the name of a program for the
+/// terminal, or "" for an app. There is nothing to add when the signature is no good.
+pub fn first_open(s: Signature, ticket: bool, tool: str) -> Option<Finding> {
+    if s.trust == .Unsigned || !s.fault.is_empty() { return .None }
+    if s.trust == .DeveloperId && ticket { return .Some(Finding { level: .Good, text: "opens after a download: Apple has checked it, and its ticket is in the file" }) }
+    let way = if tool.is_empty() { "open it once, then System Settings, Privacy & Security, Open Anyway" } else { "run this once: xattr -d com.apple.quarantine $tool" }
+    if s.trust == .DeveloperId {
+        let fix = if tool.is_empty() { "have Apple check it, then run xcrun stapler staple on the file" } else { "have Apple check it with xcrun notarytool; a tool on its own can't carry the ticket" }
+        return .Some(Finding { level: .Note, text: "there is no ticket from Apple in the file, so macOS asks Apple at the first open, and blocks it if Apple hasn't checked it", fix })
+    }
+    .Some(Finding { level: .Note, text: if tool.is_empty() { "macOS blocks the first open after a download, because Apple hasn't checked it" } else { "macOS blocks it after a download in a browser, because Apple hasn't checked it" }, fix: "tell people: $way" })
+}
+
+/// The name of the license next to the program at `path`, or "".
+priv fn license_beside(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let folder = folder_of(path)
+    let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look for a license", e) }
+    for e in entries {
+        let name = in_lowercase(e.name)
+        if "$folder/${e.name}" != path && (name.starts_with("license") || name.starts_with("licence") || name.starts_with("copying")) { return e.name.clone() }
+    }
+    ""
+}
+
+/// Compares the download at `path` with the checksum file next to it, if there is one.
+priv fn look_at_sum(mut all: Vec<Finding>, path: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if !is_there("$path.sha256")? { return }
+    let name = std.path.file_name(path) ?? path
+    let fault = sum_fault(read_text("$path.sha256")?, name, sum_of(path)?)
+    if fault.is_empty() { good(mut all, "the checksum in $name.sha256 fits") }
+    else { bad(mut all, "$name.sha256 $fault", "in its folder, run shasum -a 256 ${shell_word(name)} > ${shell_word("$name.sha256")}") }
+}
+
+/// What is wrong with the checksum file `text` for the file `name`, whose checksum is `sum`, or "".
+pub fn sum_fault(text: str, name: str, sum: str) -> str {
+    let line = text.trim().split("\n")[0].trim()
+    let words = std.text.splitn(line, " ", 2)
+    if words[0].len() != 64 { return "has no checksum in it" }
+    if in_lowercase(words[0]) != sum { return "doesn't fit: the file has changed since" }
+    if words.len() < 2 { return "" }
+    // An asterisk marks a file that was read byte by byte.
+    let about = words[1].trim()
+    let named = about.strip_prefix("*") ?? about
+    if named == name { "" } else { "is about $named, not $name" }
+}
+
+priv fn look_at_size(mut all: Vec<Finding>, path: str, found: Subject) needs { std.sys.Process } fails { Problem } {
+    let noun = if found.is_app { "app" } else { "program" }
+    let inside = size_of(found.path)?
+    good(mut all, if found.within.is_empty() { "the $noun takes ${told_size(inside)}" } else { "${told_size(size_of(path)?)} to download, and the $noun takes ${told_size(inside)}" })
+}
+
+/// The bytes in the file or folder at `path`.
+priv fn size_of(path: str) -> u64 needs { std.sys.Process } fails { Problem } {
+    let sizes = must("measuring ${std.path.file_name(path) ?? path}", "/usr/bin/find", [path.clone(), "-type", "f", "-exec", "/usr/bin/stat", "-f", "%z", "{}", "+"], "")?
+    let all: u64 = 0
+    for size in sizes.split("\n") { all = all + (std.text.parse_u64(size) ?? 0) }
+    all
+}
+
+/// A size the way Finder writes it: in thousands, not in steps of 1024.
+pub fn told_size(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes bytes" }
+    if bytes < 999_500 { return "${(bytes + 500) / 1000} KB" }
+    let mega = bytes < 999_950_000
+    let tenths = if mega { (bytes + 50_000) / 100_000 } else { (bytes + 50_000_000) / 100_000_000 }
+    "${tenths / 10}.${tenths % 10} ${if mega { "MB" } else { "GB" }}"
+}

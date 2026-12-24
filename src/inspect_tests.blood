@@ -1,0 +1,74 @@
+namespace bloodseal
+
+test "paths that lead out of an archive" {
+    for path in ["/etc/hosts", "../x", "a/../../x", "a/..//../x", "./../x"] { assert leads_out("", path) }
+    for path in ["", "a", "./a", "a/../b", "a..b/..c", "a/b/"] { assert !leads_out("", path) }
+    // A link is read from the folder it is in.
+    assert !leads_out("Lamp.app/Contents/x", "../../other") && leads_out("Lamp.app/Contents/x", "../../../other")
+    assert !leads_out("Lamp.app/x", "Versions/A") && leads_out("x", "..") && leads_out("x", "/Applications")
+}
+
+test "the app to look at" {
+    assert outermost(["/d/a/Deep.app", "/d/Zoo.app", "/d/Lamp.app"]) == "/d/Lamp.app"
+    assert outermost(["/d/only"]) == "/d/only"
+}
+
+priv fn asking(min_macos: str, because_of: str) -> Demands { Demands { outside: [], unfit: "", min_macos: min_macos.clone(), because_of: because_of.clone(), reached: [] } }
+
+test "the macOS it needs" {
+    assert told_macos(asking("14.0", ""), "").line() == "ok       for macOS 14.0 and later"
+    assert told_macos(asking("14.0", ""), "15.0").line() == "ok       for macOS 15.0 and later"
+    assert told_macos(asking("", ""), "").level == .Note
+    let late = told_macos(asking("26.0", "libx.dylib"), "15.0")
+    assert late.level == .Bad && late.text == "the app says it runs on macOS 15.0, but its library libx.dylib needs 26.0"
+}
+
+test "the processors it runs on" {
+    assert told_archs(["x86_64", "arm64"]).text == "runs on Macs with Apple silicon and with Intel"
+    assert told_archs(["arm64"]).level == .Good
+    assert told_archs(["x86_64"]).level == .Note
+    assert told_archs(["i386", "ppc"]).line().starts_with("problem  runs on no Mac of today: it is for i386 and ppc")
+}
+
+test "what is wrong with a signature" {
+    let said = "--prepared:/d/Lamp.app/Contents/x\n/d/Lamp.app: a sealed resource is missing or invalid\nfile modified: /d/Lamp.app/Contents/Resources/a.txt\n"
+    assert signature_fault(said, "/d/Lamp.app") == "a sealed resource is missing or invalid, file modified: Contents/Resources/a.txt"
+    assert signature_fault("", "/d/Lamp.app") == "codesign doesn't accept it"
+}
+
+test "whose signature it is, and the first open" {
+    let adhoc = Signature { trust: .Nobody }
+    assert told_signature(adhoc, "app").line() == "ok       the signature is whole: ad hoc, which names nobody"
+    assert (first_open(adhoc, false, "") ?? told_signature(adhoc, "app")).fix.contains("Open Anyway")
+    assert (first_open(adhoc, false, "count") ?? told_signature(adhoc, "app")).fix.contains("xattr -d com.apple.quarantine count")
+    // A ticket can't make up for a signature that names nobody.
+    assert (first_open(adhoc, true, "") ?? told_signature(adhoc, "app")).level == .Note
+
+    let known = Signature { trust: .DeveloperId, by: "Developer ID Application: Ann Example (ABCDE12345)" }
+    assert told_signature(known, "app").text == "the signature is whole: by Developer ID Application: Ann Example (ABCDE12345)"
+    assert (first_open(known, true, "") ?? told_signature(adhoc, "app")).text.starts_with("opens after a download")
+    assert (first_open(known, false, "") ?? told_signature(adhoc, "app")).fix.contains("stapler")
+    assert !(first_open(known, false, "count") ?? told_signature(adhoc, "app")).fix.contains("stapler")
+
+    let own = Signature { trust: .Own, by: "Lamp Signing" }
+    assert told_signature(own, "app").text.contains("Lamp Signing, a certificate that isn't from Apple")
+    assert (first_open(own, false, "") ?? told_signature(own, "app")).text.starts_with("macOS blocks the first open")
+
+    // Nothing opens these, so there is no way round to tell.
+    for s in [Signature { trust: .Unsigned }, Signature { trust: .Nobody, fault: "changed" }] {
+        assert told_signature(s, "app").level == .Bad && first_open(s, false, "") is .None
+    }
+}
+
+test "a checksum file that doesn't fit" {
+    let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    for text in ["$sum  Lamp.dmg\n", "$sum *Lamp.dmg", "$sum", "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF  Lamp.dmg\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }
+    assert sum_fault("$sum  Old.dmg\n", "Lamp.dmg", sum) == "is about Old.dmg, not Lamp.dmg"
+    assert sum_fault("$sum  Lamp.dmg", "Lamp.dmg", sum.replace("0123", "3210")).starts_with("doesn't fit")
+    assert sum_fault("", "Lamp.dmg", sum) == "has no checksum in it"
+}
+
+test "sizes the way Finder writes them" {
+    let sizes: Vec<(u64, str)> = [(999, "999 bytes"), (1000, "1 KB"), (999_499, "999 KB"), (999_500, "1.0 MB"), (12_345_678, "12.3 MB"), (999_949_999, "999.9 MB"), (999_950_000, "1.0 GB")]
+    for (bytes, told) in sizes { assert told_size(bytes) == told }
+}
