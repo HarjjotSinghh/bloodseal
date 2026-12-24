@@ -1,0 +1,33 @@
+# Running your app while you work on it
+
+`bloodseal run` builds the app and opens it the way Finder does, so macOS shows your app's own permission questions and not your terminal's. What the app prints appears in your terminal.
+
+- Ctrl-C stops the app.
+- What comes after `--` goes to the app: `bloodseal run -- --verbose`.
+- `--no-build` opens the app as it was last built.
+
+## When the app stops by itself
+
+If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1.
+
+The error code comes from the macOS log, which only administrators may read. On another account, bloodseal says that it can't tell.
+
+## Building again after each change
+
+```sh
+bloodseal run --watch
+```
+
+When you save a file, bloodseal builds the app again and opens the new copy in place of the old one, behind the window you are typing in. When a build fails, the last copy that did build stays open. After a crash, bloodseal waits for your next change. Quit the app or press Ctrl-C to end it.
+
+The old copy is stopped the way Ctrl-C stops it, so it may not ask to save anything.
+
+Every file in the project counts, not only code, and in a workspace those of the other packages too. These don't count, unless they are among your `resources`:
+
+- hidden files and the backups an editor makes
+- linked folders
+- folders named `dist`, `out` or `node_modules`
+
+When the app itself keeps writing a file in its project, bloodseal notices after three builds and leaves that file out. If only your `before_build` script reads a file, save it after the script has run, or the change waits for the next build.
+
+`--watch` is for apps. A tool runs in your terminal, and `bloodseal run` hands the terminal over to it.
