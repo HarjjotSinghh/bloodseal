@@ -102,6 +102,15 @@ kind="$(sed -nE -e '/^[[:space:]]*\[/q' -e "s/^[[:space:]]*[\"']?kind[\"']?[[:sp
 if [ "$kind" = tool ]; then pack=tar; else pack=dmg; fi
 "$seal" $pack ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
 "$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said-doctor"
+# usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
+# `before_build` runs may print such lines too, always before bloodseal's own.
+last() { sed -n "s/^$1 //p" "$2" | tail -n 1; }
+packed="$(last Packed "$work/said")"
+# Doctor knows the project. This looks at the file itself, as another Mac gets it. A later step publishes
+# it, so a problem has to stop the job here.
+if [ "${INSPECT:-true}" != false ]; then
+    "$seal" inspect "$packed" || stop "people on other Macs would have a problem with $(basename "$packed"); the lines above say which. To publish it anyway, set inspect: false"
+fi
 # What the changelog says about this version. A later step reads it, so it can't be in $work.
 changes=""
 if ! "$seal" notes "$APP_FOLDER" >"$work/changes" 2>/dev/null; then
@@ -115,18 +124,15 @@ else
 fi
 : >"$work/said-cask"
 if [ "${CASK:-false}" = true ] && [ $pack = dmg ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; fi
-# usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
-# `before_build` runs may print such lines too, always before bloodseal's own.
-last() { sed -n "s/^$1 //p" "$2" | tail -n 1; }
 app="$(last Built "$work/said")"
 {
     echo "app=$app"
     if [ $pack = tar ]; then
-        echo "archive=$(last Packed "$work/said")"
+        echo "archive=$packed"
         # bloodseal only writes one after it packed the archive, and not always.
         echo "formula=$(awk '/^Packed /{at=""} /^Wrote /{at=substr($0, 7)} END{print at}' "$work/said")"
     else
-        echo "dmg=$(last Packed "$work/said")"
+        echo "dmg=$packed"
     fi
     echo "checksum=$(last "Checksum in" "$work/said")"
     echo "changes=$changes"

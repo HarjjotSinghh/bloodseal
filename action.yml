@@ -18,6 +18,9 @@ inputs:
   cask:
     description: Set to true to also write a cask, the file Homebrew installs the app from. A command-line tool gets its formula without this.
     default: "false"
+  inspect:
+    description: Set to false to go on even when bloodseal inspect finds a problem people on other Macs would have with the .dmg or .tar.gz.
+    default: "true"
 outputs:
   dmg:
     description: The path of the .dmg.
@@ -56,3 +59,4 @@ runs:
         SIGN: ${{ inputs.sign }}
         BLOOD_VERSION: ${{ inputs.blood }}
         CASK: ${{ inputs.cask }}
+        INSPECT: ${{ inputs.inspect }}
