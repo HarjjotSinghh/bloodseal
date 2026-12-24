@@ -212,6 +212,16 @@ priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option
     }
 }
 
+priv fn look_at_update_key(mut all: Vec<Finding>, c: Config) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if c.update_key.is_empty() { return }
+    let found: Result<str, Problem> = try signing_key(c, "")
+    match found {
+        .Err(e) => bad(mut all, e.message, e.fix),
+        .Ok(file) => if file.is_empty() { note(mut all, "the app can install its own updates, but the key to sign them is not on this Mac", "copy it here from the Mac that made it, or make releases where the key is") }
+            else { good(mut all, "the app can install its own updates, signed with $file") },
+    }
+}
+
 /// Everything there is to say about the app in `p`. `asked` is the signer named on the command line.
 pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let all: Vec<Finding> = []
@@ -226,6 +236,7 @@ pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs {
             let made = made_in(folder, c)
             if c.tool { look_at_tool(mut all, c, made)? }
             else {
+                look_at_update_key(mut all, c)
                 look_at_icon(mut all, p, c)
                 look_at_documents(mut all, p, c)
                 look_at_app(mut all, p, c, made)?
