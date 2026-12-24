@@ -15,10 +15,10 @@ test "which packages are in the program" {
 }
 
 test "which files are licenses" {
-    for name in ["LICENSE", "license.txt", "LICENCE.md", "COPYING", "COPYING.LESSER", "LICENSE-MIT", "LICENSE.MIT", "LICENSE-2.0", "LICENSES.md", "NOTICE", "a/b/UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md", "UNLICENSE", "third_party_licenses.txt"] {
+    for name in ["LICENSE", "license.txt", "LICENCE.md", "COPYING", "COPYING.LESSER", "LICENSE-MIT", "LICENSE.MIT", "LICENSE-2.0", "LICENSES.md", "NOTICE", "a/b/UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md", "UNLICENSE", "third_party_licenses.txt", "COPYRIGHT", "LICENSE.html", "LICENSES/MIT.txt", "pkg/a/LICENSES/GPL-3.0", "licenses/zlib"] {
         assert is_license(name)
     }
-    for name in ["license.c", "licenses.blood", "license_tests.blood", "notices.md5", "noticeboard.txt", "README.md", "a/LICENSE/b.c", "copying-files.py", ""] {
+    for name in ["license.c", "licenses.blood", "license_tests.blood", "notices.md5", "noticeboard.txt", "README.md", "a/LICENSE/b.c", "copying-files.py", "copyright.blood", "LICENSES/README.md", "licenses/list.json", "docs/MIT.txt", ""] {
         assert !is_license(name)
     }
 }
@@ -29,6 +29,31 @@ test "which package a license is about" {
     assert is_about("pkg/csv/zlib/LICENSE", "pkg/csv") && is_about("vendor/zlib/LICENSE", "")
     assert !is_about("pkg/csv2/LICENSE", "pkg/csv") && !is_about("editors/LICENSE", "pkg/csv")
     assert !is_about("pkg/csv/LICENSE", "pkg/csv2")
+    assert is_about("LICENSES/MIT.txt", "pkg/csv") && is_about("pkg/csv/LICENSES/MIT.txt", "pkg/csv")
+    assert !is_about("pkg/csv/LICENSES/MIT.txt", "pkg/csv2")
+}
+
+test "which packages have a license" {
+    assert has_license(["LICENSE"], "") && has_license(["LICENSE"], "pkg/a") && has_license(["pkg/COPYING"], "pkg/a")
+    assert has_license(["LICENSES/MIT.txt"], "pkg/a") && has_license(["pkg/a/LICENSE"], "pkg/a")
+    assert !has_license(["pkg/a/LICENSE"], "pkg/b") && !has_license(["pkg/a/LICENSE"], "") && !has_license([], "")
+    // What a part of it brought along, and what others wrote, says nothing about the rest.
+    assert !has_license(["tests/fix/LICENSE"], "") && !has_license(["pkg/a/vendor/z/LICENSE"], "pkg/a")
+    assert !has_license(["NOTICE", "THIRD-PARTY-LICENSES.txt"], "")
+}
+
+test "where a link in a repository leads" {
+    assert link_end("LICENSE", "docs/legal.txt") == "docs/legal.txt"
+    assert link_end("pkg/a/LICENSE", "../../LICENSE") == "LICENSE" && link_end("pkg/a/LICENSE", "./x//y") == "pkg/a/x/y"
+    assert link_end("pkg/LICENSE", "../../../etc/hosts").is_empty() && link_end("LICENSE", "/etc/hosts").is_empty()
+}
+
+test "a lock file can't steer Git or the terminal" {
+    assert is_commit("0123456789abcdef0123456789abcdef01234567")
+    for name in ["HEAD", "", "12ab", "0123456789ABCDEF0123456789abcdef01234567", "--help-me-please-this-is-forty-letters-x"] { assert !is_commit(name) }
+    assert shown("a\u{1b}[31mb\u{9b}c\u{7f}\nd") == "a[31mbcd" && shown("René 漢字") == "René 漢字"
+    let odd = packages_in("LockedDep {\n name: \"a\u{1b}]0;x\"\n url: \"https://a.b\"\n commit: \"12\"\n}\n")
+    assert odd[0].name == "a]0;x"
 }
 
 test "the Homebrew package a library is from" {
@@ -41,4 +66,9 @@ test "the file with all licenses" {
     let text = licenses_text("Lamp", [Work { what: "csv, abi", from: "https://a.b/c.git, commit 12ab", texts: [("LICENSE", "Do as you like.\r\nReally.\n\n"), ("NOTICE", "By me.")] }])
     let line = "================================================================================"
     assert text == "Lamp contains work by others. These are their licenses and notices.\n\n$line\ncsv, abi\nhttps://a.b/c.git, commit 12ab\n$line\n\n--- LICENSE ---\n\nDo as you like.\nReally.\n\n--- NOTICE ---\n\nBy me.\n"
+}
+
+test "a package without a license is named under the others" {
+    let text = licenses_text("Lamp", [Work { what: "a, b", from: "https://a.b", without: "b", texts: [("LICENSE", "Fine.")] }])
+    assert text.contains("a, b\nhttps://a.b\nNo license was found for b.\n====")
 }
