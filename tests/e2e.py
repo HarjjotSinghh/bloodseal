@@ -1516,6 +1516,7 @@ def uninstall(root):
             return run(SEAL, command, *more, "--to", apps, folder, code=code, env=env)
         app, gone = apps / "Tiny Tool.app", trash / "Tiny Tool.app"
         assert f"there is no Tiny Tool.app in {apps}" in seal("uninstall", code=1)
+        assert not (folder / "dist").exists()
         seal("install", "--binary", waits)
         (own / "again").symlink_to(app / "Contents/Resources/bin/tiny")
         (own / "other").symlink_to("/nowhere/at/all")

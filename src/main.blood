@@ -304,7 +304,8 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             if (to ?? "-").trim().is_empty() { fail Problem { message: "--to is empty", fix: "name a folder, or leave out --to" } }
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
-            let built = made_in(out_folder(p, "")?, c)
+            // Only looking, so without making the folder.
+            let built = made_in(whole_path("${p.folder}/dist")?, c)
             for line in if c.tool { uninstall_tool(c, built, to ?? "")? } else { uninstall_app(c, built, to ?? "/Applications")? } { say(line) }
             0
         }
