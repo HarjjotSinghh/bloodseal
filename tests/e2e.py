@@ -3076,6 +3076,11 @@ def release_workflow(root):
     said = run(SEAL, "github", "--tap", "you/tap", folder)
     assert "you/homebrew-tap" in said and "HOMEBREW_TAP_KEY" in said
     steps = json.loads(run(*to_json, path))["jobs"]["mac"]["steps"]
+    # A missing key shows before anything is released.
+    early = steps.pop(1)
+    assert early["env"] == {"KEY_IS_SET": "${{ secrets.HOMEBREW_TAP_KEY != '' }}"}
+    run("/bin/bash", "-e", "-c", early["run"], env={"KEY_IS_SET": "true"})
+    assert "nothing is released yet" in run("/bin/bash", "-e", "-c", early["run"], env={"KEY_IS_SET": "false"}, code=1)
     assert steps[:3] == job["steps"] and steps[3] == {"uses": f"HarjjotSinghh/bloodseal/tap@v{version}", "with": {
         "tap": "you/homebrew-tap", "file": "${{ steps.seal.outputs.cask }}", "key": "${{ secrets.HOMEBREW_TAP_KEY }}"}}
     assert set(steps[3]["with"]) == set(json.loads(run(*to_json, Path(SEAL).parent.parent / "tap/action.yml"))["inputs"])
@@ -3167,6 +3172,36 @@ def homebrew_tap(root):
         update(f"you/{name}", count)
         assert git(tap, "show", f"main:{place}") == formula("1.0"), name
         assert set(git(tap, "ls-tree", "-r", "--name-only", "main").split()) == {"README.md", there, place}
+
+    # Another file with that name stays, and `.git` and capitals change nothing about the tap.
+    tap = made("clash", ("cmd/count.rb", "# a command\n"))
+    update("you/homebrew-clash.git", count)
+    assert git(tap, "show", "main:cmd/count.rb") == "# a command\n" and git(tap, "show", "main:Formula/count.rb") == formula("1.0")
+    # macOS finds you/Homebrew-clash in the same folder, as GitHub does.
+    assert "already has this count.rb" in update("you/Homebrew-clash", count)
+
+    # A Mac finds Casks in casks, and the file goes where the others are.
+    tap = made("small", ("casks/other.rb", "# something else\n"))
+    assert "Updated lamp.rb" in update("you/small", lamp) and "already has" in update("you/small", lamp)
+    assert git(tap, "ls-tree", "-r", "--name-only", "main").split() == ["casks/lamp.rb", "casks/other.rb"]
+
+    # Nothing is written through a link.
+    tap = made("links", ("other/count.rb", formula("0.9")), ("Formula/README.md", "hello\n"))
+    (root / "work-links/Formula/count.rb").symlink_to("../other/count.rb")
+    commit = ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "links"]
+    for words in [["add", "."], commit, ["push", "-q", tap, "main"]]:
+        run("/usr/bin/git", "-C", root / "work-links", *words, env=git_env)
+    said = update("you/links", count, code=1)
+    assert "Formula/count.rb in you/homebrew-links is a link" in said and "by hand" in said, said
+    assert git(tap, "show", "main:other/count.rb") == formula("0.9")
+
+    # A finished version takes the place of a trial one. A newer one is noticed however it is written.
+    tap = made("trial", ("Formula/count.rb", formula("1.0-beta.2")))
+    assert "Updated count.rb" in update("you/trial", count)
+    newer = "class Count < Formula\n\tversion '1.0.1'\nend\n"
+    tap = made("newer", ("Formula/count.rb", newer))
+    assert "for version 1.0.1, so it stays" in update("you/newer", count)
+    assert git(tap, "show", "main:Formula/count.rb") == newer
 
     # Someone else pushes at the same moment: once is fine, always is not.
     tap = made("busy")
