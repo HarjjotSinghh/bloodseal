@@ -89,11 +89,11 @@ Frameworks, the folders whose names end in `.framework`, are copied too, such as
 
 Your program contains more than your own code: Blood's own library, and each package from `package.lock` that isn't only for tests. Most of their licenses ask for a copy of the text wherever the program goes. bloodseal collects them in one file, `THIRD-PARTY-LICENSES.txt`. An app has it in `Contents/Resources`, where your code can open it to show it to people. A tool's archive has it next to the program, and the Homebrew formula installs it.
 
-- For a package, bloodseal takes the files with names such as `LICENSE`, `COPYING` and `NOTICE` from its repository, at the commit you use. It reads them from the copy that Blood keeps on your Mac. Git downloads the ones that copy doesn't have yet.
+- For a package, bloodseal takes the files with names such as `LICENSE`, `COPYING` and `NOTICE`, and what is in a folder named `LICENSES`, from its repository at the commit you use. It reads them from the copy that Blood keeps on your Mac. Git downloads the ones that copy doesn't have yet, and the build says so. It gives up on a server that stays silent for 20 seconds.
 - For Blood's own library, it takes those that lie beside the compiler.
 - For a library copied from Homebrew, it takes those in Homebrew's folder for it.
 
-A build says which licenses it can't find, and goes on. A license that is only mentioned in a README or at the top of a source file isn't found, and neither is one for things you copied into your own code. For full control, write a `THIRD-PARTY-LICENSES.txt` yourself and name it in `resources`: an app then gets yours. `licenses = false` leaves the file out.
+A build says which licenses it can't find, and goes on. A package counts as having one when the file is in the package's folder or in a folder around it. A license that is only mentioned in a README or at the top of a source file isn't found, and neither is one for things you copied into your own code. For full control, write a `THIRD-PARTY-LICENSES.txt` yourself and name it in `resources`: an app then gets yours. `licenses = false` leaves the file out.
 
 This saves you the collecting. Whether you may use a package, and what else its license asks for, is still for you to check.
 
