@@ -6,15 +6,19 @@ namespace bloodseal
 
 /// `$1` is the app, `$2` the program in it, `$3` a file for the number of the app's process, `$4` is
 /// "behind" to leave the keyboard with the program in front, and the rest are the app's own
-/// arguments. `open` brings
-/// the output back through two pipes, and stays until the app has quit. It has no way to stop the
-/// app, so on Ctrl-C the script looks for the process that runs this very file and writes to these
-/// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy; with
-/// several, the script says so and leaves them all open. The search is by file, because macOS may
-/// spell the path of a running program differently. After Ctrl-C the script ends with 130.
+/// arguments. `open` brings the output back through two pipes, and stays until the app has quit. It
+/// has no way to stop the app, so on Ctrl-C the script looks for the process that runs this very file
+/// and writes to these pipes. An app that sends its output elsewhere is only stopped when it's the
+/// one new copy; with several, the script says so and leaves them all open. The search is by the
+/// number of the file (its inode), because macOS may spell the path of a running program differently
+/// and another build puts a new file at the same path. After Ctrl-C the script ends with 130.
 priv const LAUNCH: str = r#"
 app="$1"; program="$2"; number="$3"; how="$4"; shift 4
-running() { /usr/sbin/lsof -t -w -a -d txt -- "$program" 2>/dev/null; }
+inode="$(/usr/bin/stat -f %i "$program" 2>/dev/null)"
+short="$(/usr/bin/basename "$program" | /usr/bin/cut -c 1-15)"
+running() {
+    /usr/sbin/lsof -w -a -c "$short" -d txt -F pi 2>/dev/null | /usr/bin/awk -v file="i$inode" '/^p/ { pid = substr($0, 2) } $0 == file { print pid }'
+}
 before=" $(running | /usr/bin/tr '\n' ' ')"
 mine=""
 # The copy that writes to these pipes.
@@ -31,26 +35,24 @@ find_mine() {
         case "$before" in *" $pid "*) ;; *) new="$pid"; count=$((count + 1)) ;; esac
     done
     if [ $count -eq 1 ]; then mine="$new"; fi
-    # After another build the search by file no longer finds this copy, but it was found before.
-    if [ $count -eq 0 ]; then mine="$(/bin/cat "$pipes/found" 2>/dev/null)"; fi
 }
 stop() { if [ -z "$mine" ]; then find_mine; fi; if [ -n "$mine" ]; then kill "-$1" "$mine" 2>/dev/null; fi; }
-stopping=0
+stopping=0; opened=""; lost=""
+trap 'stopping=1; if [ -n "$opened" ]; then stop TERM; fi' INT TERM HUP
 pipes="$(/usr/bin/mktemp -d)" || exit 1
 /usr/bin/mkfifo "$pipes/out" "$pipes/err" || exit 1
-trap 'stopping=1; stop TERM' INT TERM HUP
+if [ $stopping -gt 0 ]; then /bin/rm -r "$pipes"; exit 130; fi
 /bin/cat "$pipes/out" & out=$!
 /bin/cat "$pipes/err" >&2 & err=$!
 if [ $# -gt 0 ]; then set -- --args "$@"; fi
 if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
-/usr/bin/open -n -W --stdout "$pipes/out" --stderr "$pipes/err" "$@" 2>"$pipes/open" & opened=$!
+# Whoever stops this script's whole group would stop the wait too, before the app has quit.
+(trap '' INT TERM HUP; exec /usr/bin/open -n -W --stdout "$pipes/out" --stderr "$pipes/err" "$@" 2>"$pipes/open") & opened=$!
 # The number tells this copy's ending from another's. An app that quits at once may be gone too soon.
 (
     tries=0; found=""
     while [ -z "$found" ] && [ $tries -lt 140 ] && kill -0 $opened 2>/dev/null; do
         found="$(sure)"; tries=$((tries + 1))
-        if [ -n "$found" ]; then printf '%s' "$found" >"$pipes/found"
-        elif [ $((tries % 10)) -eq 0 ]; then find_mine; printf '%s' "$mine" >"$pipes/found"; fi
         # On a busy Mac an app can take many seconds to start.
         if [ -z "$found" ]; then if [ $tries -lt 20 ]; then /bin/sleep 0.02; else /bin/sleep 0.5; fi; fi
     done
@@ -63,13 +65,17 @@ while kill -0 $opened 2>/dev/null; do
     stopping=$((stopping + 1))
     if [ $stopping -gt 20 ]; then stop KILL; else stop TERM; fi
     if [ $stopping -gt 20 ] && [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then
-        echo "bloodseal: several copies of the app are open, and it's not clear which one to stop; quit it yourself" >&2
-        kill $opened 2>/dev/null
+        lost="several copies of the app are open, and it's not clear which one to stop"
+    elif [ $stopping -gt 40 ] && [ -z "$mine" ]; then lost="the app's process could not be found to stop it"; fi
+    if [ -n "$lost" ]; then
+        echo "bloodseal: $lost; quit it yourself" >&2
+        kill -KILL $opened 2>/dev/null
+        wait $opened 2>/dev/null
         break
     fi
     /bin/sleep 0.1
 done
-if [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then kill $out $err 2>/dev/null; fi
+if [ -n "$lost" ]; then kill $out $err 2>/dev/null; fi
 # The app did open, and quit before open could start waiting for it.
 if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
 if [ $code -ne 0 ] && [ $stopping -eq 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
