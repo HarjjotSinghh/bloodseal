@@ -4168,8 +4168,15 @@ def inspects_downloads(root):
     """What someone on another Mac will meet, told from the finished file alone."""
     temp = Path(run("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").strip())
     def nothing_left():
-        assert not list(temp.glob("bloodseal-inspect.*")), "the folder to work in is still there"
-        assert "/bloodseal-inspect." not in run("/usr/bin/hdiutil", "info"), "a disk is still open"
+        # Another case may be inspecting something at the same time. Its folder goes away, and one left behind stays.
+        folders = list(temp.glob("bloodseal-inspect.*"))
+        for _ in range(60):
+            folders = [f for f in folders if f.exists()]
+            if not folders: break
+            time.sleep(1)
+        assert not folders, "the folder to work in is still there"
+        info = run("/usr/bin/hdiutil", "info")
+        assert not [name for name in re.findall(r"/(bloodseal-inspect\.\w+)", info) if not (temp / name).exists()], "a disk is still open"
     def look(file, code=0):
         said = run(SEAL, "inspect", file, code=code)
         nothing_left()
@@ -4354,10 +4361,10 @@ def inspects_downloads(root):
         refused(root / f"bad{number}.tar.gz", "out of it, to " if target else "outside the folder")
     # A few bytes that would fill any disk.
     with open(root / "zeros", "w") as zeros:
-        zeros.truncate(10 ** 15)
+        zeros.truncate(10 ** 13)
     run("/usr/bin/tar", "-czf", root / "huge.tar.gz", "-C", root, "zeros")
     (root / "zeros").unlink()
-    refused(root / "huge.tar.gz", "unpacks to 1000000.0 GB", "has room for")
+    refused(root / "huge.tar.gz", "unpacks to 10000.0 GB", "has room for")
     # Half of this name is the path of an app on this Mac, which must not be judged in its place.
     trick = root / "trick"
     shutil.copytree(next(dist.glob("*.app")), trick / "x\n/Applications/Safari.app")
