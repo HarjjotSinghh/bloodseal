@@ -245,7 +245,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     // Before anything is copied: a change from here on makes the app out of date, not wrong.
     let from = made_from(p, c)?
     // The icon first: it is quick, and a bad one should not cost a whole build.
-    if !c.icon.is_empty() { make_icns("${p.folder}/${c.icon}", c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
+    if !c.icon.is_empty() { make_icns(own_file(p, "the icon ${c.icon}", c.icon)?, c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
     copy_resources(p, c, resources)?
 
     if options.binary.is_empty() { compile(p, c, program)? }

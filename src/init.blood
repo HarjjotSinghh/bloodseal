@@ -38,11 +38,23 @@ pub fn first_config(s: Start) -> str {
     out
 }
 
-/// The first icon-like file in the app's folder.
-priv fn find_icon(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
-    let likely: Vec<str> = ["icon.png", "Icon.png", "AppIcon.png", "assets/icon.png", "AppIcon.icns", "icon.icns"]
-    for path in likely {
-        if is_there("$folder/$path")? { return path.clone() }
+/// The first file that looks like the app's icon and can be one: in the app's folder, then in the
+/// folders above it, up to the workspace's. An `.icns` was made for a Mac, so it comes first.
+priv fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let places: Vec<str> = ["", "assets/", "icon/", "icons/", "resources/", "brand/", "docs/"]
+    let names: Vec<str> = ["AppIcon.icns", "icon.icns", "icon.png", "AppIcon.png", "icon-1024.png"]
+    let up = ""
+    for _ in 0..32 {
+        for place in places {
+            for name in names {
+                let path = "$up$place$name"
+                if !is_there("${p.folder}/$path")? { continue }
+                let bytes = std.sys.Fs.read("${p.folder}/$path") catch { e => fail io_problem("could not read $path", e) }
+                if icon_fault(path, bytes.view_of()) is .None { return path }
+            }
+        }
+        if std.path.normalize("${p.folder}/$up") == p.top { break }
+        up.push("../")
     }
     ""
 }
@@ -52,7 +64,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str need
     let path = "${p.folder}/$CONFIG_FILE"
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
-    let picture = if icon.is_empty() { find_icon(p.folder)? } else { icon.clone() }
+    let picture = if icon.is_empty() { find_icon(p)? } else { icon.clone() }
     let start = Start {
         id: if id.is_empty() { "$PLACEHOLDER_ID${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,

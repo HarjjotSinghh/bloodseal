@@ -42,11 +42,11 @@ test "mistakes are named" {
     assert refusal("$SMALL\n[permissions]\ncamrea = \"x\"").contains("no permission is called \"camrea\"")
     assert refusal("$SMALL\n[permissions]\ncamera = \" \"").contains("is empty")
     assert refusal("${SMALL}version = \"1.0-beta\"").contains("won't work on a Mac")
-    assert refusal("${SMALL}icon = \"../x.png\"").contains("inside the app's folder")
+    assert refusal("${SMALL}icon = \"/x.png\"").contains("from the app's folder")
     assert refusal("${SMALL}icon = \"a.icns\"\nmac_icon_shape = true").contains("can't change an .icns")
     assert refusal("${SMALL}[info]\nmac_icon_shape = true").contains("is under [info]")
     assert refusal("${SMALL}mac_icon_shape = \"yes\"").contains("mac_icon_shape")
-    assert refusal("${SMALL}resources = [\"/etc/passwd\"]").contains("inside the app's folder")
+    assert refusal("${SMALL}resources = [\"/etc/passwd\"]").contains("from the app's folder")
 }
 
 test "names and ids" {
@@ -85,13 +85,13 @@ test "slugs" {
 }
 
 test "paths stay inside" {
-    assert stays_inside("icon.png")
-    assert stays_inside("a/b.png")
-    assert !stays_inside("a/../../b")
-    assert !stays_inside("/a")
-    assert !stays_inside("~/a")
-    assert !stays_inside("-rf")
-    assert !stays_inside("")
+    assert is_relative("icon.png")
+    assert is_relative("a/b.png")
+    assert is_relative("../b.png")
+    assert !is_relative("/a")
+    assert !is_relative("~/a")
+    assert !is_relative("-rf")
+    assert !is_relative("")
 }
 
 test "links, documents and extra keys" {

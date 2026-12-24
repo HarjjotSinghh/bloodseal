@@ -38,7 +38,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `about` | none | What the app does, in 80 characters or fewer. |
 | `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
 
-Paths are relative to the app's folder and can't leave it, links included. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
+Paths start from the app's folder. In a workspace they can lead to anywhere in it, so `icon = "../../assets/icon.png"` works; without a `workspace.blood` they can't leave the app's folder. Links count as what they lead to. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
 
 In TOML, a plain setting has to come before the first `[table]`. A setting that ended up under a table by mistake is an error.
 

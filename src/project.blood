@@ -4,6 +4,9 @@ namespace bloodseal
 pub struct Project {
     /// The app's folder, in full.
     folder: str,
+    /// The workspace it is in, or its own folder when there is none. Icons and resources can come
+    /// from anywhere in here.
+    top: str,
     manifest: Manifest,
 }
 
@@ -12,7 +15,30 @@ pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem
     let path = "$whole/package.blood"
     if !is_there(path)? { fail Problem { message: "no package.blood in $whole", fix: "run bloodseal in the folder of a Blood app, or name that folder" } }
     let text = read_text(path)?
-    Project { folder: whole, manifest: parse_manifest(text) }
+    Project { top: workspace_around(whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
+}
+
+/// The nearest folder with a `workspace.blood`, from `folder` up.
+priv fn workspace_around(folder: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+    let at = folder.clone()
+    for _ in 0..32 {
+        if is_there(if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" })? { return .Some(at) }
+        if at == "/" || at.is_empty() { return .None }
+        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
+    }
+    .None
+}
+
+/// Where the file or folder that a setting calls `path` really is, links followed.
+pub fn own_file(p: Project, what: str, path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let at = std.path.normalize("${p.folder}/$path")
+    if !is_there(at)? { fail Problem { message: "$what does not exist", fix: "check the path in $CONFIG_FILE" } }
+    let real = std.sys.Fs.resolve(at) catch { e => fail io_problem("could not open $what", e) }
+    if !real.starts_with("${p.top}/") {
+        let edge = if p.top == p.folder { "the app's folder" } else { "the workspace" }
+        fail Problem { message: "$what leads out of $edge, to $real", fix: "copy it into the app's folder" }
+    }
+    real
 }
 
 /// Whether anything is at `path`.
@@ -47,12 +73,6 @@ pub fn no_compiler(why: Problem) -> Problem {
 /// The compiler version this app asks for, from its manifest or the workspace it is in.
 pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     if !p.manifest.toolchain.is_empty() { return p.manifest.toolchain.clone() }
-    let at = p.folder.clone()
-    for _ in 0..32 {
-        let path = if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" }
-        if is_there(path)? { return parse_manifest(read_text(path)?).toolchain.clone() }
-        if at == "/" || at.is_empty() { return "" }
-        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
-    }
-    ""
+    let path = "${p.top}/workspace.blood"
+    if is_there(path)? { parse_manifest(read_text(path)?).toolchain.clone() } else { "" }
 }

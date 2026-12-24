@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- `icon` and `resources` can lead to anywhere in the app's workspace, such as `icon = "../../assets/icon.png"`.
+- `bloodseal init` finds an icon in more places, up to the workspace's folder, and passes over pictures that can't be an app icon.
+
 ## 0.5.0
 
 - `bloodseal github` writes the workflow that makes a GitHub release from each tag. It fits the app: its folder, its signing and its Homebrew settings.

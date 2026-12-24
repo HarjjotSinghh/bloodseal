@@ -225,6 +225,43 @@ def odd_resources(root):
     refused("holds the folder the app is built in")
 
 
+def workspace_files(root):
+    """An app in a workspace can use what lies next to it, and nothing further out."""
+    folder = project(root / "work/apps", 'resources = ["../../shared"]\n', icon=None)
+    work = root / "work"
+    (work / "workspace.blood").write_text('Workspace {\n    members: ["apps/*"]\n}\n')
+    (work / "shared").mkdir()
+    (work / "shared/words.txt").write_text("hello")
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    app = folder / "dist/Tiny Tool.app"
+    assert (app / "Contents/Resources/shared/words.txt").read_text() == "hello"
+    run(SEAL, "dmg", "--no-build", folder)
+    (work / "shared/words.txt").write_text("changed")
+    assert "bloodseal build" in run(SEAL, "dmg", "--no-build", folder, code=1)
+
+    # init takes the first picture that can be an icon, here or further up.
+    settings = folder / "bloodseal.toml"
+    settings.unlink()
+    (work / "assets").mkdir()
+    png(work / "icon.png", 640, 200)
+    png(work / "assets/icon.png", 1024, 1024)
+    png(root / "icon.png", 1024, 1024)
+    run(SEAL, "init", folder)
+    assert 'icon = "../../assets/icon.png"' in settings.read_text(), settings.read_text()
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    assert (folder / "dist/Tiny.app/Contents/Resources/AppIcon.icns").exists()
+
+    text = settings.read_text()
+    settings.write_text(text.replace("../../assets/icon.png", "../../../icon.png"))
+    for command in (["build", "--binary", ready_program()], ["doctor"]):
+        said = run(SEAL, *command, folder, code=1)
+        assert "leads out of the workspace" in said, said
+    settings.write_text(text)
+    (work / "workspace.blood").unlink()
+    said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    assert "leads out of the app's folder" in said, said
+
+
 def locked_files(root):
     """Files locked in Finder stay locked; their copies in the app don't."""
     folder = project(root, 'resources = ["data", "note.txt"]\n')
@@ -1099,7 +1136,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

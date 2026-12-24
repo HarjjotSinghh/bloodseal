@@ -71,6 +71,8 @@ priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.s
         note(mut all, "no icon, so the app gets the plain one", "add icon = \"icon.png\" to $CONFIG_FILE")
         return
     }
+    let found = try own_file(p, "the icon ${c.icon}", c.icon)
+    if found is .Err(e) { bad(mut all, e.message, e.fix); return }
     let bytes = std.sys.Fs.read("${p.folder}/${c.icon}") catch { e => {
         bad(mut all, "can't read the icon ${c.icon}: ${e.kind}", "check the path in $CONFIG_FILE")
         return
@@ -90,7 +92,8 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
     for r in c.resources {
-        if !is_there("${p.folder}/$r")? { bad(mut all, "resource \"$r\" does not exist", "check the path in $CONFIG_FILE") }
+        let found = try own_file(p, "resource \"$r\"", r)
+        if found is .Err(e) { bad(mut all, e.message, e.fix) }
     }
 }
 

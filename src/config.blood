@@ -201,10 +201,10 @@ priv fn check_config(c: Config) fails { Problem } {
     if !is_version(c.version) { fail Problem { message: "version \"${c.version}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 1.2.0" } }
     if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42" } }
     if !is_version(c.min_macos) { fail Problem { message: "$CONFIG_FILE: min_macos \"${c.min_macos}\" is not a macOS version", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
-    if !c.icon.is_empty() && !stays_inside(c.icon) { fail Problem { message: "$CONFIG_FILE: icon must be a path inside the app's folder" } }
+    if !c.icon.is_empty() && !is_relative(c.icon) { fail Problem { message: "$CONFIG_FILE: icon must be a path from the app's folder", fix: "icon = \"assets/icon.png\"" } }
     if c.mac_icon_shape && c.icon.ends_with(".icns") { fail Problem { message: "$CONFIG_FILE: mac_icon_shape can't change an .icns file", fix: "remove mac_icon_shape, or use a square PNG as the icon" } }
     for r in c.resources {
-        if !stays_inside(r) { fail Problem { message: "$CONFIG_FILE: resource \"$r\" must be a path inside the app's folder" } }
+        if !is_relative(r) { fail Problem { message: "$CONFIG_FILE: resource \"$r\" must be a path from the app's folder", fix: "resources = [\"assets\"]" } }
     }
     for scheme in c.url_schemes {
         if !is_scheme(scheme) { fail Problem { message: "$CONFIG_FILE: \"$scheme\" is not a link scheme", fix: "use a letter, then letters, digits, dots, hyphens or plus signs, without ://" } }
@@ -309,11 +309,9 @@ pub fn is_newer(a: str, b: str) -> bool {
     false
 }
 
-/// Whether a path from the config stays in the app's folder.
-pub fn stays_inside(path: str) -> bool {
-    if path.trim().is_empty() || path.starts_with("/") || path.starts_with("~") || path.starts_with("-") { return false }
-    for part in path.split("/") { if part == ".." { return false } }
-    true
+/// Whether a path from the config starts from the app's folder. `own_file` checks where it leads.
+pub fn is_relative(path: str) -> bool {
+    !(path.trim().is_empty() || path.starts_with("/") || path.starts_with("~") || path.starts_with("-"))
 }
 
 /// The program's file name inside the bundle, and the start of the `.dmg`'s name.
