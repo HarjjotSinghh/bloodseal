@@ -8,8 +8,8 @@ pub struct Translation {
     texts: Vec<Permission> = [],
 }
 
-/// Whether `s` looks like a language code macOS knows: `de`, `pt-BR` or `zh-Hans`.
-pub fn is_language(s: str) -> bool {
+/// Whether `s` is written the way macOS writes a language: `de`, `pt-BR` or `zh-Hans`.
+priv fn has_language_shape(s: str) -> bool {
     let at: u64 = 0
     for part in s.split("-") {
         for i in 0..part.len() {
@@ -28,6 +28,32 @@ pub fn is_language(s: str) -> bool {
     at <= 3
 }
 
+/// Whether macOS knows the language `s`.
+pub fn is_language(s: str) -> bool { has_language_shape(s) && is_known_language(first_part(s)) }
+
+/// The language itself, without a script or a country.
+priv fn first_part(s: str) -> str {
+    for part in s.split("-") { return part.clone() }
+    ""
+}
+
+/// What to write instead of `s`, which is not a language.
+priv fn language_fix(s: str) -> str {
+    let meant = likely_language(first_part(s))
+    if meant.is_empty() { "use one such as de, pt-BR or zh-Hans" } else { "did you mean $meant?" }
+}
+
+/// Codes that are real languages and that people more often write for another one.
+pub fn language_doubts(c: Config) -> Vec<Problem> {
+    let all: Vec<Problem> = []
+    for t in c.translations {
+        // With a country behind it, somebody thought about it.
+        let meant = if t.language.contains("-") { "" } else { likely_language(t.language) }
+        if !meant.is_empty() { all.push(Problem { message: "[translations.${t.language}] is a language of its own, which few Macs are set to", fix: "if you meant the one most people speak in that country, write [translations.$meant]" }) }
+    }
+    all
+}
+
 /// `[translations]`, with a table in it for each language.
 pub fn translations_of(v: toml.Value) -> Vec<Translation> fails { Problem } {
     let shape = Problem { message: "$CONFIG_FILE: translations must be tables", fix: "write [translations.de] on its own line, with the code of the language, then one text per line" }
@@ -36,7 +62,7 @@ pub fn translations_of(v: toml.Value) -> Vec<Translation> fails { Problem } {
     for e in entries {
         let .Table { entries: said } = e.value else { fail shape }
         let where_from = "translations.${e.key}"
-        if !is_language(e.key) { fail Problem { message: "$CONFIG_FILE: \"${e.key}\" in [$where_from] is not a language code", fix: "use one such as de, pt-BR or zh-Hans" } }
+        if !is_language(e.key) { fail Problem { message: "$CONFIG_FILE: \"${e.key}\" in [$where_from] is not a language macOS knows", fix: language_fix(e.key) } }
         let texts: Vec<Permission> = []
         for t in said {
             let keys: Vec<str> = if t.key == "name" { ["CFBundleDisplayName", "CFBundleName"] }
@@ -54,6 +80,7 @@ pub fn translations_of(v: toml.Value) -> Vec<Translation> fails { Problem } {
                 texts.push(Permission { key: key.clone(), reason: text.clone() })
             }
         }
+        if texts.is_empty() { fail Problem { message: "$CONFIG_FILE: [$where_from] has no texts", fix: "write name = \"...\" below it, or remove the table" } }
         all.push(Translation { language: e.key.clone(), texts })
     }
     all
@@ -79,7 +106,7 @@ priv fn own_text(c: Config, key: str) -> str {
 pub fn check_translations(c: Config) fails { Problem } {
     if c.translations.is_empty() { return }
     let own = own_language(c)
-    if !is_language(own) { fail Problem { message: "$CONFIG_FILE: CFBundleDevelopmentRegion is \"$own\", and translations need a language code there", fix: "use the code of the language your other texts are in, such as en" } }
+    if !is_language(own) { fail Problem { message: "$CONFIG_FILE: CFBundleDevelopmentRegion is \"$own\", and translations need a language code there", fix: if likely_language(own).is_empty() { "use the code of the language your other texts are in, such as en" } else { language_fix(own) } } }
     for t in c.translations {
         if t.language == own { fail Problem { message: "$CONFIG_FILE: [translations.$own] is the language the app's other texts are in", fix: "change those, or say which language they are in: CFBundleDevelopmentRegion = \"...\" under [info]" } }
         for text in t.texts {
@@ -103,7 +130,6 @@ pub fn strings_files(c: Config) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = []
     let own: Vec<Permission> = []
     for t in c.translations {
-        if t.texts.is_empty() { continue }
         all.push((t.language.clone(), strings_plist(t.texts)))
         for text in t.texts {
             let has = false
@@ -116,11 +142,17 @@ pub fn strings_files(c: Config) -> Vec<(str, str)> {
 }
 
 /// Writes the texts of each language into the app's `Resources` folder.
-pub fn add_translations(c: Config, resources: str) needs { std.sys.Fs } fails { Problem } {
+pub fn add_translations(c: Config, resources: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let own = own_language(c)
     for (language, text) in strings_files(c) {
         let folder = "$resources/$language.lproj"
         let file = "$folder/InfoPlist.strings"
-        if is_there(file)? { fail Problem { message: "the resources already have a $language.lproj/InfoPlist.strings, and [translations] makes one", fix: "keep one of them" } }
+        if is_there(file)? { 
+            let place = if language == own { "$CONFIG_FILE, where the app's own texts are" } else { "[translations.$language]" }
+            fail Problem { message: "the resources already have a $language.lproj/InfoPlist.strings, and bloodseal makes one from $CONFIG_FILE", fix: "move its texts to $place, then remove the file. Or remove [translations] and keep all your own files" }
+        }
+        // A folder among the resources may be one that nobody can write to.
+        if is_there(folder)? { let _ = must("setting file permissions", "/bin/chmod", ["u+rwx", folder.clone()], "")? }
         std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not add the translations", e) }
         std.sys.write_text(file, text) catch { e => fail io_problem("could not add the translations", e) }
     }
