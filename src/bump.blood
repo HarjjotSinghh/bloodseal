@@ -5,6 +5,10 @@ namespace bloodseal
 /// Leaves out what `$1/package.blood` says, what a build made, hidden folders and other packages.
 priv const MENTIONS: str = r#"cd "$1" && /usr/bin/find . \( -name '.?*' -o -name node_modules -o -path ./out -o -path ./dist -o -path ./package.blood \) -prune -o -type d ! -path . -exec /bin/test -e '{}/package.blood' \; -prune -o -type f -name '*.blood' -exec /usr/bin/grep -nHF -e "$2" {} +"#
 
+/// Prints the files below the folder `$1` that tell people about the project and have the text `$2`:
+/// its README.md and the pages in `docs`. What a changelog says about old versions stays true.
+priv const PAGES: str = r#"cd "$1" && /usr/bin/find README.md docs \( -name '.?*' -o -name node_modules \) -prune -o -type d -exec /bin/test -e '{}/package.blood' \; -prune -o -type f -name '*.md' ! -iname 'changelog*' ! -iname 'history*' -exec /usr/bin/grep -lIF -e "$2" {} + 2>/dev/null | /usr/bin/sort"#
+
 /// The version that `step` leads to from `now`: "major", "minor", "patch" or a version.
 pub fn next_version(now: str, step: str) -> str fails { Problem } {
     let parts: Vec<u64> = [std.text.parse_u64(p) ?? 0 for p in now.split(".")]
@@ -63,6 +67,76 @@ pub fn is_version_constant(line: str, version: str) -> bool {
     start == "const VERSION: str = \"$version\"" || start == "pub const VERSION: str = \"$version\"" || start == "priv const VERSION: str = \"$version\""
 }
 
+/// `text` with `next` in each mention of the version `now` of the GitHub repository `ours`, such as
+/// `owner/name@v1.2.0`, or `owner/name/folder@v1.2.0` for an action in a folder of it.
+pub fn with_mentions(text: str, ours: str, now: str, next: str) -> str {
+    let plain = in_lowercase(text)
+    let name = in_lowercase(ours)
+    let out = ""
+    let done: u64 = 0
+    let from: u64 = 0
+    while from < text.len() {
+        let start = std.text.find_from(plain, name, from) ?? break
+        let at = start + name.len()
+        from = at
+        if !is_own_name(plain[..start]) { continue }
+        if plain[at..].starts_with("/") { while at < plain.len() && (is_repository_byte(std.text.byte(plain, at)) || std.text.byte(plain, at) == 47) { at += 1 } }
+        if !plain[at..].starts_with("@v$now") { continue }
+        let end = at + 2 + now.len()
+        // 1.2.0-beta and 1.2.0.1 are other versions, but a sentence may end after 1.2.0.
+        if end < plain.len() {
+            let b = std.text.byte(plain, end)
+            if b == 43 || b != 46 && is_repository_byte(b) { continue }
+            if b == 46 && end + 1 < plain.len() && is_letter_or_digit(std.text.byte(plain, end + 1)) { continue }
+        }
+        out.push(text[done..at + 2])
+        out.push(next)
+        done = end
+        from = end
+    }
+    out.push(text[done..])
+    out
+}
+
+/// Whether a repository's name that comes right after `before` is all of the name, and on GitHub.
+priv fn is_own_name(before: str) -> bool {
+    if before.is_empty() { return true }
+    let last = std.text.byte(before, before.len() - 1)
+    if last != 47 && last != 58 && last != 64 { return !is_repository_byte(last) }
+    for start in ["github:", "github.com/", "github.com:"] {
+        let rest = before.strip_suffix(start) ?? continue
+        return rest.is_empty() || !is_repository_byte(std.text.byte(rest, rest.len() - 1))
+    }
+    false
+}
+
+/// Whether `b` can be in the name of a repository or of a folder in it.
+priv fn is_repository_byte(b: u8) -> bool { is_letter_or_digit(b) || b == 45 || b == 46 || b == 95 }
+
+/// The numbers of the lines that name both the repository `ours` and the version `now`.
+pub fn lines_with(text: str, ours: str, now: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let number: u64 = 0
+    for line in in_lowercase(text).split("\n") {
+        number += 1
+        if !line.contains(in_lowercase(ours)) { continue }
+        let from: u64 = 0
+        while from < line.len() {
+            let at = std.text.find_from(line, now, from) ?? break
+            from = at + now.len()
+            let b = if at == 0 { 32 } else { std.text.byte(line, at - 1) }
+            if b == 46 || b >= 48 && b <= 57 { continue }
+            let after = line[from..]
+            // More digits make it another version.
+            let next_byte = std.text.byte("${after.strip_prefix(".") ?? after} ", 0)
+            if next_byte >= 48 && next_byte <= 57 { continue }
+            found.push(number)
+            break
+        }
+    }
+    found
+}
+
 /// Whether `file` is in the folder `src` or one below it. Both start from the package's folder.
 pub fn is_below(file: str, src: str) -> bool {
     let bare = src.strip_prefix("./") ?? src
@@ -99,6 +173,29 @@ priv fn save(changes: Vec<Change>) needs { std.sys.Fs, std.sys.Process } fails {
         }
         if stuck.is_empty() { fail Problem { message: "${why.message}\n  No file has changed.", fix: why.fix } }
         fail Problem { message: why.message, fix: "undo the change in ${join(stuck, ", ")} yourself, because that didn't work either" }
+    }
+}
+
+/// Raises the version in what the project's pages say about its own GitHub repository. Other lines
+/// that name both only get a note.
+priv fn raise_pages(p: Project, now: str, next: str, mut changes: Vec<Change>, mut notes: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let remote = git(["remote", "get-url", "origin"], p.folder)?
+    let ours = if remote.ok { github_repository(remote.out) } else { "" }
+    if ours.is_empty() { return }
+    let folders: Vec<str> = [p.folder.clone()]
+    let top = repository(p.folder)?
+    if top != p.folder { folders.push(top) }
+    for folder in folders {
+        for file in ask("/bin/sh", ["-c", PAGES.clone(), "bloodseal", folder.clone(), now.clone()], "")?.out.split("\n") {
+            if file.is_empty() { continue }
+            let page = "$folder/$file"
+            let text = read_text(page) ?? continue
+            // The pages at the top may be about another app of the repository.
+            let raised = if folder == p.folder { with_mentions(text, ours, now, next) } else { text.clone() }
+            if raised != text { put_in(mut changes, page, raised) }
+            let shown = if folder == p.folder { file.clone() } else { page.clone() }
+            for line in lines_with(raised, ours, now) { notes.push("$shown:$line still has $now") }
+        }
     }
 }
 
@@ -154,6 +251,7 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
         lines[at] = lines[at].replace("\"$now\"", "\"$next\"")
         put_in(mut changes, code, join(lines, "\n"))
     }
+    if has_git { raise_pages(p, now, next, mut changes, mut notes)? }
     let title = ""
     let log = changelog_of(p)?
     if !log.is_empty() {

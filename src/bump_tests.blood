@@ -50,3 +50,22 @@ test "only a constant with the version is the app's version" {
         assert !is_version_constant(line, "1.2.0")
     }
 }
+
+test "the project's own repository gets the new version in its pages" {
+    for text in [
+        "uses: Ann/lamp@v1.2.0", "uses: ann/Lamp/tap@v1.2.0\n", "`Ann/lamp@v1.2.0`.", "Use Ann/lamp@v1.2.0.", "github:Ann/lamp@v1.2.0 --path x",
+        "https://github.com/Ann/lamp@v1.2.0", "é Ann/lamp@v1.2.0, Ann/lamp/a/b@v1.2.0",
+    ] {
+        assert with_mentions(text, "Ann/lamp", "1.2.0", "1.3.0") == text.replace("1.2.0", "1.3.0")
+        assert lines_with(with_mentions(text, "Ann/lamp", "1.2.0", "1.3.0"), "Ann/lamp", "1.2.0").is_empty()
+    }
+    for text in [
+        "Jo-Ann/lamp@v1.2.0", "Ann/lamp-oil@v1.2.0", "Ann/lamp@v1.2.01", "Ann/lamp@v1.2.0.1", "Ann/lamp@v1.2.0-beta", "Ann/lamp@v1.2.0+4", "Ann/lamp@v11.2.0",
+        "Ann/lamp@1.2.0", "Ann/lamp v1.2.0", "https://gitlab.com/Ann/lamp@v1.2.0", "gitlab:Ann/lamp@v1.2.0", "notgithub.com/Ann/lamp@v1.2.0", "Ann/lamp@v1x2.0", "",
+    ] { assert with_mentions(text, "Ann/lamp", "1.2.0", "1.3.0") == text }
+}
+
+test "lines that may be about the version are found" {
+    let text = "Ann/lamp\n1.2.0\nhttps://github.com/ann/lamp/releases/download/v1.2.0/Lamp.dmg\nAnn/lamp 11.2.0, 1.2.01, 1.2.0.1\nAnn/lamp needs 1.2.0."
+    assert lines_with(text, "Ann/lamp", "1.2.0") == [3, 5]
+}
