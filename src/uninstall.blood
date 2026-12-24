@@ -97,11 +97,11 @@ priv fn data_left(c: Config) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails
     let home = std.sys.Env.var("HOME") ?? ""
     let left: Vec<str> = []
     if !home.starts_with("/") { return left }
-    for place in ["Preferences/${c.id}.plist", "Application Support/${c.id}", "Application Support/${c.name}", "Caches/${c.id}", "HTTPStorages/${c.id}", "Saved Application State/${c.id}.savedState"] {
+    for place in ["Preferences/${c.id}.plist", "Application Support/${c.id}", "Application Support/${c.name}", "Caches/${c.id}", "HTTPStorages/${c.id}", "Containers/${c.id}", "Saved Application State/${c.id}.savedState"] {
         if is_there("$home/Library/$place")? { left.push("  $home/Library/$place") }
     }
     if left.is_empty() { return left }
-    let said: Vec<str> = ["What it may have saved is as it was. Delete it yourself if you no longer need it:"]
+    let said: Vec<str> = ["What it saved is still here. Delete it yourself if you no longer need it:"]
     for line in left { said.push(line.clone()) }
     said
 }

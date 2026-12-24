@@ -1525,10 +1525,11 @@ def uninstall(root):
         (own / "mine\nbin").symlink_to(app / "Contents/Resources/bin/tiny")
         shutil.copytree(app, apps / "Other.app")
         library = home / "Library"
-        saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool"]
+        saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool", library / "Containers/com.test.tiny"]
         saved[0].parent.mkdir(parents=True)
         saved[0].write_text("x")
-        saved[1].mkdir(parents=True)
+        for place in saved[1:]:
+            place.mkdir(parents=True)
 
         # An app that is open stays, and so does all that belongs to it. A helper counts too.
         helper = app / "Contents/Resources/helper"
@@ -1565,7 +1566,7 @@ def uninstall(root):
 
         said = seal("uninstall")
         assert f"Moved {app} to the Trash\n" in said and f"Took away {own}/tiny," in said and f"Took away {own}/again," in said, said
-        assert [l.strip() for l in said.splitlines()[-2:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
+        assert [l.strip() for l in said.splitlines()[-3:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
         assert os.listdir(apps) == ["Other.app"] and sorted(os.listdir(own)) == ["mine", "other"]
         assert (gone / "Contents/MacOS/tiny-tool").is_file() and (folder / "dist/Tiny Tool.app").is_dir()
 
