@@ -1,4 +1,4 @@
-/// Asks GitHub whether an app has a newer release. It only tells: nothing is downloaded or installed.
+/// Asks GitHub whether an app has a newer release. Asking only tells: install.blood has what installs.
 namespace updates
 
 /// Why there is no answer, in words to show a person. Callers may ignore it.

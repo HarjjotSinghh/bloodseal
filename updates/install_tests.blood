@@ -1,0 +1,198 @@
+namespace updates
+
+const APP: str = "/Applications/Lamp.app"
+const KEY: str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+const SUM: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const SIGNED: str = "bloodseal update 1\nid: com.you.lamp\nversion: 2.0\narch: arm64\nfile: lamp-2.0-arm64.zip\nsize: 3\nsha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+
+/// Stands in for the tools of macOS when nothing is wrong, except for the first one in `odd` whose
+/// start fits the command: it says that text and ends with that code. curl and tar make files.
+layer Mac(program: str, odd: Vec<(str, str, u8)>): std.sys.Process, Runs needs { std.sys.Fs } {
+    let runs: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = "${cmd.program} ${std.text.join(cmd.args, " ")}"
+        std.sync.Shared.with_mutex<Vec<str>, ()>(runs, |mut r: Vec<str>| { r.push(line.clone()) })
+        for (start, says, code) in odd {
+            if line.contains(start) { return std.sys.Output { status: .Code { code }, stdout: says.clone(), stderr: says.clone() } }
+        }
+        let out = ""
+        if line.contains("CFBundleIdentifier") { out = "com.you.lamp\n" }
+        if line.contains(KEY_NAME) { out = "$KEY\n" }
+        if line.contains("CFBundleShortVersionString") { out = if line.contains("/new/") { "2.0\n" } else { "1.0\n" } }
+        if line.contains("LSMinimumSystemVersion") { out = "13.0\n" }
+        if line.contains("sw_vers") { out = "26.1\n" }
+        if line.contains("/bin/df") { out = "Filesystem 512-blocks\n/dev/disk3s5 100\n" }
+        if line.contains("-verify") { out = "Verified OK\n" }
+        if line.contains("dgst -sha256 -r") { out = "$SUM *x\n" }
+        if line.contains("-r- ") { return std.sys.Output { status: .Code { code: 0 }, stdout: "# designated => cdhash H\"00\"\n", stderr: "Signature=adhoc\n" } }
+        if line.contains("curl") {
+            let to = cmd.args[cmd.args.len() - 3].clone()
+            std.sys.Fs.write(to, std.bytes.of_str(if to.ends_with(".zip") { "zip" } else { "${SIGNED}signature: AAAA\n" }))?
+        }
+        if line.contains("/usr/bin/tar") { new_app(cmd.args[4])? }
+        std.sys.Output { status: .Code { code: 0 }, stdout: out, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { program.clone() }
+    fn pid() -> u32 { 7 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { }
+    fn ignore_sigpipe() { }
+    fn exit(_code: u8) { }
+    fn so_far() -> Vec<str> { std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(runs, |mut r: Vec<str>| { r.clone() }) }
+}
+
+fn put_app(app: str, says: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
+    std.sys.Fs.write("$app/Contents/MacOS/lamp", std.bytes.of_str(says))?
+    std.sys.Fs.write("$app/Contents/Info.plist", std.bytes.of_str(says))?
+}
+
+fn new_app(out: str) needs { std.sys.Fs } fails { std.sys.IoError } { put_app("$out/Lamp.app", "new")? }
+
+fn wanted() -> Release { Release { version: "2.0", page: "https://github.com/you/lamp/releases/tag/v2.0", notes: "" } }
+
+/// What `install` says. It also makes sure that the app is whole, that it is the new one only when
+/// nothing failed, and that nothing is left beside it.
+fn tried() -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    put_app(APP, "old")?
+    let place = Place { app: APP, id: "com.you.lamp", key: KEY }
+    let done = try install_from("https://github.com/you/lamp/releases/download/v2.0", wanted(), place, "arm64")
+    let there = std.sys.Fs.read_text("$APP/Contents/MacOS/lamp")?
+    if std.sys.Fs.list("/Applications")?.len() != 1 { return "left something beside the app" }
+    match done {
+        .Ok(new) => if there == "new" && new.version == "2.0" && new.app == APP { "installed" } else { "says it is new, but it is $there" }
+        .Err(p) => if there == "old" { p.message.clone() } else { "failed, but the app is $there" }
+    }
+}
+
+test "an update that is right takes the place of the app" {
+    provide { std.sys.MemFs } { provide { Mac("", []) } { assert tried()? == "installed" } }
+}
+
+test "each thing that is wrong leaves the old app" {
+    let wrong: Vec<(str, str, u8, str)> = [
+        ("-verify", "Verification Failure\n", 1, "not signed by this app's developer")
+        ("-verify", "", 0, "not signed by this app's developer")
+        (".update", "404", 22, "download it by hand")
+        (".update", "500", 22, "error 500")
+        ("archive.zip", "404", 22, "missing on GitHub")
+        ("archive.zip", "200", 63, "larger than it should be")
+        ("archive.zip", "200", 28, "took too long")
+        ("archive.zip", "200", 23, "disk full")
+        ("dgst -sha256 -r", "ffff *x\n", 0, "not the one its developer signed")
+        ("/usr/bin/tar", "tar: Path contains '..'\n", 1, "Path contains '..'")
+        ("new/Lamp.app/Contents/Info.plist", "com.you.other\n", 0, "another app in it")
+        ("LSMinimumSystemVersion raw -o - $APP", "", 1, "installed")
+        ("sw_vers", "12.7\n", 0, "needs macOS 13.0")
+        ("--verify --deep", "", 1, "signature of the update is damaged")
+        ("-r- ", "", 1, "could not tell who signed this app")
+        ("-r- ", "code object is not signed at all\n", 1, "installed")
+        ("-r- ", "designated => identifier L\n", 0, "installed")
+        // Another copy of the app put a newer version there.
+        ("ShortVersionString raw -o - $APP", "2.0\n", 0, "not newer than 2.0")
+    ]
+    let odd: Vec<str> = []
+    for (start, says, code, words) in wrong {
+        provide { std.sys.MemFs } {
+            provide { Mac("", [(start.clone(), says.clone(), code)]) } {
+                let said = tried()?
+                if !said.contains(words) { odd.push("$start: $said") }
+            }
+        }
+    }
+    assert odd == []
+}
+
+fn place_refusal() -> str needs { std.sys.Fs, std.sys.Process } {
+    check_place() catch { p => return p.message.clone() }
+    ""
+}
+
+test "a certificate that is not the app's own is refused" {
+    provide { std.sys.MemFs } {
+        provide { Mac("", [("-r- ", "designated => identifier L\n", 0), ("--verify -R=identifier L ", "", 1)]) } {
+            assert tried()?.contains("someone other than this app")
+        }
+    }
+}
+
+test "an app that can't replace itself says why" {
+    let places: Vec<(str, Vec<(str, str, u8)>, str)> = [
+        ("$APP/Contents/MacOS/lamp", [], "")
+        ("/usr/local/bin/lamp", [], "not in an app")
+        ("$APP/Contents/MacOS/lamp", [(KEY_NAME, "", 1)], "no key")
+        ("$APP/Contents/MacOS/lamp", [(KEY_NAME, "AAAA\n", 0)], "no key")
+        ("/private/var/folders/x/AppTranslocation/1/d/Lamp.app/Contents/MacOS/lamp", [], "move it to Applications")
+        ("/opt/homebrew/Caskroom/lamp/1.0/Lamp.app/Contents/MacOS/lamp", [], "brew upgrade")
+        ("$APP/Contents/MacOS/lamp", [("diskutil", "<string>Disk Image</string>", 0)], "disk image")
+        ("$APP/Contents/MacOS/lamp", [("/bin/test -w /Applications", "", 1)], "may not change /Applications")
+    ]
+    let wrong: Vec<str> = []
+    for (program, odd, words) in places {
+        provide { std.sys.MemFs } {
+            put_app(std.text.replace(program, "/Contents/MacOS/lamp", ""), "old")?
+            provide { Mac(program, odd) } {
+                let said = place_refusal()
+                if !said.contains(words) || words.is_empty() != said.is_empty() { wrong.push("$program: $said") }
+            }
+        }
+    }
+    assert wrong == []
+    provide { std.sys.MemFs } {
+        put_app(APP, "old")?
+        std.sys.Fs.make_dir_all("/usr/local/Caskroom/lamp/1.0")?
+        std.sys.Fs.symlink(APP, "/usr/local/Caskroom/lamp/1.0/Lamp.app")?
+        provide { Mac("$APP/Contents/MacOS/lamp", []) } { assert (try check_place()) is .Err(_) }
+    }
+}
+
+test "links that lead out and odd archives are refused" {
+    provide { std.sys.MemFs } {
+        put_app("/w/new/Lamp.app", "new")?
+        std.sys.Fs.write("/w/secret", std.bytes.of_str("x"))?
+        assert only_app("/w/new")? == "/w/new/Lamp.app"
+        std.sys.Fs.symlink("MacOS/lamp", "/w/new/Lamp.app/Contents/fine")?
+        check_files("/w/new/Lamp.app")?
+        let through: Vec<str> = []
+        for target in ["/w/new/Lamp.app/Contents/Info.plist", "../../../secret", "/etc", "../../Lamp.app"] {
+            std.sys.Fs.symlink(target, "/w/new/Lamp.app/Contents/odd")?
+            if (try check_files("/w/new/Lamp.app")) is .Ok(_) { through.push(target.clone()) }
+            std.sys.Fs.remove("/w/new/Lamp.app/Contents/odd")?
+        }
+        assert through == []
+        std.sys.Fs.write("/w/new/more", std.bytes.of_str("x"))?
+        assert (try only_app("/w/new")) is .Err(_)
+        std.sys.Fs.make_dir_all("/w/link")?
+        std.sys.Fs.symlink("/w/new/Lamp.app", "/w/link/Lamp.app")?
+        assert (try only_app("/w/link")) is .Err(_)
+    }
+}
+
+test "what took the app's place in the meantime stays" {
+    provide { std.sys.MemFs } {
+        put_app(APP, "old")?
+        put_app("/Applications/w/Lamp.app", "new")?
+        let before = std.sys.Fs.lstat(APP)?
+        std.sys.Fs.rename(APP, "/Applications/Moved.app")?
+        assert (try trade("/Applications/w/Lamp.app", APP, before)) is .Err(_)
+        std.sys.Fs.symlink("/Applications/Moved.app", APP)?
+        assert (try trade("/Applications/w/Lamp.app", APP, before)) is .Err(_)
+        assert std.sys.Fs.lstat(APP)?.kind == .Symlink && std.sys.Fs.read_text("/Applications/Moved.app/Contents/Info.plist")? == "old"
+    }
+}
+
+test "only folders of stopped updates are cleared" {
+    provide { std.sys.MemFs } {
+        for one in [".com.you.lamp.update-12", ".com.you.lamp.update-old", ".com.you.other.update-12", "com.you.lamp.update-12"] { std.sys.Fs.make_dir_all("/Applications/$one/new")? }
+        clear_stopped("/Applications", ".com.you.lamp.update-")
+        assert std.sys.Fs.list("/Applications")?.len() == 3 && !std.sys.Fs.exists("/Applications/.com.you.lamp.update-12")?
+    }
+}
+
+test "reopening waits for this program and names only the app" {
+    provide { std.sys.MemFs } {
+        provide { Mac("", []) } {
+            reopen(Installed { version: "2.0", app: "/Applications/My $$(x) \"Lamp\".app" })?
+            assert Runs.so_far().len() == 1 && Runs.so_far()[0].ends_with(" & sh 7 /Applications/My $$(x) \"Lamp\".app")
+        }
+    }
+}

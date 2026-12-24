@@ -1,0 +1,50 @@
+namespace updates
+
+/// The words of the failure when the signed text is `text`.
+fn unread(text: str) -> str {
+    let _ = fields(text) catch { p => return p.message.clone() }
+    ""
+}
+
+test "a signed text has its parts in one order" {
+    assert fields(SIGNED)? == Update { id: "com.you.lamp", version: "2.0", arch: "arm64", file: "lamp-2.0-arm64.zip", size: 3, sha256: SUM }
+    let changes: Vec<(str, str)> = [
+        ("update 1", "update 2"), ("id: com", "id: ../com"), ("version: 2.0", "version: 2.0-beta"), ("version: 2.0", "version:2.0")
+        ("lamp-2.0-arm64.zip", "../lamp.zip"), ("lamp-2.0-arm64.zip", "a/b.zip"), ("lamp-2.0-arm64.zip", "x?y"), ("lamp-2.0-arm64.zip", "")
+        ("size: 3", "size: 0"), ("size: 3", "size: -3"), ("size: 3", "size: 99999999999999999999"), ("size: 3", "size: 4294967297"), ("size: 3\n", "")
+        ("0123456789abcdef0123", "0123456789ABCDEF0123"), ("sha256: 01", "sha256: "), ("cdef\n", "cdef\nmore: 1\n"), ("cdef\n", "cdef")
+    ]
+    for (now, next) in changes { assert (next.clone(), unread(std.text.replace(SIGNED, now, next))) == (next.clone(), UNREADABLE) }
+}
+
+test "only the update that was asked for fits" {
+    let u = fields(SIGNED)?
+    check_update(u, "com.you.lamp", "2.0", "1.9", "arm64")?
+    assert (try check_update(u, "com.you.other", "2.0", "1.9", "arm64")) is .Err(_)
+    assert (try check_update(u, "com.you.lamp", "2.1", "1.9", "arm64")) is .Err(_)
+    assert (try check_update(u, "com.you.lamp", "2.0", "2.0", "arm64")) is .Err(_)
+    assert (try check_update(u, "com.you.lamp", "2.0", "2.0.1", "arm64")) is .Err(_)
+    assert (try check_update(u, "com.you.lamp", "2.0", "1.9", "x86_64")) is .Err(_)
+    check_update(Update { arch: "universal", ..u.clone() }, "com.you.lamp", "2.0", "1.9", "x86_64")?
+}
+
+test "a text without one signature is refused before anything runs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        provide { Mac("", []) } {
+            for text in ["", SIGNED, "${SIGNED}signature: %%%\n", "${SIGNED}signature: AAAA\nsignature: AAAA\n"] {
+                assert (try read_update(text, KEY, "/w")) is .Err(_)
+            }
+            for key in ["", "AAAA", "$KEY=", std.text.replace(KEY, "==", "\n=")] { assert (try read_update("${SIGNED}signature: AAAA\n", key, "/w")) is .Err(_) }
+            assert Runs.so_far().is_empty()
+            assert read_update("${SIGNED}signature: AAAA\n", KEY, "/w")?.version == "2.0"
+        }
+    }
+}
+
+test "the files come from the release's own page" {
+    assert downloads_of(wanted())? == "https://github.com/you/lamp/releases/download/v2.0"
+    for page in ["", "http://github.com/you/lamp/releases/tag/v2.0", "https://github.com.evil.com/you/lamp/releases/tag/v2.0", "https://github.com/you/releases/tag/v2.0", "https://github.com/you/lamp/releases/tag/v2.1", "https://github.com/you/lamp/releases/tag/v2.0/../x"] {
+        assert (try downloads_of(Release { version: "2.0", page: page.clone(), notes: "" })) is .Err(_)
+    }
+}

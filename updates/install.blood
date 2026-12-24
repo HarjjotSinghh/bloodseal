@@ -1,0 +1,248 @@
+/// Puts a newer version of the app in the place of the one that is running. Only an app with its
+/// developer's key in it can do this, and only with an update which that key signed.
+namespace updates
+
+/// The key in Info.plist that has the public half of the developer's key.
+const KEY_NAME: str = "BloodsealUpdateKey"
+
+/// The new version that is in place now. The program that is running is still the old one.
+@derive(Eq, Show)
+pub struct Installed { pub version: str, pub app: str }
+
+/// The app this program runs in.
+struct Place { app: str, id: str, key: str }
+
+/// Downloads `release`, checks it and puts it in the place of the app that is running. Any failure
+/// leaves that app as it was. This can take minutes, so run it beside your window.
+pub fn install(release: Release) -> Installed needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let from = downloads_of(release)?
+    let place = find_place()?
+    let arch = match std.os.host_arch() { .Some(.Aarch64) => "arm64", .Some(.X86_64) => "x86_64", .None => fail Problem { message: "could not tell this Mac's processor" } }
+    let file = std.text.replace(memory_file(place.id)?, "/updates.json", "/install.lock")
+    std.sys.Fs.make_dir_all(std.path.parent(file) ?? "") catch { e => fail Problem { message: "could not make a folder in Library/Caches: ${e.kind}" } }
+    let lock = std.sys.Fs.open(file, .ReadWriteCreateNoFollow) catch { e => fail Problem { message: "could not open $file: ${e.kind}" } }
+    let free = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+    let done: Result<Installed, Problem> = if free is .Ok(_) { try install_from(from, release, place, arch) } else { .Err(Problem { message: "an update is being installed already" }) }
+    // Closing also gives the lock back.
+    let _ = try std.sys.Fs.close(move lock)
+    done?
+}
+
+/// Fails with the reason when the app can't replace itself where it is now. `install` asks this too.
+/// Ask it before you offer to install, and show the release's page instead when it fails.
+pub fn check_place() needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let _ = find_place()?
+}
+
+fn find_place() -> Place needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let contents = app_contents(std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? "")
+    if contents.is_empty() { fail Problem { message: "this program is not in an app, so it can't replace itself" } }
+    let app = std.path.parent(contents) ?? ""
+    let name = std.path.file_name(app) ?? ""
+    let folder = std.path.parent(app) ?? ""
+    let key = plist_text(app, KEY_NAME)
+    if !is_key(key) { fail Problem { message: "this app has no key to check updates with" } }
+    if app.contains("/AppTranslocation/") { fail Problem { message: "macOS runs this app from a temporary place; move it to Applications in the Finder, open it there and try again" } }
+    if is_from_homebrew(app, name) { fail Problem { message: "Homebrew looks after this app; update it with brew upgrade" } }
+    if is_on_disk_image(app)? { fail Problem { message: "this app runs from a disk image; drag it to Applications, open it there and try again" } }
+    for one in [folder, app.clone()] {
+        if !run("/bin/test", ["-w", one.clone()], QUICK_NS)?.ok { fail Problem { message: "this account may not change $one; download the new version by hand" } }
+    }
+    let id = plist_text(app, "CFBundleIdentifier")
+    if !is_name(id, false) { fail Problem { message: "could not read this app's id" } }
+    Place { app, id, key }
+}
+
+/// Homebrew leaves a link to the app in its own folder when it puts the app in Applications.
+fn is_from_homebrew(app: str, name: str) -> bool needs { std.sys.Fs } {
+    if app.contains("/Caskroom/") || app.contains("/Cellar/") { return true }
+    for room in ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] {
+        for cask in std.sys.Fs.list(room) ?? [] {
+            for version in std.sys.Fs.list("$room/${cask.name}") ?? [] {
+                if (std.sys.Fs.resolve("$room/${cask.name}/${version.name}/$name") ?? "") == app { return true }
+            }
+        }
+    }
+    false
+}
+
+fn is_on_disk_image(app: str) -> bool needs { std.sys.Process } fails { Problem } {
+    let disk = last_line(run("/bin/df", ["-P", app.clone()], QUICK_NS)?.out.trim())
+    if !disk.starts_with("/dev/") { return false }
+    let device = disk.split(" ")[0]
+    run("/usr/sbin/diskutil", ["info", "-plist", device.clone()], QUICK_NS)?.out.contains("<string>Disk Image</string>")
+}
+
+/// The text called `key` in the Info.plist of `app`, or "".
+fn plist_text(app: str, key: str) -> str needs { std.sys.Process } {
+    let ended: Option<Ended> = try run("/usr/bin/plutil", ["-extract", key.clone(), "raw", "-o", "-", "$app/Contents/Info.plist"], QUICK_NS)
+    if ended is .Some(e) { if e.ok { return std.text.strip_suffix(e.out, "\n") ?? e.out.clone() } }
+    ""
+}
+
+/// `from` is the address of the folder that has the files of `release`.
+fn install_from(from: str, release: Release, place: Place, arch: str) -> Installed needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let before = std.sys.Fs.lstat(place.app) catch { e => fail Problem { message: "could not look at ${place.app}: ${e.kind}" } }
+    // The version that is there now, because another copy of this app may have updated it already.
+    let have = plist_text(place.app, "CFBundleShortVersionString")
+    if !is_version(have) { fail Problem { message: "could not read this app's version" } }
+    // Beside the app, because only a folder on the same disk can trade places with it. Nobody else may
+    // look into it, and making it fails when something is there already.
+    let start = ".${place.id}.update-"
+    let folder = std.path.parent(place.app) ?? ""
+    clear_stopped(folder, start)
+    let work = "$folder/$start${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(work, 448u32) catch { e => fail Problem { message: "could not make a folder in $folder: ${e.kind}" } }
+    let done: Result<(), Problem> = try {
+        let bundle = fetch(from, release, place, have, arch, work)?
+        trade(bundle, place.app, before)?
+    }
+    let _ = try std.sys.Fs.remove_tree(work)
+    done?
+    Installed { version: release.version.clone(), app: place.app.clone() }
+}
+
+/// Removes what an update left that was ended half way. The caller holds the lock, so none is at work.
+fn clear_stopped(folder: str, start: str) needs { std.sys.Fs } {
+    for one in std.sys.Fs.list(folder) ?? [] {
+        let number = std.text.strip_prefix(one.name, start) ?? continue
+        let process: Option<u64> = try std.text.parse_u64(number)
+        if one.kind == .Dir && process is .Some(_) { let _ = try std.sys.Fs.remove_tree("$folder/${one.name}") }
+    }
+}
+
+/// Gives the new app, unpacked in `work` and checked.
+fn fetch(from: str, release: Release, place: Place, have: str, arch: str, work: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let list = "$work/update"
+    if !download("$from/${place.id}-$arch.update", list, LARGEST_FILE, 30)? && !download("$from/${place.id}-universal.update", list, LARGEST_FILE, 30)? {
+        fail Problem { message: "version ${release.version} can't be installed from here; download it by hand" }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(list, LARGEST_FILE) catch { _ => fail Problem { message: UNSIGNED } }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => fail Problem { message: UNSIGNED } }
+    let update = read_update(text, place.key, work)?
+    check_update(update, place.id, release.version, have, arch)?
+
+    let archive = "$work/archive.zip"
+    if !download("$from/${update.file}", archive, update.size, LONGEST)? { fail Problem { message: "the update's archive is missing on GitHub" } }
+    check_archive(archive, update)?
+    let out = "$work/new"
+    std.sys.Fs.create_dir_mode(out, 448u32) catch { e => fail Problem { message: "could not make a folder in $work: ${e.kind}" } }
+    // Without -P, tar puts nothing outside the folder, neither by way of .. nor through a link.
+    let unpacked = run("/usr/bin/tar", ["-x", "-f", archive, "-C", out.clone()], SLOW_NS)?
+    if !unpacked.ok { fail Problem { message: "could not unpack the update: ${last_line(unpacked.err.trim())}" } }
+    let bundle = only_app(out)?
+    check_files(bundle)?
+    check_bundle(bundle, update, place.app)?
+    bundle
+}
+
+fn check_archive(archive: str, u: Update) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let changed = Problem { message: "the update is not the one its developer signed, so it was not installed" }
+    let found = std.sys.Fs.lstat(archive) catch { e => fail Problem { message: "could not read the download: ${e.kind}" } }
+    if found.kind != .File || found.len != u.size { fail changed }
+    let sum = run("/usr/bin/openssl", ["dgst", "-sha256", "-r", archive.clone()], SLOW_NS)?
+    if !sum.ok || sum.out.split(" ")[0] != u.sha256 { fail changed }
+}
+
+/// The app in `out`, which has to be the only thing there.
+fn only_app(out: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let found = std.sys.Fs.list(out) catch { e => fail Problem { message: "could not read the update: ${e.kind}" } }
+    if found.len() != 1 || found[0].kind != .Dir || !found[0].name.ends_with(".app") { fail Problem { message: "the update has something other than one app in it, so it was not installed" } }
+    "$out/${found[0].name}"
+}
+
+/// Refuses an app with a link that leads out of it, and has the disk keep every file before the app
+/// goes in place. Otherwise the Mac could lose power and come back with a new app that has empty files.
+fn check_files(bundle: str) needs { std.sys.Fs } fails { Problem } {
+    let real = std.sys.Fs.resolve(bundle) catch { e => fail Problem { message: "could not read the update: ${e.kind}" } }
+    let folders: Vec<str> = [real.clone()]
+    let next: u64 = 0
+    while next < folders.len() {
+        let folder = folders[next].clone()
+        next += 1
+        for one in std.sys.Fs.list(folder) catch { e => fail Problem { message: "could not read the update: ${e.kind}" } } {
+            let path = "$folder/${one.name}"
+            match one.kind {
+                .Dir => folders.push(path)
+                .File => keep(path, .Ordered)?
+                .Symlink => {
+                    let to = std.sys.Fs.resolve(path) ?? ""
+                    let target = std.sys.Fs.read_link(path) ?? "/"
+                    if target.starts_with("/") || !to.starts_with("$real/") { fail Problem { message: "the update has a link that leads out of the app, so it was not installed" } }
+                }
+                .Other => fail Problem { message: "the update has something in it that is neither a file nor a folder, so it was not installed" }
+            }
+        }
+    }
+    for folder in folders { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder)) catch { e => fail Problem { message: "could not save the update: ${e.kind}" } } }
+    keep("$real/Contents/Info.plist", .Stable)?
+}
+
+fn keep(file: str, how: std.os.SyncMode) needs { std.sys.Fs } fails { Problem } {
+    let open = std.sys.Fs.open(file, .ReadNonBlockNoFollow) catch { e => fail Problem { message: "could not save the update: ${e.kind}" } }
+    let kept = try std.sys.Fs.sync(open, how)
+    let _ = try std.sys.Fs.close(move open)
+    if kept is .Err(e) { fail Problem { message: "could not save the update: ${e.kind}" } }
+}
+
+/// Refuses `bundle` unless it is what `u` says, runs on this Mac, and comes from the signer of `app`.
+fn check_bundle(bundle: str, u: Update, app: str) needs { std.sys.Process } fails { Problem } {
+    let id = plist_text(bundle, "CFBundleIdentifier")
+    if id != u.id { fail Problem { message: "the update has another app in it, so it was not installed" } }
+    let version = plist_text(bundle, "CFBundleShortVersionString")
+    if version != u.version { fail Problem { message: "the app in the update is version $version and not ${u.version}, so it was not installed" } }
+    let needs_macos = plist_text(bundle, "LSMinimumSystemVersion")
+    let macos = run("/usr/bin/sw_vers", ["-productVersion"], QUICK_NS)?.out.trim().clone()
+    if !needs_macos.is_empty() && (!is_version(needs_macos) || !is_version(macos) || is_newer(needs_macos, macos)) {
+        fail Problem { message: "version ${u.version} needs macOS $needs_macos, and this Mac has $macos" }
+    }
+    if !run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.clone()], SLOW_NS)?.ok { fail Problem { message: "the code signature of the update is damaged, so it was not installed" } }
+    let needed = signer_rule(app)?
+    if !needed.is_empty() && !run("/usr/bin/codesign", ["--verify", "-R=$needed", bundle.clone()], SLOW_NS)?.ok {
+        fail Problem { message: "the update is signed by someone other than this app, so it was not installed" }
+    }
+}
+
+/// What macOS itself uses to tell whether another app comes from the signer of `app`, or "" when a
+/// certificate didn't sign `app`.
+fn signer_rule(app: str) -> str needs { std.sys.Process } fails { Problem } {
+    let said = run("/usr/bin/codesign", ["-d", "-r-", "--verbose=2", app.clone()], QUICK_NS)?
+    if !said.ok && said.err.contains("code object is not signed at all") { return "" }
+    for line in said.err.split("\n") { if said.ok && line == "Signature=adhoc" { return "" } }
+    for line in said.out.split("\n") {
+        let rule = std.text.strip_prefix(std.text.strip_prefix(line, "# ") ?? line, "designated => ") ?? continue
+        if said.ok && !rule.is_empty() { return rule }
+    }
+    fail Problem { message: "could not tell who signed this app, so the update was not installed" }
+}
+
+/// Swaps `bundle` and `app` in one step, so there is a whole app at its place at every moment. There
+/// is no other way on a disk that can't do that, because any other one has a gap. `before` is what
+/// was at the place of `app` when the update started.
+fn trade(bundle: str, app: str, before: std.sys.Stat) needs { std.sys.Fs } fails { Problem } {
+    let changed = Problem { message: "something else changed $app in the meantime, so the update was not installed" }
+    if !is_same(app, before) { fail changed }
+    std.sys.Fs.exchange(bundle, app) catch {
+        std.sys.IoError { kind: std.sys.IoKind.Other { code }, .. } if code == std.os.ENOTSUP => fail Problem { message: "the disk this app is on can't replace it safely; download the new version by hand" },
+        e => fail Problem { message: "macOS didn't let this app replace itself (${e.kind}); download the new version by hand" },
+    }
+    if !is_same(bundle, before) {
+        std.sys.Fs.exchange(bundle, app) catch { _ => fail Problem { message: "something else changed $app in the meantime; look at it before you open it again" } }
+        fail changed
+    }
+    let _ = try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(app) ?? "/"))
+}
+
+/// Whether the folder at `path` is the one that `before` is about, and not another one or a link.
+fn is_same(path: str, before: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let now: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    if now is .Some(n) { n.kind == .Dir && n.kind == before.kind && n.inode == before.inode && n.dev == before.dev } else { false }
+}
+
+/// Opens the new version as soon as this program has ended, so end it right after. It stays closed
+/// when this program still runs a minute later. Nothing opens it unless you call this.
+pub fn reopen(new: Installed) needs { std.sys.Process } fails { Problem } {
+    // The shell that waits gets a process group of its own (set -m), or macOS ends it with the app.
+    let wait = "set -m; ( n=0; while /bin/kill -0 \"$$1\"; do n=$$((n + 1)); [ \"$$n\" -lt 600 ] || exit; /bin/sleep 0.1; done; exec /usr/bin/open \"$$2\" ) </dev/null >/dev/null 2>&1 &"
+    if !run("/bin/sh", ["-c", wait, "sh", "${std.sys.Process.pid()}", new.app.clone()], QUICK_NS)?.ok { fail Problem { message: "could not open the new version; open it yourself" } }
+}

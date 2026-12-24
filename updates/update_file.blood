@@ -1,0 +1,150 @@
+/// Reads the signed file that says what an update is. Nothing in it counts before its signature does.
+namespace updates
+
+/// How the public half of every P-256 key starts, in the form that openssl writes. 91 bytes in base64.
+const KEY_START: str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+const KEY_LENGTH: u64 = 124
+const FIRST_LINE: str = "bloodseal update 1"
+/// The largest signed file to read, in bytes.
+const LARGEST_FILE: u64 = 4096
+/// The largest archive to download, in bytes.
+const LARGEST_ARCHIVE: u64 = 4_294_967_296
+
+/// What the developer signed.
+@derive(Eq, Show)
+struct Update { id: str, version: str, arch: str, file: str, size: u64, sha256: str }
+
+/// Whether `key` is the public half of a P-256 key, so that openssl can't be told to use a weaker kind.
+fn is_key(key: str) -> bool {
+    if key.len() != KEY_LENGTH || !key.starts_with(KEY_START) { return false }
+    (try std.enc.base64_decode_vec(std.bytes.of_str(key).view_of(), .Standard)) is .Ok(_)
+}
+
+/// Reads `text`, which has to carry a signature by `key`. `work` is a private folder for openssl's files.
+fn read_update(text: str, key: str, work: str) -> Update needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if !is_key(key) { fail Problem { message: "this app has no key to check updates with" } }
+    let parts: Vec<str> = [p.clone() for p in text.split("\nsignature: ")]
+    if parts.len() != 2 { fail Problem { message: UNSIGNED } }
+    let signed = "${parts[0]}\n"
+    let signature = std.enc.base64_decode_vec(std.bytes.of_str(parts[1].trim()).view_of(), .Standard) catch { _ => fail Problem { message: UNSIGNED } }
+    let pem = "-----BEGIN PUBLIC KEY-----\n${key[0..64]}\n${key[64..]}\n-----END PUBLIC KEY-----\n"
+    save(work, "key", std.bytes.of_str(pem).view_of())?
+    save(work, "signed", std.bytes.of_str(signed).view_of())?
+    save(work, "signature", signature.view_of())?
+    let checked = run("/usr/bin/openssl", ["dgst", "-sha256", "-verify", "$work/key", "-signature", "$work/signature", "$work/signed"], QUICK_NS)?
+    if !checked.ok || checked.out.trim() != "Verified OK" { fail Problem { message: UNSIGNED } }
+    fields(signed)?
+}
+
+const UNSIGNED: str = "the update is not signed by this app's developer, so it was not installed"
+const UNREADABLE: str = "the update was made for a newer version of this app's updater; download it by hand"
+
+/// The parts of a text whose signature is right. They have one order, and nothing may be added.
+fn fields(signed: str) -> Update fails { Problem } {
+    let strange = Problem { message: UNREADABLE }
+    let lines: Vec<str> = [l.clone() for l in signed.split("\n")]
+    if lines.len() != 8 || lines[0] != FIRST_LINE || !lines[7].is_empty() { fail strange }
+    let values: Vec<str> = []
+    let at: u64 = 1
+    for name in ["id", "version", "arch", "file", "size", "sha256"] {
+        let value = std.text.strip_prefix(lines[at], "$name: ") catch { std.NotFound => fail strange }
+        values.push(value)
+        at += 1
+    }
+    let size = std.text.parse_u64(values[4]) ?? 0
+    let sha256 = values[5].clone()
+    // The file's name goes into a web address.
+    if !is_name(values[0], false) || !is_version(values[1]) || !is_name(values[3], true) || size == 0 || size > LARGEST_ARCHIVE || !is_sha256(sha256) { fail strange }
+    Update { id: values[0].clone(), version: values[1].clone(), arch: values[2].clone(), file: values[3].clone(), size, sha256 }
+}
+
+fn is_sha256(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..text.len() {
+        let b = std.text.byte(text, i)
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false }
+    }
+    true
+}
+
+/// Refuses an update that is not `version` of the app `id`, or that this Mac's processor `arch` can't run.
+/// `have` is the version of the app that is there now.
+fn check_update(u: Update, id: str, version: str, have: str, arch: str) fails { Problem } {
+    if u.id != id { fail Problem { message: "the update is for another app, ${u.id}, so it was not installed" } }
+    if u.version != version { fail Problem { message: "the update is version ${u.version} and not $version, so it was not installed" } }
+    if !is_newer(u.version, have) { fail Problem { message: "version ${u.version} is not newer than $have, which you have" } }
+    if u.arch != arch && u.arch != "universal" { fail Problem { message: "the update is for Macs with another processor (${u.arch})" } }
+}
+
+/// Where the files of `release` are.
+fn downloads_of(release: Release) -> str fails { Problem } {
+    let strange = Problem { message: "${release.page} is not the page of a release on GitHub" }
+    let rest = std.text.strip_prefix(release.page, "https://github.com/") catch { std.NotFound => fail strange }
+    let parts: Vec<str> = [p.clone() for p in rest.split("/releases/tag/")]
+    if parts.len() != 2 || !is_version(version_of(parts[1])) || version_of(parts[1]) != release.version { fail strange }
+    check_repository(parts[0])?
+    "https://github.com/${parts[0]}/releases/download/${parts[1]}"
+}
+
+/// How long an archive may take, in seconds, and how long it may come at less than 1 KB a second.
+const LONGEST: u64 = 900
+const LONGEST_SLOW: u64 = 20
+
+fn download_args(address: str, to: str, largest: u64, longest: u64) -> Vec<str> {
+    [
+        "-q"
+        "--silent", "--fail", "--globoff"
+        // GitHub keeps the files on another server and sends curl there.
+        "--location", "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https"
+        "--connect-timeout", "10", "--max-time", "$longest", "--speed-limit", "1000", "--speed-time", "$LONGEST_SLOW"
+        "--max-filesize", "$largest"
+        "--user-agent", "updates", "--write-out", "%{stderr}%{http_code}"
+        "--output", to.clone(), "--url", address.clone()
+    ]
+}
+
+/// Downloads `address` to the new file `to`. False when there is no such file on the server.
+fn download(address: str, to: str, largest: u64, longest: u64) -> bool needs { std.sys.Process } fails { Problem } {
+    // Before version 8.4, curl only minds --max-filesize when the server says how long the file is.
+    // So macOS itself has a limit for the file too. It counts blocks of 512 or 1024 bytes.
+    let args: Vec<str> = ["-c", "ulimit -f \"$$1\" && shift && exec /usr/bin/curl \"$$@\"", "sh", "${largest / 512 + 1}"]
+    for a in download_args(address, to, largest, longest) { args.push(a.clone()) }
+    let ended = run("/bin/sh", args, (longest + 5) * 1_000_000_000)?
+    if ended.ok { return true }
+    let status = last_line(ended.err)
+    if ended.code == 22 && status == "404" { return false }
+    fail Problem { message: download_refusal(ended.code, status) }
+}
+
+/// `ended` is curl's exit code, or 0 when a signal ended it, which is what macOS does at the limit.
+fn download_refusal(ended: u8, status: str) -> str {
+    if ended == 28 { return "the download took too long; try again later" }
+    if ended == 63 || ended == 0 || ended == 153 { return "the download is larger than it should be, so it was stopped" }
+    if ended == 23 { return "could not save the download; is the disk full?" }
+    if ended == 22 { return "GitHub answered with error $status" }
+    if ended == 18 || ended == 56 { return "the download was cut short; try again later" }
+    "could not reach GitHub"
+}
+
+/// How a program ended. `code` is 0 when a signal ended it.
+struct Ended { ok: bool, code: u8, out: str, err: str }
+
+/// How long the small tools of macOS may take.
+const QUICK_NS: u64 = 60_000_000_000
+/// How long unpacking and checking a large app may take.
+const SLOW_NS: u64 = 600_000_000_000
+
+fn run(program: str, args: Vec<str>, wait_ns: u64) -> Ended needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.timeout_ns = wait_ns
+    let ended = std.sys.Process.run_status(command) catch { e =>
+        fail Problem { message: if e.kind is .TimedOut { "$program took too long" } else { "could not run $program: ${e.kind}" } }
+    }
+    let code: u8 = match ended.status { .Code { code } => code, _ => 0 }
+    Ended { ok: ended.status == .Code { code: 0 }, code, out: ended.stdout.clone(), err: ended.stderr.clone() }
+}
+
+fn save(work: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.write_atomic("$work/$name", bytes) catch { e => fail Problem { message: "could not write to $work: ${e.kind}" } }
+}
