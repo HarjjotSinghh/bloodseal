@@ -3415,6 +3415,61 @@ def changelog(root):
     assert "not UTF-8" in run(SEAL, "doctor", folder), "an unreadable changelog doesn't stop a release"
 
 
+def raises_the_version(root):
+    """`bloodseal bump` changes the version wherever the app has it, all of it or nothing."""
+    top = root / "repo"
+    folder = project(top / "apps", 'version = "1.2.0" # people see this\nbuild = "12"\n', icon=None)
+    settings, package, code, log = folder / "bloodseal.toml", folder / "package.blood", folder / "src/main.blood", top / "CHANGELOG.md"
+    package.write_text(package.read_text().replace("}\n", '    deps: [Dep { name: "toml", version: "1.2.0" }]\n}\n'))
+    code.write_text(code.read_text() + 'const VERSION: str = "1.2.0"\nconst OLDEST: str = "1.2.0"\n')
+    log.write_text("# Changes\n\n## [Unreleased]\n\n- A bell.\n\n## [1.2.0] - 2026-11-02\n\n- First.\n")
+    (folder / "dist").mkdir()
+    (folder / ".old/deep").mkdir(parents=True)
+    (folder / ".old/deep/copy.blood").write_text('const VERSION: str = "1.2.0"\n')
+    (folder / "dist/copy.blood").write_text('const VERSION: str = "1.2.0"\n')
+    files = [settings, package, code, log]
+    before = [f.read_text() for f in files]
+    settings.chmod(0o600)
+
+    def git(*words):
+        return run("/usr/bin/git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false", *words)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "First")
+    git("tag", "v2.0.0")
+    for step, why in [("1.2.0", "does not come after 1.2.0"), ("1.1.9", "does not come after"), ("sideways", "neither a step nor a version"), ("major", "v2.0.0 is there already")]:
+        assert why in run(SEAL, "bump", step, folder, code=1)
+        assert [f.read_text() for f in files] == before
+
+    said = run(SEAL, "bump", "minor", folder)
+    assert "Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, src/main.blood\n" in said, said
+    assert "The build number is now 13\n" in said
+    today = subprocess.run(["/bin/date", "+%Y-%m-%d"], capture_output=True, text=True).stdout.strip()
+    assert f'"Unreleased" in CHANGELOG.md is now "[1.3.0] - {today}"' in said, said
+    assert 'note: src/main.blood:8 still has "1.2.0"' in said and "copy.blood" not in said, said
+    assert 'git tag -m "Version 1.3.0" v1.3.0' in said
+    assert settings.read_text() == before[0].replace('"1.2.0"', '"1.3.0"').replace('"12"', '"13"')
+    assert settings.stat().st_mode & 0o777 == 0o600
+    assert package.read_text() == before[1].replace('    version: "1.2.0"', '    version: "1.3.0"')
+    assert code.read_text() == before[2].replace('VERSION: str = "1.2.0"', 'VERSION: str = "1.3.0"')
+    assert run(SEAL, "notes", folder) == "- A bell.\n"
+    # What it tells people to type works.
+    git("commit", "-qam", "Version 1.3.0")
+    git("tag", "-m", "Version 1.3.0", "v1.3.0")
+
+    # Nothing to name this time, and a version that only the package has.
+    settings.write_text(before[0].replace('version = "1.2.0" # people see this\nbuild = "12"', 'build = "git"'))
+    said = run(SEAL, "bump", "v1.3.1", folder)
+    assert "is now 1.3.1 in package.blood, src/main.blood\n" in said and "build number" not in said, said
+    assert "says nothing about 1.3.1 yet" in said
+    # Two versions that never went together.
+    settings.write_text(before[0].replace('"12"', '"2026.12"'))
+    said = run(SEAL, "bump", "patch", folder)
+    assert "Version 1.2.0 is now 1.2.1 in bloodseal.toml" in said and "package.blood still says 1.3.1" in said, said
+    assert 'build = "2026.12"' in said and "note" in said
+
+
 def tool_project(root, extra="", command="count"):
     """A command-line tool that says what it was given, and a program for it that needs no Blood compiler."""
     folder = project(root, f'kind = "tool"\ncommand = "{command}"\nmin_macos = "14.0"\n' + extra, icon=None)
@@ -3833,7 +3888,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
