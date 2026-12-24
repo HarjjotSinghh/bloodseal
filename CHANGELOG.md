@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.0
+
+- This repository now also holds `login`, a small Blood package for an "Open at login" switch. It reads what macOS says, switches it on and off, and opens the Login Items page of System Settings. It needs macOS 13. [docs/login.md](docs/login.md) has a full example.
+
 ## 0.25.0
 
 - Files that your app makes can have a type and a picture of their own. In a `[[documents]]` block, `own_type` names the type, `based_on` says what else the files are, and `icon` is the picture Finder shows. `bloodseal doctor` tells you when macOS already has a type for an extension. [docs/config.md](docs/config.md#files-the-app-opens) has the details.
