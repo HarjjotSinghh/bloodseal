@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.0
+
+- Files that your app makes can have a type and a picture of their own. In a `[[documents]]` block, `own_type` names the type, `based_on` says what else the files are, and `icon` is the picture Finder shows. `bloodseal doctor` tells you when macOS already has a type for an extension. [docs/config.md](docs/config.md#files-the-app-opens) has the details.
+
 ## 0.24.0
 
 - `bloodseal run --watch` builds your app again each time you save a file, and opens the new copy in place of the old one. The window you are typing in stays in front. When a build fails, the last copy that did build stays open.

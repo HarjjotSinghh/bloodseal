@@ -197,6 +197,8 @@ One `[[documents]]` block for each kind of file:
 [[documents]]
 name = "Lamp scene"
 extensions = ["lamp"]
+own_type = "com.yourname.lamp.scene"
+icon = "assets/scene.png"
 edits = true
 default = true
 
@@ -210,10 +212,23 @@ types = ["public.plain-text"]
 | `name` | required | What Finder calls this kind of file. |
 | `extensions` | none | File extensions, without the dot. |
 | `types` | none | Apple's [type identifiers](https://developer.apple.com/documentation/uniformtypeidentifiers/system-declared-uniform-type-identifiers). They cover every extension of a type. |
+| `own_type` | none | A name for a type of your own. See below. |
+| `based_on` | `["public.data"]` | What files of your own type are as well, such as `public.json` or `public.plain-text`. |
+| `icon` | none | A picture for these files, from the app's folder: a square PNG, best at 1024 by 1024, or an `.icns` file. |
 | `edits` | `false` | `true` when the app changes these files, `false` when it only shows them. |
 | `default` | `false` | `true` for files that belong to your app, so it opens them unless the person chose otherwise. |
 
 Each needs `extensions` or `types`. When a block has both, macOS goes by `types`. Your program still has to handle the file macOS hands it.
+
+### A kind of file that only your app makes
+
+Give it an `own_type`: your app's id and a word for the file. Finder then calls these files by the `name` you chose, and other apps can recognise them by the type.
+
+- With `based_on`, other apps can treat the files as something they know. A scene that is JSON inside can say `based_on = ["public.json"]`, and text editors can open it.
+- Keep the name once people have files of that type. Other apps may refer to it.
+- Leave `own_type` out for files that others make too. macOS has types for most of those, such as `public.json`, and goes by its own whatever your app says. Name them in `types`. `bloodseal doctor` tells you when an extension is one of these.
+- Without an `icon`, macOS draws a sheet of paper with your app's icon and the extension on it. A picture of your own is shown exactly as it is, so leave see-through space around it.
+- macOS learns all this when it first sees the app, for example when someone copies it to Applications.
 
 ## Other Info.plist keys
 
@@ -228,7 +243,7 @@ CFBundleLocalizations = ["en", "de"]
 LAMP_MODE = "app"
 ```
 
-A key here also replaces three that bloodseal writes on its own: `CFBundleDevelopmentRegion` (`en`), `NSHighResolutionCapable` (`true`), and `LSHasLocalizedDisplayName` (`true` when `[translations]` has a name). The `BloodsealMadeFrom` key in a finished app is a fingerprint of its settings, icon and resources. `dmg --no-build` and `doctor` use it to notice changes.
+A key here also replaces three that bloodseal writes on its own: `CFBundleDevelopmentRegion` (`en`), `NSHighResolutionCapable` (`true`), and `LSHasLocalizedDisplayName` (`true` when `[translations]` has a name). The `BloodsealMadeFrom` key in a finished app is a fingerprint of its settings, icons and resources. `dmg --no-build` and `doctor` use it to notice changes.
 
 ## Entitlements
 
