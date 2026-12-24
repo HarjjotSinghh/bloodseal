@@ -1,0 +1,8 @@
+# How bloodseal packs itself for a release.
+# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md
+
+name = "bloodseal"
+id = "io.github.harjjotsinghh.bloodseal"
+kind = "tool"
+homepage = "https://github.com/HarjjotSinghh/bloodseal"
+about = "Mac release kit for programs written in Blood"

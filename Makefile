@@ -28,10 +28,9 @@ example: build
 	BLOOD="$(BLOOD)" $(BIN) dmg example
 	BLOOD="$(BLOOD)" $(BIN) doctor example
 
-# The two files a release carries.
+# The two files a release carries, in dist. bloodseal is a command-line tool, so it packs itself.
 package: build
-	tar -czf out/bloodseal-macos-arm64.tar.gz -C out bloodseal
-	cd out && shasum -a 256 bloodseal-macos-arm64.tar.gz > bloodseal-macos-arm64.tar.gz.sha256
+	BLOOD="$(BLOOD)" $(BIN) tar --binary $(BIN)
 
 clean:
-	rm -rf out example/dist
+	rm -rf out dist example/dist

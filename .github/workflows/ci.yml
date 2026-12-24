@@ -84,8 +84,6 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          out/bloodseal init --tool --id io.github.harjjotsinghh.bloodseal .
-          printf '%s\n' 'homepage = "https://github.com/HarjjotSinghh/bloodseal"' 'about = "Mac release kit for programs written in Blood"' >> bloodseal.toml
           out/bloodseal tar --binary out/bloodseal --out "$RUNNER_TEMP/tool" .
           formulas="$(brew --repository test/tap)/Formula"
           mkdir -p "$formulas"
@@ -96,5 +94,5 @@ jobs:
           test "$("$(brew --prefix)/bin/bloodseal" --version)" = "$(out/bloodseal --version)"
           codesign --verify --strict "$(brew --prefix)/bin/bloodseal"
           brew test test/tap/bloodseal
+          test -s "$(brew --prefix test/tap/bloodseal)/THIRD-PARTY-LICENSES.txt"
           brew uninstall --formula test/tap/bloodseal
-          rm bloodseal.toml
