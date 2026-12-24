@@ -62,13 +62,13 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) ->
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
     arrange_window(disk, c.name, work)?
     let made = "$work/$name"
-    let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
+    let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
     if !by.is_ad_hoc() {
         let args = sign_args(by)
         args.push(made.clone())
         let _ = must("signing the .dmg", "/usr/bin/codesign", args, "")?
     }
-    let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", "-quiet", made.clone()], "")?
+    let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", made.clone()], "")?
     let sum = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", name.clone()], work)?
     let made_sums = "$made.sha256"
     std.sys.write_text(made_sums, sum) catch { e => fail io_problem("could not write the checksum", e) }

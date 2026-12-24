@@ -427,6 +427,22 @@ def disk_image(root):
     assert sorted(p.suffix for p in (root / "third").iterdir()) == [".dmg", ".sha256"]
 
 
+def full_disk(root):
+    """When the .dmg doesn't fit, the message says so."""
+    folder = project(root, 'resources = ["big"]\n')
+    (folder / "big").write_bytes(os.urandom(2_000_000))
+    small, mount = root / "small.dmg", root / "small"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "3m", "-fs", "HFS+", "-volname", "small", small)
+    mount.mkdir()
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mount, small)
+    try:
+        said = run(SEAL, "dmg", "--binary", ready_program(), "--out", mount, folder, code=1)
+        assert "making the .dmg failed" in said and "No space left on device" in said, said
+        assert not leftovers(mount) and not list(mount.glob("*.dmg*"))
+    finally:
+        run("/usr/bin/hdiutil", "detach", "-force", mount)
+
+
 def finder_records(data):
     """What a .DS_Store says, as (name, code, value), read the way Finder walks it."""
     def numbers(at, count=1):
@@ -785,7 +801,7 @@ def github_action(root):
 
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
-         disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
+         disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
 
