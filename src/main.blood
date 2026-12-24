@@ -95,6 +95,10 @@ pub enum Cli {
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Look for this certificate, not the one in the settings (- for none)") sign: Option<str>,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Tell what people on other Macs will meet when they open a finished download")
+    Inspect {
+        @cli.Command(positional: true, value_name: "FILE", help: "A .dmg, .zip, .tar.gz or .app, or a program for the terminal") file: str,
+    },
 }
 
 priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -215,6 +219,19 @@ priv fn put_tool(p: Project, c: Config, to: str, binary: str, sign: Option<str>)
     0
 }
 
+/// Prints what was found. Answers the exit code.
+priv fn tell_findings(all: Vec<Finding>) -> u8 needs { std.sys.Stdio } {
+    let problems: u64 = 0
+    for f in all {
+        say(f.line())
+        if f.level == .Bad { problems = problems + 1 }
+    }
+    say("")
+    if problems == 0 { say("No problems found."); return 0 }
+    say(if problems == 1 { "1 problem found." } else { "$problems problems found." })
+    1
+}
+
 priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     match command {
         .Init { name, id, icon, tool, folder } => {
@@ -325,16 +342,13 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
         }
         .Doctor { out, sign, folder } => {
             let p = open_project(folder ?? ".")?
-            let problems: u64 = 0
-            for f in examine(p, out, sign)? {
-                say(f.line())
-                if f.level == .Bad { problems = problems + 1 }
-            }
-            say("")
-            if problems == 0 { say("No problems found."); return 0 }
-            say(if problems == 1 { "1 problem found." } else { "$problems problems found." })
-            1
+            tell_findings(examine(p, out, sign)?)
         }
+        .Inspect { file } => match inspect(file)? {
+            .Some(found) => tell_findings(found),
+            // What a shell says of a program that Ctrl-C ended.
+            .None => 130,
+        },
     }
 }
 
