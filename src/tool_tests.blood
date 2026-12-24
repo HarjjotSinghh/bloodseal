@@ -37,12 +37,12 @@ test "the class Homebrew looks for" {
 
 test "a formula for a tool on GitHub" {
     let c = parse_config("${COUNT}homepage = \"https://github.com/a/count\"\nmin_macos = \"14.0\"\n", "1.2.0")?
-    let text = formula_text(c, "arm64\n", "abc")
+    let text = formula_text(c, "arm64\n", "abc", true)
     assert text.starts_with("class LineCount < Formula\n  desc \"Counts the lines in a file\"\n  homepage \"https://github.com/a/count\"\n")
     assert text.contains("  url \"https://github.com/a/count/releases/download/v1.2.0/line-count-macos-arm64.tar.gz\"\n  version \"1.2.0\"\n  sha256 \"abc\"\n")
     assert text.contains("  depends_on arch: :arm64\n  depends_on macos: :sonoma\n")
     assert text.contains("    bin.install \"line-count\"\n")
-    let any = formula_text(parse_config("${COUNT}homepage = \"https://github.com/a/count\"\nmin_macos = \"11.0\"\n", "1.2.0")?, "x86_64 arm64", "abc")
+    let any = formula_text(parse_config("${COUNT}homepage = \"https://github.com/a/count\"\nmin_macos = \"11.0\"\n", "1.2.0")?, "x86_64 arm64", "abc", false)
     assert !any.contains("arch:") && any.contains("  depends_on :macos\n")
 }
 

@@ -104,7 +104,7 @@ pub struct Archived {
 }
 
 /// Packs the finished tool at `program` into `out`. It must be able to run on other Macs.
-pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     check_signature(program)?
     let asks = tool_demands(program)?
     if outside_fault(asks, c) is .Some(fault) { fail fault }
@@ -131,6 +131,11 @@ pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived need
             let _ = must("setting file permissions", "/bin/chmod", ["644", "$inside/$called"], "")?
             entries.push(called)
         }
+        let others = if c.licenses { found_licenses(p, c, [])? } else { "" }
+        if !others.is_empty() {
+            write_shared("$inside/$LICENSES", others, "could not write the licenses")?
+            entries.push(LICENSES.clone())
+        }
         // Nothing about this Mac or whoever uses it goes along: no owner, no marks.
         let args: Vec<str> = ["COPYFILE_DISABLE=1", "/usr/bin/tar", "--format", "ustar", "--no-xattrs", "--no-mac-metadata", "--no-acls", "--no-fflags", "--uid", "0", "--gid", "0", "--uname", "", "--gname", "", "-czf", "$work/$name", "-C", inside, "--"]
         for e in entries { args.push(e.clone()) }
@@ -142,7 +147,7 @@ pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived need
             std.sys.Fs.remove(old) catch { e => fail io_problem("could not remove the old formula", e) }
             if formula.is_empty() { say("Removed $old, which was for the last archive") }
         }
-        if !formula.is_empty() { put_marked(formula_text(c, archs, sum_of(packed.path)?), "$work/formula.rb", formula, c.id)? }
+        if !formula.is_empty() { put_marked(formula_text(c, archs, sum_of(packed.path)?, !others.is_empty()), "$work/formula.rb", formula, c.id)? }
         packed
     }
     remove_work(work)?
@@ -175,8 +180,9 @@ pub fn formula_class(name: str) -> str {
     out
 }
 
-/// The formula for the archive whose SHA-256 is `sum`.
-pub fn formula_text(c: Config, archs: str, sum: str) -> str {
+/// The formula for the archive whose SHA-256 is `sum`. Homebrew keeps a LICENSE by itself, but not
+/// the `licenses` of others.
+pub fn formula_text(c: Config, archs: str, sum: str, licenses: bool) -> str {
     let folder = download_folder(c).replace("{version}", c.version)
     let least = homebrew_macos(c.min_macos) ?? ""
     let out = "class ${formula_class(formula_name(c))} < Formula\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n"
@@ -184,7 +190,7 @@ pub fn formula_text(c: Config, archs: str, sum: str) -> str {
     if archs.trim() == "arm64" { out.push("  depends_on arch: :arm64\n") }
     else if archs.trim() == "x86_64" { out.push("  depends_on arch: :x86_64\n") }
     out.push(if least.is_empty() { "  depends_on :macos\n" } else { "  depends_on macos: :$least\n" })
-    out.push("\n  def install\n    bin.install \"${tool_name(c)}\"\n  end\n\n")
+    out.push("\n  def install\n    bin.install \"${tool_name(c)}\"\n${if licenses { "    prefix.install \"$LICENSES\"\n" } else { "" }}  end\n\n")
     out.push("  test do\n    assert_path_exists bin/\"${tool_name(c)}\"\n  end\nend\n")
     out
 }
