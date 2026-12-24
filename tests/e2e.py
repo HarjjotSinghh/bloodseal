@@ -2707,11 +2707,15 @@ def github_action(root):
     script = Path(SEAL).parent.parent / "scripts/action.sh"
     app, dmg = folder / "dist/Tiny Tool.app", folder / "dist/tiny-tool-1.2.0-arm64.dmg"
 
-    def works(cask="", **more):
+    def works(cask="", changes="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
         assert "No problems found" in said
-        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\ncask={cask}\nversion=1.2.0\n", outputs.read_text()
+        if changes:
+            made, = temp.glob("changes.*")
+            assert made.read_text() == changes, made.read_text()
+            changes = made
+        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\nchanges={changes}\ncask={cask}\nversion=1.2.0\n", outputs.read_text()
         assert dmg.exists() and Path(f"{dmg}.sha256").exists()
         return said
 
@@ -2745,6 +2749,8 @@ def github_action(root):
     stops("not base64", CERTIFICATE="!")
     stops("no package.blood", APP_FOLDER=str(root))
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
+    (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
+    works(changes="- Costs $HOME and `nothing`.\n")
 
 
 def release_workflow(root):
@@ -2803,11 +2809,40 @@ def release_workflow(root):
     tools.mkdir()
     (tools / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
     (tools / "gh").chmod(0o755)
-    env = {**ENV, "PATH": f"{tools}:/usr/bin:/bin", "VERSION": "1.2.0", "DMG": "/a b/x.dmg", "CHECKSUM": "/a b/x.dmg.sha256", "CASK": "/a b/x.rb", "NOTES": "the notes"}
+    env = {**ENV, "PATH": f"{tools}:/usr/bin:/bin", "VERSION": "1.2.0", "DMG": "/a b/x.dmg", "CHECKSUM": "/a b/x.dmg.sha256", "CASK": "/a b/x.rb", "NOTES": "the notes", "CHANGES": ""}
     said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.2.0"})
     assert "[release][create][v1.2.0][--verify-tag][--notes][the notes][--generate-notes][/a b/x.dmg][/a b/x.dmg.sha256][/a b/x.rb]" in said
+    changes = root / "the changes"
+    changes.write_text("- Costs $HOME and `nothing`.\n")
+    said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.2.0", "CHANGES": str(changes)})
+    assert "[--notes][- Costs $HOME and `nothing`.\n\nthe notes][--generate-notes]" in said, said
     said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.3.0"}, code=1)
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
+
+
+def changelog(root):
+    """`bloodseal notes` finds the changelog and prints this version's part; doctor says when there is none."""
+    top = root / "repo"
+    folder = project(top / "apps")
+    (top / ".git").mkdir()
+    own, shared = folder / "CHANGELOG.md", top / "CHANGELOG.md"
+    note = "CHANGELOG.md says nothing about"
+    run(SEAL, "build", folder)
+
+    assert "CHANGELOG.md" in run(SEAL, "notes", folder, code=1)
+    assert "CHANGELOG" not in run(SEAL, "doctor", folder), "no changelog is no fault"
+    shared.write_text("# Changes\n\n## [Unreleased]\n\n- Later.\n\n## [1.2.0] - 2026-12-24\n\n### Added\n\n- More.\n\n## [1.1.0]\n\n- Old.\n")
+    assert run(SEAL, "notes", folder) == "### Added\n\n- More.\n"
+    assert note not in run(SEAL, "doctor", folder)
+    own.write_text("## 1.1.0\n\n- Old.\n")
+    assert "1.2.0" in run(SEAL, "notes", folder, code=1), "the app's own file comes first"
+    assert note in run(SEAL, "doctor", folder)
+    own.write_text("# News\n\nWe fixed things.\n")
+    run(SEAL, "notes", folder, code=1)
+    assert note not in run(SEAL, "doctor", folder), "a file without versions is no fault"
+    own.write_bytes(b"## 1.2.0\n\n- Caf\xe9.\n")
+    assert "not UTF-8" in run(SEAL, "notes", folder, code=1)
+    assert "not UTF-8" in run(SEAL, "doctor", folder), "an unreadable changelog doesn't stop a release"
 
 
 def tool_project(root, extra="", command="count"):
@@ -3051,7 +3086,7 @@ def tool_on_github(root):
     run(here / "scripts/action.sh", env=env)
     dist = folder / "dist"
     packed = dist / "count-macos-arm64.tar.gz"
-    assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nversion=1.2.0\n", outputs.read_text()
+    assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nchanges=\nversion=1.2.0\n", outputs.read_text()
     # A line that a script of the project prints is no formula.
     settings = folder / "bloodseal.toml"
     enough = settings.read_text()
@@ -3214,7 +3249,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
