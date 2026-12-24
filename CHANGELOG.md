@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0
+
+- This repository now also holds `updates`, a small Blood package for the apps and tools you make. With it, an app can ask GitHub whether there is a newer release and show people a link to its page. It asks once a day at most, sends nothing about the person, and never downloads or installs anything. [docs/updates.md](docs/updates.md) shows how to add it to an app with a window and to a command-line tool.
+
 ## 0.18.0
 
 - bloodseal now packs command-line tools too. With `kind = "tool"` in the settings, `build` makes one signed program with no app around it, `run` runs it in your terminal, and `install` puts it in a folder on your PATH. `bloodseal init --tool` writes the settings for one.
