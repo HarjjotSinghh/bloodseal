@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, re, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, unicodedata, zlib
+import base64, hashlib, io, json, os, plistlib, re, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, unicodedata, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -4359,15 +4359,29 @@ def tool_on_github(root):
 
 @contextmanager
 def fake_github(root):
-    """Answers for api.github.com on this Mac. curl gets here because the program's surroundings name
-    it as the proxy and trust its certificate, so the program itself has nothing in it for tests."""
+    """Answers for GitHub on this Mac. curl gets here because the program's surroundings name it as
+    the proxy and trust its certificate, so the program itself has nothing in it for tests. `files`
+    has what a release offers by name: bytes, or a function that answers by itself."""
     pem = root / "github.pem"
     run("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=api.github.com",
-        "-addext", "subjectAltName=DNS:api.github.com", "-keyout", root / "github.key", "-out", pem)
+        "-addext", "subjectAltName=DNS:api.github.com,DNS:github.com,DNS:release-assets.githubusercontent.com", "-keyout", root / "github.key", "-out", pem)
     secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     secure.load_cert_chain(pem, root / "github.key")
     door = socket.create_server(("127.0.0.1", 0))
-    github = {"status": 200, "body": "", "wait": 0, "asked": [], "to": ""}
+    github = {"status": 200, "body": "", "wait": 0, "asked": [], "to": "", "files": {}}
+
+    def send_file(inside, host, asked):
+        """Like GitHub, github.com only says where the file is, and another server has it."""
+        name = asked.split(" ")[1].split("/")[-1]
+        if name not in github["files"]:
+            return inside.sendall(b"HTTP/1.1 404 x\r\nConnection: close\r\n\r\nnone")
+        if host == "github.com":
+            return inside.sendall(f"HTTP/1.1 302 x\r\nLocation: https://release-assets.githubusercontent.com/{name}\r\nConnection: close\r\n\r\n".encode())
+        answer = github["files"][name]
+        if callable(answer):
+            answer = answer(inside)
+        if answer is not None:
+            inside.sendall(f"HTTP/1.1 200 x\r\nContent-Length: {len(answer)}\r\nConnection: close\r\n\r\n".encode() + answer)
 
     def words(line):
         text = b""
@@ -4384,10 +4398,14 @@ def fake_github(root):
                 asked = words(line)
                 if asked.startswith("GET "):  # Someone followed a link without encryption.
                     return line.sendall(f"HTTP/1.1 200 x\r\nConnection: close\r\n\r\n{github['body']}".encode())
-                assert asked.startswith("CONNECT api.github.com:443 ")
+                host = asked.split(" ")[1].removesuffix(":443")
+                assert asked.startswith("CONNECT ") and host in ("api.github.com", "github.com", "release-assets.githubusercontent.com"), asked
                 line.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
                 with secure.wrap_socket(line, server_side=True) as inside:
-                    github["asked"].append(words(inside))
+                    wanted = words(inside)
+                    if host != "api.github.com":
+                        return send_file(inside, host, wanted)
+                    github["asked"].append(wanted)
                     time.sleep(github["wait"])
                     inside.sendall(f"HTTP/1.1 {github['status']} x\r\nLocation: {github['to']}\r\nConnection: close\r\n\r\n{github['body']}".encode())
         except OSError:
@@ -4410,8 +4428,8 @@ def fake_github(root):
         door.close()
 
 
-def newer_release(root):
-    """An app that adds the updates package from a git address hears about a newer release, once a day."""
+def add_updates(root, folder):
+    """Adds the updates package from a git address to the project. Gives what `blood` needs around it."""
     shared = root / "shared"
     shutil.copytree(Path(__file__).resolve().parent.parent / "updates", shared / "updates", ignore=shutil.ignore_patterns(".blood"))
     git = ["git", "-C", shared, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
@@ -4419,7 +4437,13 @@ def newer_release(root):
     run(*git, "add", ".")
     run(*git, "commit", "-qm", "x")
     run(*git, "tag", "v1.0.0")
+    blood = {**ENV, "BLOOD_PKG_CACHE": str(root / "cache")}
+    run(BLOOD, "pkg", "add", f"file://{shared}", "--tag", "v1.0.0", "--path", "updates", "--caps", "Clock,Env,Fs,Process", cwd=folder, env=blood)
+    return blood
 
+
+def newer_release(root):
+    """An app that adds the updates package from a git address hears about a newer release, once a day."""
     folder = project(root, icon=None)
     (folder / "src/main.blood").write_text("""namespace tiny
 
@@ -4436,8 +4460,7 @@ pub fn main() -> u8 {
     }
 }
 """)
-    blood = {**ENV, "BLOOD_PKG_CACHE": str(root / "cache")}
-    run(BLOOD, "pkg", "add", f"file://{shared}", "--tag", "v1.0.0", "--path", "updates", "--caps", "Clock,Env,Fs,Process", cwd=folder, env=blood)
+    blood = add_updates(root, folder)
     run(BLOOD, "check", cwd=folder, env=blood)
     tool = root / "tiny"
     run(BLOOD, "build", "--frozen", "tiny.main", "-o", tool, cwd=folder, env=blood)
@@ -4507,6 +4530,447 @@ pub fn main() -> u8 {
         a_day_later()
         github["body"] = release("v3.1")
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
+
+
+UPDATING = """namespace tiny
+
+const SAYS: str = "SPOKEN"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let have = updates.own_version() ?? "?"
+        let to = std.sys.Env.arg(0) ?? ""
+        if to.is_empty() {
+            // macOS opened the app. It leaves a note beside itself.
+            let app = std.text.split_once(std.sys.Process.self_path() ?? "", "/Contents/") ?? return 1
+            std.sys.write_text("${app.before}.ran", "$SAYS $have") catch { _ => return 1 }
+            return 0
+        }
+        if to == "version" {
+            std.sys.Stdio.eprintln("$SAYS $have")
+            return 0
+        }
+        let release = updates.Release { version: to.clone(), page: "https://github.com/you/tiny/releases/tag/v$to", notes: "" }
+        if to == "newest" {
+            let known = updates.newer("you/tiny", have) catch { _ => return 3 }
+            if known is .Some(k) { release = k.clone() } else { return 2 }
+        }
+        let new = updates.install(release) catch { e => {
+            std.sys.Stdio.eprintln("no: ${e.message}")
+            return 1
+        } }
+        std.sys.Stdio.eprintln("now ${new.version} at ${new.app}")
+        if std.sys.Env.arg(1) is .Some(_) { updates.reopen(new) catch { e => std.sys.Stdio.eprintln("no: ${e.message}") } }
+        0
+    }
+}
+"""
+
+
+class Updating:
+    """An app that installs its own updates: version 1.2.0 in place, 1.10.0 on offer, and its key.
+    The key is made here, in a pretend home, and goes away with the test."""
+
+    def __init__(self, root, app_id="com.test.updating", extra="", env=ENV, sign=()):
+        self.root, self.id = root, app_id
+        self.folder = project(root, "menu_bar_only = true\n" + extra, icon=None, app_id=app_id)
+        self.home = root / "home"
+        self.home.mkdir(exist_ok=True)
+        self.seal = {**env, "HOME": str(self.home)}
+        source = self.folder / "src/main.blood"
+        blood = add_updates(root, self.folder)
+        for says in ("first", "second"):
+            source.write_text(UPDATING.replace("SPOKEN", says))
+            run(BLOOD, "check", cwd=self.folder, env=blood)
+            run(BLOOD, "build", "--frozen", "tiny.main", "-o", root / says, cwd=self.folder, env=blood)
+        self.said = run(SEAL, "update-key", self.folder, env=self.seal)
+        self.key = self.home / f"Library/Application Support/bloodseal/{app_id}.update-key"
+        run(SEAL, "build", "--binary", root / "first", *sign, self.folder, env=self.seal)
+        self.first = root / "kept/Tiny Tool.app"
+        self.first.parent.mkdir()
+        (self.folder / "dist/Tiny Tool.app").rename(self.first)
+        self.app = root / "Applications/Tiny Tool.app"
+        self.app.parent.mkdir()
+        self.arch = os.uname().machine
+        self.files = self.release("1.10.0", *sign)
+        self.put_back()
+
+    def release(self, version, *more, name="second"):
+        """The files of a release, as bloodseal makes them."""
+        package = self.folder / "package.blood"
+        package.write_text(re.sub(r'(?m)^    version: ".*"$', f'    version: "{version}"', package.read_text()))
+        out = self.root / f"release {version}"
+        shutil.rmtree(out, ignore_errors=True)
+        said = run(SEAL, "zip", "--binary", self.root / name, "--out", out, *more, self.folder, env=self.seal)
+        assert f"Signed update in " in said, said
+        return {p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}
+
+    def put_back(self):
+        shutil.rmtree(self.app.parent)
+        self.app.parent.mkdir()
+        run("/usr/bin/ditto", self.first, self.app)
+
+    def program(self, app=None):
+        return (app or self.app) / "Contents/MacOS/tiny-tool"
+
+    def around(self, github):
+        env = {**os.environ, "HOME": str(self.home), **github["env"]}
+        for name in ("https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+            env.pop(name, None)
+        return env
+
+    def signed(self, archive, **other):
+        """The signed file for `archive`, with anything in it that the developer's key could sign."""
+        about = {"id": self.id, "version": "1.10.0", "arch": self.arch, "file": "a.zip", "size": len(archive), "sha256": hashlib.sha256(archive).hexdigest(), **other}
+        text = "bloodseal update 1\n" + "".join(f"{k}: {v}\n" for k, v in about.items())
+        made = subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(self.key)], input=text.encode(), capture_output=True, check=True).stdout
+        return (text + f"signature: {base64.b64encode(made).decode()}\n").encode()
+
+    def offer(self, archive, **other):
+        return {f"{self.id}-{self.arch}.update": self.signed(archive, **other), "a.zip": archive}
+
+    def is_whole(self, says="first 1.2.0", app=None):
+        app = app or self.app
+        assert not app.is_symlink()
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        said = run(self.program(app), "version")
+        assert said == says + "\n", said
+
+
+def app_updates_itself(root):
+    """An app installs a newer version of itself, and opens it again only when it wants to."""
+    app = Updating(root)
+    private = app.key.read_text()
+    assert stat.S_IMODE(app.key.stat().st_mode) == 0o600 and "PRIVATE KEY" in private
+    assert private.split("\n")[1] not in app.said, app.said
+    settings = (app.folder / "bloodseal.toml").read_text()
+    public = re.search(r'^update_key = "(.+)"$', settings, re.M)[1]
+    assert plistlib.loads((app.app / "Contents/Info.plist").read_bytes())["BloodsealUpdateKey"] == public
+    names = sorted(app.files)
+    assert names == sorted([f"{app.id}-{app.arch}.update", f"tiny-tool-1.10.0-{app.arch}.zip", f"tiny-tool-1.10.0-{app.arch}.zip.sha256"]), names
+
+    # What people made, what lies beside the app, and what an update left that was stopped long ago.
+    data = app.home / "Library/Application Support/com.test.updating/notes.txt"
+    data.parent.mkdir(parents=True)
+    data.write_text("mine")
+    beside = app.app.parent
+    def lay_out():
+        (beside / "Other.app").mkdir()
+        (beside / f".{app.id}.update-99999").mkdir()
+        (beside / f".{app.id}.update-99999/half").write_text("x")
+        (beside / f".{app.id}.update-notes").mkdir()
+        (beside / f".{app.id}.update-88888").symlink_to(data.parent)
+    with fake_github(root) as github:
+        env = app.around(github)
+        github["files"] = app.files
+        github["body"] = json.dumps({"tag_name": "v1.10.0", "draft": False, "prerelease": False, "body": ""})
+        lay_out()
+        assert run(app.program(), "version") == "first 1.2.0\n"
+        said = run(app.program(), "newest", env=env)
+        assert said == f"now 1.10.0 at {app.app}\n", said
+        app.is_whole("second 1.10.0")
+        assert data.read_text() == "mine"
+        assert sorted(p.name for p in beside.iterdir()) == sorted(["Tiny Tool.app", "Other.app", f".{app.id}.update-notes", f".{app.id}.update-88888"]), os.listdir(beside)
+        # curl puts no mark of the web on it, so macOS doesn't stop the first opening.
+        assert "com.apple.quarantine" not in run("/usr/bin/xattr", "-r", app.app)
+        time.sleep(1)
+        assert not (beside / "Tiny Tool.app.ran").exists()
+        # Again: nothing is newer now, by GitHub's word or anyone else's.
+        assert run(app.program(), "newest", env=env, code=2) == ""
+        assert "1.10.0 is not newer than 1.10.0" in run(app.program(), "1.10.0", env=env, code=1)
+
+        # Through a link, the app is replaced and the link stays.
+        app.put_back()
+        (root / "linked").symlink_to(app.app)
+        run(app.program(root / "linked"), "1.10.0", env=env)
+        assert (root / "linked").is_symlink()
+        app.is_whole("second 1.10.0")
+
+        # Asked to, it opens the new version once the old one has ended.
+        app.put_back()
+        run(app.program(), "1.10.0", "reopen", env=env)
+        note = beside / "Tiny Tool.app.ran"
+        for _ in range(100):
+            if note.exists() and note.read_text():
+                break
+            time.sleep(0.2)
+        assert note.read_text() == "second 1.10.0"
+
+        # An app without the setting is the same as before, and can't be made to install anything.
+        text = (app.folder / "bloodseal.toml").read_text()
+        (app.folder / "bloodseal.toml").write_text(re.sub("(?m)^update_key.*\n", "", text))
+        run(SEAL, "zip", "--binary", root / "first", "--out", root / "plain", app.folder, env=app.seal)
+        assert sorted(p.suffix for p in (root / "plain").iterdir()) == [".sha256", ".zip"]
+        plain = app.folder / "dist/Tiny Tool.app"
+        assert "BloodsealUpdateKey" not in plistlib.loads((plain / "Contents/Info.plist").read_bytes())
+        assert "this app has no key to check updates with" in run(app.program(plain), "9.0", env=env, code=1)
+
+
+def zipped(root, *more, app=None, name="made.zip"):
+    """A .zip with a copy of `app`, changed by the functions in `more`."""
+    work = root / "making"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    if app:
+        run("/usr/bin/ditto", app, work / "Tiny Tool.app")
+    for change in more:
+        change(work)
+    out = root / name
+    out.unlink(missing_ok=True)
+    run("/usr/bin/zip", "-qry", out, ".", cwd=work)
+    return out.read_bytes()
+
+
+def bad_updates_are_refused(root):
+    """Each attack on an update, one after the other. The app that is there stays whole every time."""
+    app = Updating(root)
+    good_list, good_zip = f"{app.id}-{app.arch}.update", f"tiny-tool-1.10.0-{app.arch}.zip"
+    outside = root / "outside.txt"
+    outside.write_text("mine")
+    new = root / "new"
+    run("/usr/bin/ditto", "-x", "-k", root / "release 1.10.0" / good_zip, new)
+    new = new / "Tiny Tool.app"
+
+    def endless(inside):
+        inside.sendall(b"HTTP/1.1 200 x\r\nConnection: close\r\n\r\n")
+        while True:
+            inside.sendall(b"x" * 65536)
+
+    def huge(inside):
+        inside.sendall(b"HTTP/1.1 200 x\r\nContent-Length: 99999999999\r\nConnection: close\r\n\r\n")
+        endless(inside)
+
+    def slow(inside):
+        inside.sendall(b"HTTP/1.1 200 x\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(app.files[good_zip]))
+        while True:
+            inside.sendall(b"x")
+            time.sleep(0.2)
+
+    def cut(inside):
+        inside.sendall(b"HTTP/1.1 200 x\r\nContent-Length: %d\r\nConnection: close\r\n\r\nxxxx" % len(app.files[good_zip]))
+
+    with fake_github(root) as github:
+        env = app.around(github)
+
+        def refused(files, words, to="1.10.0"):
+            github["files"] = files
+            started = time.monotonic()
+            said = run(app.program(), to, env=env, code=1)
+            assert said.startswith("no: ") and words in said, (words, said)
+            assert time.monotonic() - started < 60
+            app.is_whole()
+            assert os.listdir(app.app.parent) == ["Tiny Tool.app"], os.listdir(app.app.parent)
+            assert outside.read_text() == "mine" and not (root / "escaped").exists()
+
+        unsigned, changed = "not signed by this app's developer", "not the one its developer signed"
+        # The archive was changed, or both files were, by someone who has GitHub but not the key.
+        zip_bytes = bytearray(app.files[good_zip])
+        zip_bytes[len(zip_bytes) // 2] ^= 1
+        refused({**app.files, good_zip: bytes(zip_bytes)}, changed)
+        refused({**app.files, good_zip: app.files[good_zip][:-1]}, changed)
+        text = app.files[good_list].decode()
+        for other in (text.replace("1.10.0", "1.11.0", 1), text.replace("sha256: ", "sha256: 0", 1), text.split("signature")[0], text + "x", "", "\0" * 100, "signature: \nsignature: \n"):
+            refused({**app.files, good_list: other.encode()}, unsigned, to="1.11.0" if "1.11.0" in other else "1.10.0")
+        theirs = root / "theirs"
+        run("/usr/bin/openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", theirs)
+        own, app.key = app.key, theirs
+        refused(app.offer(app.files[good_zip]), unsigned)
+        app.key = own
+        # Everything from here on carries the developer's own signature.
+        archive = app.files[good_zip]
+        # An old version again, under the name of a new release or its own.
+        old = app.release("1.1.0", name="first")
+        refused(old, "is version 1.1.0 and not 1.10.0")
+        refused(old, "1.1.0 is not newer than 1.2.0", to="1.1.0")
+        # Another app's update, and that app under this one's name.
+        refused(app.offer(archive, id="com.test.other"), "is for another app, com.test.other")
+        def rename(work):
+            plist = work / "Tiny Tool.app/Contents/Info.plist"
+            plist.write_bytes(plistlib.dumps({**plistlib.loads(plist.read_bytes()), "CFBundleIdentifier": "com.test.other"}))
+        refused(app.offer(zipped(root, rename, app=new)), "has another app in it")
+        refused(app.offer(archive, version="1.11.0"), "is version 1.10.0 and not 1.11.0", to="1.11.0")
+        refused(app.offer(archive, arch="riscv"), "another processor")
+        refused(app.offer(archive, file="../a.zip"), "newer version of this app's updater")
+        refused(app.offer(archive, size=9_999_999_999), "newer version of this app's updater")
+        refused(app.offer(archive, more="x"), "newer version of this app's updater")
+        # A signature that is right for a program that isn't.
+        def spoil(work):
+            with open(work / "Tiny Tool.app/Contents/MacOS/tiny-tool", "ab") as program:
+                program.write(b"x")
+        refused(app.offer(zipped(root, spoil, app=new)), "code signature of the update is damaged")
+        # Links and paths that lead out, and things that are no app.
+        def link(to, at="Contents/Resources/link"):
+            def change(work):
+                place = work / "Tiny Tool.app" / at
+                place.parent.mkdir(exist_ok=True)
+                place.symlink_to(to)
+            return change
+        for to in (outside, "../../../../../outside.txt", "/", "/nothing/here"):
+            refused(app.offer(zipped(root, link(to), app=new)), "a link that leads out")
+        refused(app.offer(zipped(root, lambda work: (work / "Tiny Tool.app").symlink_to(app.app))), "other than one app")
+        refused(app.offer(zipped(root, lambda work: (work / "More.app").mkdir(), app=new)), "other than one app")
+        refused(app.offer(zipped(root, lambda work: (work / "Tiny.app").write_text("x"))), "other than one app")
+        for name in ("../escaped", "../../escaped", "Tiny Tool.app/../../../../escaped", str(root / "escaped")):
+            made = io.BytesIO()
+            with zipfile.ZipFile(made, "w") as z:
+                z.writestr(name, "x")
+            refused(app.offer(made.getvalue()), "")
+        # A link first, then a file through it.
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, "w") as z:
+            way = zipfile.ZipInfo("Tiny Tool.app/way")
+            way.create_system, way.external_attr = 3, (stat.S_IFLNK | 0o755) << 16
+            z.writestr(way, str(root))
+            z.writestr("Tiny Tool.app/way/escaped", "x")
+        refused(app.offer(made.getvalue()), "")
+        refused(app.offer(b"not a zip"), "could not unpack")
+
+        # Servers that send too much, too slowly, too little or nothing.
+        refused({good_list: endless}, "larger than it should be")
+        refused({good_list: huge}, "larger than it should be")
+        refused({**app.files, good_zip: endless}, "larger than it should be")
+        refused({**app.files, good_zip: huge}, "larger than it should be")
+        refused({**app.files, good_zip: slow}, "took too long")
+        refused({**app.files, good_zip: cut}, "")
+        refused({}, "download it by hand")
+        refused({good_list: app.files[good_list]}, "missing on GitHub")
+
+        # While the archive comes, someone puts a link or another app at the app's place.
+        aside = root / "aside.app"
+        for put in (lambda: app.app.symlink_to(aside), lambda: run("/usr/bin/ditto", app.first, app.app), lambda: None):
+            def swap(inside):
+                work, = app.app.parent.glob(f".{app.id}.update-*")
+                assert stat.S_IMODE(work.stat().st_mode) == 0o700
+                app.app.rename(aside)
+                put()
+                return app.files[good_zip]
+            github["files"] = {**app.files, good_zip: swap}
+            said = run(app.program(), "1.10.0", env=env, code=1)
+            assert "changed" in said or "could not" in said, said
+            app.is_whole(app=aside)
+            left = os.listdir(app.app.parent)
+            assert left in (["Tiny Tool.app"], []), left
+            if app.app.is_symlink():
+                app.app.unlink()
+            elif app.app.exists():
+                app.is_whole()
+                shutil.rmtree(app.app)
+            aside.rename(app.app)
+
+        # Two at once: the second one leaves it to the first.
+        waits = threading.Event()
+        github["files"] = {**app.files, good_zip: lambda inside: waits.wait(30) and app.files[good_zip]}
+        first = subprocess.Popen([app.program(), "1.10.0"], env=env, stderr=subprocess.PIPE, text=True)
+        for _ in range(100):
+            if list(app.app.parent.glob(".*/update")):
+                break
+            time.sleep(0.1)
+        assert "is being installed already" in run(app.program(), "1.10.0", env=env, code=1)
+        waits.set()
+        assert "now 1.10.0" in first.communicate(timeout=60)[1]
+        app.is_whole("second 1.10.0")
+
+
+def updates_in_odd_places(root):
+    """Where an app can't replace itself, it says so before it downloads anything."""
+    app = Updating(root)
+    with fake_github(root) as github:
+        env = app.around(github)
+        def no_file(inside):
+            raise AssertionError("asked for a file")
+        github["files"] = {name: no_file for name in app.files}
+
+        def refused(at, words):
+            said = run(app.program(at), "1.10.0", env=env, code=1)
+            assert words in said, said
+            app.is_whole(app=at)
+            assert not list(at.parent.glob(".com.test*")), os.listdir(at.parent)
+        for place, words in (("AppTranslocation/0-1/d", "temporary place; move it to Applications"), ("Caskroom/tiny/1.2.0", "brew upgrade")):
+            at = root / place / "Tiny Tool.app"
+            run("/usr/bin/ditto", app.first, at)
+            refused(at, words)
+        app.app.parent.chmod(0o555)
+        try:
+            refused(app.app, "this account may not change")
+        finally:
+            app.app.parent.chmod(0o755)
+        app.app.chmod(0o555)
+        refused(app.app, "this account may not change")
+        app.app.chmod(0o755)
+        for kind, more in (("HFS+", ["-readonly"]), ("APFS", [])):
+            image, mount = root / f"{kind}.dmg", root / f"mounted {kind}"
+            run("/usr/bin/hdiutil", "create", "-quiet", "-size", "60m", "-fs", kind, "-volname", "tiny", "-srcfolder", app.first.parent, "-format", "UDRW", image)
+            run("/usr/bin/hdiutil", "attach", "-nobrowse", *more, "-mountpoint", mount, image)
+            try:
+                refused(mount / "Tiny Tool.app", "runs from a disk image")
+            finally:
+                close_disk(mount)
+        # Outside an app there is nothing to replace.
+        assert "not in an app" in run(root / "first", "1.10.0", env=env, code=1)
+
+
+def updates_keep_the_signer(root):
+    """An app with a real signer takes updates from that signer only, whatever the update's key says."""
+    names = ["Apple Development: bloodseal test", "Apple Development: someone else"]
+    env = signers(root / "home", *names)
+    app = Updating(root, env=env, sign=["--sign", names[0]])
+    same = app.files
+    other = app.release("1.10.0", "--sign", names[1])
+    nobody = app.release("1.10.0", "--sign", "-")
+    with fake_github(root) as github:
+        env = app.around(github)
+        for files in (other, nobody):
+            github["files"] = files
+            assert "signed by someone other than this app" in run(app.program(), "1.10.0", env=env, code=1)
+            app.is_whole()
+        github["files"] = same
+        run(app.program(), "1.10.0", env=env)
+        app.is_whole("second 1.10.0")
+        assert f"Authority={names[0]}" in signature(app.app)
+
+
+def updates_stopped_half_way(root):
+    """An update killed at any moment leaves a whole app at its place, and the next one works."""
+    app = Updating(root)
+    plist = app.app / "Contents/Info.plist"
+    with fake_github(root) as github:
+        env = app.around(github)
+        github["files"] = app.files
+
+        def once(until):
+            """Kills the app when `until` says so. Meanwhile the app's place may never be empty."""
+            app.put_back()
+            before = app.app.stat().st_ino
+            started = subprocess.Popen([app.program(), "1.10.0"], env=env, stderr=subprocess.DEVNULL, start_new_session=True)
+            begun, looks = time.monotonic(), 0
+            while started.poll() is None:
+                looks += 1
+                assert plistlib.loads(plist.read_bytes())["CFBundleShortVersionString"] in ("1.2.0", "1.10.0")
+                if until(time.monotonic() - begun, app.app.stat().st_ino != before):
+                    break
+            try:
+                os.killpg(started.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            started.wait()
+            is_new = app.app.stat().st_ino != before
+            app.is_whole("second 1.10.0" if is_new else "first 1.2.0")
+            left = len(list(app.app.parent.glob(f".{app.id}.update-*")))
+            if not is_new:
+                run(app.program(), "1.10.0", env=env)
+                app.is_whole("second 1.10.0")
+                assert os.listdir(app.app.parent) == ["Tiny Tool.app"], os.listdir(app.app.parent)
+            return time.monotonic() - begun, is_new, left, started.returncode
+
+        whole = once(lambda after, new: False)
+        assert whole[1:] == (True, 0, 0), whole
+        # The moment the new app is in place, before the old one is gone.
+        ends = [once(lambda after, new: new) for _ in range(12)]
+        assert all(new for _, new, _, _ in ends), ends
+        assert any(left and code == -signal.SIGKILL for _, _, left, code in ends), ends
+        # Every other moment, more often towards the end.
+        ends = [once(lambda after, new: after > at) for at in [whole[0] * part / 30 for part in range(1, 30)]]
+        assert any(not new for _, new, _, _ in ends) and any(left for _, _, left, _ in ends), ends
 
 
 def opens_at_login(root):
@@ -4778,7 +5242,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, no_program_here, first_settings, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, no_program_here, first_settings, newer_release, app_updates_itself, bad_updates_are_refused, updates_in_odd_places, updates_keep_the_signer, updates_stopped_half_way, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
