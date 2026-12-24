@@ -4,6 +4,7 @@
 
 - The GitHub Action looks at the finished `.dmg` or `.tar.gz` with `bloodseal inspect` and stops before the release when people on other Macs would have a problem with it. Workflows that `bloodseal github` wrote get this with the new version of the action. `inspect: false` switches it off. [docs/github.md](docs/github.md) says more.
 - `bloodseal bump` also raises the version in your `README.md` and `docs` where they name your own GitHub repository with it, such as `you/lamp@v1.2.0`. Other lines there that name your repository and the old version get a note.
+- `bloodseal uninstall` takes away what `bloodseal install` put on this Mac. It moves the app to the Trash and deletes the links to its command, or moves the tool to the Trash. It leaves an app that is still open, another app with the same name and one that bloodseal didn't build. Data the app may have saved stays, and it says where that is.
 
 ## 0.29.0
 

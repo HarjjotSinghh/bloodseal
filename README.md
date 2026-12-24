@@ -57,7 +57,7 @@ bloodseal makes everything in a folder named `dist`. Add `dist/` to your `.gitig
 
 `bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. If the app crashes, bloodseal says what happened. With `--watch`, each file you save builds the app again and opens the new copy. [docs/run.md](docs/run.md) has the details.
 
-`bloodseal install` puts the app in your Applications folder, and `--to ~/Applications` installs it for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
+`bloodseal install` puts the app in your Applications folder, and `--to ~/Applications` installs it for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs. `bloodseal uninstall` moves the app to the Trash again, with the links to its command, and says where to find data the app may have saved.
 
 ### Sending it to people
 
@@ -95,6 +95,7 @@ A program without windows needs no app around it. For one of those, start with `
 ```sh
 bloodseal run -- --help   # builds it and runs it in this terminal
 bloodseal install         # builds it and puts it in a folder on your PATH
+bloodseal uninstall       # moves it from there to the Trash
 bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
 ```
 
