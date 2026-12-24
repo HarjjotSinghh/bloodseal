@@ -34,6 +34,7 @@ test "a memory that can't be right is asked again" {
         std.json.encode(Look { repository: "you/other", at: now, tag: "v9.0", notes: "" })
         std.json.encode(Look { repository: "you/lamp", at: now + 1, tag: "v9.0", notes: "" })
         std.json.encode(Look { repository: "you/lamp", at: now - DAY, tag: "v9.0", notes: "" })
+        r#"{"repository":"you/lamp","at":-9223372036854775808,"tag":"v9.0","notes":""}"#
     ] {
         provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test, Says(answer("v2.0"), "200", 0) } {
             std.sys.Env.Test.set("HOME", "/home/ann")

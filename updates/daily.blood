@@ -15,7 +15,7 @@ pub fn newer_daily(repository: str, have: str, id: str) -> Option<Release>
     let file = memory_file(id)?
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let look = remembered(file, repository)
-    if now < look.at || now - look.at >= DAY {
+    if now < look.at || look.at <= now - DAY {
         look.at = now
         // Without a note of this request, every start of the app would send another one.
         remember(file, look)?
