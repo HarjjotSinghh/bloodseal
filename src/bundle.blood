@@ -341,6 +341,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     get_program(p, c, options, program)?
     let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
 
+    let copied: Vec<str> = []
     if c.bundle_libraries {
         let from = if options.binary.is_empty() { p.folder.clone() } else { std.sys.Fs.resolve(options.binary) catch { e => fail io_problem("could not open the program", e) } }
         let home = if options.binary.is_empty() { from } else { folder_of(from) }
@@ -350,6 +351,12 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
             say("note: ${l.message}")
             say("  fix: ${l.fix}")
         }
+        copied = done.from.clone()
+    }
+    // The app's own file of that name counts.
+    if c.licenses && !is_there("$resources/$LICENSES")? {
+        let found = found_licenses(p, c, copied)?
+        if !found.is_empty() { std.sys.write_text("$resources/$LICENSES", found) catch { e => fail io_problem("could not write the licenses", e) } }
     }
 
     let plist = "$bundle/Contents/Info.plist"
