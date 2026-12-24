@@ -6,16 +6,12 @@
 
 ## 0.13.0
 
-- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`. This needs an administrator account, because only those may read the macOS log. On another one, `bloodseal run` says that it can't tell.
-- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then waited 30 seconds for one. Now it says within a few seconds that the app crashed, with the signal, and that there is no report.
-
-## 0.12.0
-
-- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
-
-## 0.11.0
+There are no releases 0.11.0 and 0.12.0. What was meant for them is in this one.
 
 - When your app crashes, `bloodseal run` says why and exits with 1. It reads the report macOS writes. Examples are a library that could not be loaded, a bad memory access, or an exception nobody caught. When macOS closed the app for a missing permission text, bloodseal gives you the line to add to `bloodseal.toml`.
+- It also exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`. This needs an administrator account, because only those may read the macOS log. On another one, `bloodseal run` says that it can't tell.
+- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then says within a few seconds that the app crashed, with the signal, and that there is no report.
+- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
 
 ## 0.10.0
 
