@@ -1,6 +1,8 @@
 # Contributing to bloodseal
 
-Search the [issues](https://github.com/HarjjotSinghh/bloodseal/issues) first. For a new command or setting, open an issue with the app you are trying to package before writing code.
+bloodseal is a volunteer project with one maintainer, and no further release is planned at the moment. Fixes and questions are still welcome.
+
+Search the [issues](https://github.com/HarjjotSinghh/bloodseal/issues) first. For a new command or setting, open an issue with the app you are trying to package before writing code. Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md). For a possible vulnerability, use the [security policy](SECURITY.md) and not an issue.
 
 ## Build and test
 
@@ -20,10 +22,10 @@ A daily job runs all of this with the newest Blood. To move the repository to a 
 - Every error says what is wrong and how to fix it.
 - Never delete or replace a file bloodseal didn't make.
 - No network requests unless the person runs a command that says it makes one.
-- Update `README.md` or `docs/config.md` when a flag or setting changes, and `docs/updates.md` or `docs/login.md` when that package does.
+- The README and the pages in `docs/` describe the newest release. Until the next one, describe a new flag or setting in `docs/unreleased.md` and `CHANGELOG.md`.
 
 ## Releases
 
-Set the version in `package.blood`, run `scripts/check-version.sh` to see where else it goes, add a section to `CHANGELOG.md`, and push a `v` tag. `.github/workflows/release.yml` checks that they agree, runs every test and publishes the files.
+Set the version in `package.blood`, run `scripts/check-version.sh` to see where else it goes, add a section to `CHANGELOG.md` and change its line about the newest release. Move what `docs/unreleased.md` describes into the README and the guides, then push a `v` tag. `.github/workflows/release.yml` checks that they agree, runs every test and publishes the files.
 
 By contributing you agree to release your work under the [MIT license](LICENSE).
