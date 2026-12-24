@@ -123,7 +123,7 @@ test "mistakes in links, documents and extra keys are named" {
     assert refusal("$SMALL[[documents]]\nname = \"A\"").contains("fits no files")
     assert refusal("$SMALL[[documents]]\nextensions = [\"a\"]").contains("has no name")
     assert refusal("$SMALL[[documents]]\nname = \"A\"\nextensions = [\".a\"]").contains("not a file extension")
-    assert refusal("$SMALL[[documents]]\nname = \"A\"\nicon = \"a\"").contains("documents.icon")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\ncolour = \"a\"").contains("documents.colour")
     assert refusal("$SMALL[info]\nCFBundleVersion = \"2\"").contains("bloodseal writes CFBundleVersion itself")
     assert refusal("$SMALL[info]\nWhen = 2026-01-01").contains("is a date")
     assert refusal("$SMALL[info]\nNSCameraUsageDescription = \"x\"").contains("itself")
@@ -162,4 +162,34 @@ test "permissions bring the entitlements they need" {
     assert all_entitlements(own).len() == 1
     assert all_entitlements(own)[0].value == "<false/>"
     assert entitlements_plist(parse_config(SMALL, "1.0")?) == ""
+}
+
+test "an app's own types end up in Info.plist" {
+    let c = parse_config("$SMALL[[documents]]\nname = \"Scene\"\nextensions = [\"lamp\"]\nown_type = \"com.you.lamp.scene\"\nbased_on = [\"public.json\"]\nicon = \"scene.png\"\n[[documents]]\nname = \"Set\"\nextensions = [\"lampset\"]\nown_type = \"com.you.lamp.set\"\nicon = \"scene.png\"\n[[documents]]\nname = \"Text\"\ntypes = [\"public.plain-text\"]\nicon = \"text.png\"\n", "1.0")?
+    assert document_icons(c).len() == 2
+    assert document_icon_name(c, "text.png") == "document-2.icns"
+    let info = info_plist(c, false, "f00d")
+    assert info.contains("<key>LSItemContentTypes</key>\n    <array>\n        <string>com.you.lamp.scene</string>")
+    assert info.contains("<key>UTTypeConformsTo</key>\n    <array>\n        <string>public.json</string>")
+    // The second block names none.
+    assert info.contains("<key>UTTypeConformsTo</key>\n    <array>\n        <string>public.data</string>")
+    assert info.contains("<key>UTTypeIconFile</key>\n    <string>document-1.icns</string>")
+    assert info.contains("<key>CFBundleTypeIconFile</key>\n    <string>document-2.icns</string>")
+    assert !info_plist(parse_config("$SMALL[[documents]]\nname = \"A\"\nextensions = [\"a\"]", "1.0")?, false, "f00d").contains("UTExported")
+}
+
+test "mistakes in an app's own types are named" {
+    let scene = "$SMALL[[documents]]\nname = \"A\"\nextensions = [\"a\"]\n"
+    assert refusal("${scene}own_type = \"scene\"").contains("can't be the name of a type")
+    assert refusal("${scene}own_type = \"com.you.my scene\"").contains("can't be the name of a type")
+    assert refusal("${scene}own_type = \"com..scene\"").contains("can't be the name of a type")
+    assert refusal("${scene}own_type = \"public.scene\"").contains("one of Apple's names")
+    assert refusal("${scene}based_on = [\"public.json\"]").contains("no own_type")
+    assert refusal("${scene}own_type = \"com.you.a\"\nbased_on = [\"json\"]").contains("\"json\" can't be")
+    assert refusal("${scene}own_type = \"com.you.a\"\nbased_on = [\"com.You.a\"]").contains("based on itself")
+    assert refusal("${scene}own_type = \"com.you.a\"\ntypes = [\"public.json\"]").contains("both types and own_type")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\nown_type = \"com.you.a\"\ntypes = []").contains("fits no files")
+    assert refusal("${scene}own_type = \"com.you.a\"\n[[documents]]\nname = \"B\"\nextensions = [\"b\"]\nown_type = \"com.you.A\"").contains("two documents")
+    assert refusal("${scene}own_type = \"com.you.a\"\n[info]\nUTExportedTypeDeclarations = []").contains("both declare types")
+    assert refusal("${scene}icon = \"/a.png\"").contains("path from the app's folder")
 }

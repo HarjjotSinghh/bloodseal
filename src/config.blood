@@ -224,6 +224,7 @@ priv fn check_config(c: Config) fails { Problem } {
     for f in c.build_flags {
         if !is_build_flag(f) { fail Problem { message: "$CONFIG_FILE: \"$f\" can't go in build_flags", fix: "use --opt=..., --lto=..., --pgo=..., --symbols or --frozen, each as one entry" } }
     }
+    check_documents(c)?
     check_translations(c)?
 }
 

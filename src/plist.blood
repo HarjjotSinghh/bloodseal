@@ -49,7 +49,7 @@ priv fn push_extras(mut out: str, extras: Vec<Extra>) {
     for e in extras { out.push("    <key>${escape_xml(e.key)}</key>\n    ${e.value}\n") }
 }
 
-priv fn has_key(extras: Vec<Extra>, key: str) -> bool {
+pub fn has_key(extras: Vec<Extra>, key: str) -> bool {
     for e in extras { if e.key == key { return true } }
     false
 }
@@ -92,9 +92,10 @@ pub fn info_plist(c: Config, icon: bool, from: str) -> str {
     }
     if !c.documents.is_empty() {
         out.push("    <key>CFBundleDocumentTypes</key>\n    <array>\n")
-        for d in c.documents { push_document(mut out, d) }
+        for d in c.documents { push_document(mut out, c, d) }
         out.push("    </array>\n")
     }
+    push_own_types(mut out, c)
     push_extras(mut out, c.info)
     out.push(PLIST_END)
     out
