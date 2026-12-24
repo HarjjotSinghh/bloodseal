@@ -1,0 +1,114 @@
+/// Why an app that `bloodseal run` opened has quit: macOS writes a report about each crash, and
+/// `open` says nothing about it.
+namespace bloodseal
+
+/// `$1` is the program. The reporters stay around for hours, so what tells is how long they have
+/// worked, which each crash adds to.
+priv const REPORTS: str = r#"
+folder="$HOME/Library/Logs/DiagnosticReports"
+reporters() { /bin/ps -axwwo pid=,time=,comm= | /usr/bin/grep '/ReportCrash$'; }
+reports() { for report in "$folder/$1"-[0-9][0-9][0-9][0-9]-*.ips; do if [ -f "$report" ]; then printf '%s\n' "$report"; fi; done; }
+"#
+
+/// `$2` is the app's id, and `$3` what the script above said before the app opened. A report can take
+/// some seconds. So this only waits when a reporter got to work, and the log says that it is for this
+/// program. Prints the report's path and then the report.
+priv const NEW_REPORT: str = r#"
+tries=0
+while case "$3" in "$(reporters)"*) true ;; *) false ;; esac; do
+    if [ $tries -ge 5 ]; then exit 0; fi
+    tries=$((tries + 1))
+    /bin/sleep 0.05
+done
+look() {
+    reports "$1" | while IFS= read -r report; do
+        if printf '%s\n' "$3" | /usr/bin/grep -qxF -- "$report"; then continue; fi
+        if ! /usr/bin/head -n 1 "$report" | /usr/bin/grep -qF "\"bundleID\":\"$2\""; then continue; fi
+        case "$(/usr/bin/tail -c 4 "$report")" in *"}"*) printf '%s\n' "$report"; /bin/cat "$report"; exit 1 ;; esac
+    done
+}
+tries=0
+while [ $tries -lt 100 ]; do
+    look "$@" || exit 0
+    if [ $tries -eq 5 ]; then
+        if said="$(/usr/bin/log show --last 20s --info --style compact --predicate 'process == "ReportCrash"' 2>/dev/null)"; then
+            case "$said" in *"'$1'"*) ;; *) look "$@"; exit 0 ;; esac
+        fi
+    fi
+    tries=$((tries + 1))
+    /bin/sleep 0.1
+done
+"#
+
+/// What to give `crash_of` later: the reports there are before the app opens.
+pub fn before_a_crash(c: Config) -> str needs { std.sys.Process } fails { Problem } {
+    ask("/bin/sh", ["-c", "$REPORTS reporters; reports \"$$1\"", "bloodseal", program_name(c)], "")?.out.clone()
+}
+
+/// What ended `c`'s app, when macOS has written a report about it since `before`.
+pub fn crash_of(c: Config, before: str) -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    let said = ask("/bin/sh", ["-c", "$REPORTS$NEW_REPORT", "bloodseal", program_name(c), c.id.clone(), before.clone()], "")?.out.clone()
+    let parts = std.text.splitn(said, "\n", 2)
+    if parts.len() < 2 { return .None }
+    .Some(crash_problem(c.name, parts[0], parts[1]))
+}
+
+/// The text that `path` leads to in `v`, with "0" for the first in a list. Empty when there is none.
+priv fn text_at(v: std.json.Value, path: Vec<str>) -> str {
+    let at = v.clone()
+    for key in path {
+        let next: Option<std.json.Value> = if key == "0" { try at.at(0) } else { try at.get(key) }
+        if next is .Some(found) { at = found.clone() } else { return "" }
+    }
+    (at.as_str() ?? "").trim().clone()
+}
+
+/// The `Info.plist` key that `text` says is missing.
+priv fn wanted_key(text: str) -> str {
+    for word in std.text.split(text, " ") {
+        if word.starts_with("NS") && word.ends_with("UsageDescription") { return word.clone() }
+    }
+    ""
+}
+
+/// What the program or a library said as it gave up, such as an exception nobody caught.
+priv fn last_words(body: std.json.Value) -> str {
+    let .Object { values, .. } = body.get("asi") ?? .Null else { return "" }
+    for i in 0..values.len() {
+        let .List { items } = values.get(i) else { continue }
+        for j in 0..items.len() {
+            let said = std.text.lines((items.get(j).as_str() ?? "").trim())
+            if said.len() > 0 && said[0] != "abort() called" { return said[0].clone() }
+        }
+    }
+    ""
+}
+
+/// `report` is one line about the crash and then the crash itself, each in JSON.
+pub fn crash_problem(app: str, path: str, report: str) -> Problem {
+    let whole = "the whole report is $path"
+    let unclear = Problem { message: "$app crashed", fix: whole.clone() }
+    let parts = std.text.splitn(report, "\n", 2)
+    if parts.len() < 2 { return unclear }
+    let body = std.json.decode<std.json.Value>(parts[1]) catch { std.json.Bad { .. } => return unclear }
+    let kind = text_at(body, ["termination", "namespace"])
+    let sign = text_at(body, ["termination", "indicator"])
+    if kind == "TCC" {
+        let key = wanted_key(text_at(body, ["termination", "details", "0"]))
+        if !key.is_empty() {
+            let name = key.clone()
+            for (short, long) in permission_keys() { if long == key { name = short.clone() } }
+            return Problem { message: "macOS closed $app: it asked for the permission \"$name\", and the app has no text that says why", fix: "put this under [permissions] in $CONFIG_FILE, with your own reason: $name = \"...\"" }
+        }
+    }
+    if kind == "DYLD" {
+        let reason = text_at(body, ["termination", "reasons", "0"])
+        return Problem { message: "$app could not start: ${if reason.is_empty() { sign } else { reason }}", fix: "run bloodseal doctor, which looks through the libraries; $whole" }
+    }
+    if kind == "CODESIGNING" { return Problem { message: "macOS closed $app, because its signature is wrong: $sign", fix: "build it again; $whole" } }
+    let why = if sign.is_empty() { kind.clone() } else { sign.clone() }
+    for more in [text_at(body, ["exception", "subtype"]), last_words(body)] {
+        if !more.is_empty() { why = if why.is_empty() { more.clone() } else { "$why, $more" } }
+    }
+    Problem { message: if why.is_empty() { "$app crashed" } else { "$app crashed: $why" }, fix: whole }
+}

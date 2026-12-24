@@ -62,11 +62,14 @@ done
 exit $code
 "#
 
-/// Opens `app` with `args`, and answers once it has quit.
+/// Opens `app` with `args`, and answers once it has quit. An app that crashed is a `Problem`.
 pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
     let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}"]
     for a in args { all.push(a.clone()) }
-    if !show("/bin/sh", all, "")? { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
+    let before = before_a_crash(c)?
+    let opened = show("/bin/sh", all, "")?
+    if crash_of(c, before)? is .Some(crash) { fail crash }
+    if !opened { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
 }
 
 /// What `bloodseal run` was given: the app's folder, and what comes after `--`, for the app itself.

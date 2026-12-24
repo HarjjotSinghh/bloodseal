@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- When your app crashes, `bloodseal run` says why and exits with 1. It reads the report macOS writes. Examples are a library that could not be loaded, a bad memory access, or an exception nobody caught. When macOS closed the app for a missing permission text, bloodseal gives you the line to add to `bloodseal.toml`.
+
 ## 0.10.0
 
 - `bloodseal init` reads which files your code looks for in the app's `Resources` folder, such as `"../Resources/fonts"`, finds them in your project and writes the `resources` line. Without that line, such an app is built but can't find its fonts, and may close as soon as it opens.

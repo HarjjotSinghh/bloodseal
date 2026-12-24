@@ -1658,6 +1658,40 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def crashed_app(root):
+    """`run` says why the app crashed, from the report macOS writes."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Crash")
+    (root / "crash.c").write_text("""#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    const char *how = n > 1 ? said[1] : "";
+    puts("it opened");
+    fflush(stdout);
+    if (!strcmp(how, "abort")) abort();
+    if (!strcmp(how, "null")) *(volatile int *)0 = 1;
+    if (!strcmp(how, "status")) return 3;
+    return 0;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "crash.c", "-o", root / "crash")
+    run(SEAL, "build", "--binary", root / "crash", folder)
+    reports = Path.home() / "Library/Logs/DiagnosticReports"
+    there = set(reports.glob("tiny-crash-*.ips"))
+    try:
+        for how, why in [("abort", "Tiny Crash crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
+            said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
+            assert "it opened" in said and why in said and "the whole report is" in said, said
+        # One that just quits is no crash, whatever its status, and the reports from before say nothing.
+        for how in ["", "status"]:
+            assert "crash" not in run(SEAL, "run", "--no-build", folder, "--", how)
+    finally:
+        for report in set(reports.glob("tiny-crash-*.ips")) - there:
+            report.unlink()
+
+
 def app_with_a_helper(root):
     """`run` is done when the app is, though a helper it started still holds its output."""
     folder = project(root, "menu_bar_only = true\n", name="Tiny Parent")
@@ -1897,7 +1931,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, library_search, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

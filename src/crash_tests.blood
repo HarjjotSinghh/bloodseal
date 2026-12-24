@@ -1,0 +1,32 @@
+namespace bloodseal
+
+priv fn problem_from(body: str) -> str { crash_problem("Lamp", "/r.ips", "{\"bundleID\":\"a.b\"}\n$body").text() }
+
+test "a permission without a text" {
+    let said = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["This app has crashed because it attempted to access privacy-sensitive data without a usage description.  The app's Info.plist must contain an NSMicrophoneUsageDescription key with a string value explaining to the user how the app uses this data."]}}"#)
+    assert said.contains("macOS closed Lamp: it asked for the permission \"microphone\"")
+    assert said.contains("under [permissions] in bloodseal.toml, with your own reason: microphone = \"...\"")
+    // One that has no short name goes by its key, which the settings take too.
+    let other = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["must contain an NSHomeKitUsageDescription key"]}}"#)
+    assert other.contains(": NSHomeKitUsageDescription = \"...\"")
+}
+
+test "a library that could not be loaded" {
+    let said = problem_from(r#"{"termination": {"namespace": "DYLD", "indicator": "Library missing", "reasons": ["Library not loaded: @rpath/liba.dylib", "Referenced from: x"]}}"#)
+    assert said.starts_with("Lamp could not start: Library not loaded: @rpath/liba.dylib\n")
+    assert said.contains("run bloodseal doctor")
+}
+
+test "a crash in the code" {
+    let said = problem_from(r#"{"termination": {"namespace": "SIGNAL", "indicator": "Segmentation fault: 11"}, "exception": {"subtype": "KERN_INVALID_ADDRESS at 0x10"}}"#)
+    assert said == "Lamp crashed: Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x10\n  fix: the whole report is /r.ips"
+    let thrown = problem_from(r#"{"termination": {"namespace": "SIGNAL", "indicator": "Abort trap: 6"}, "asi": {"libsystem_c.dylib": ["abort() called"], "CoreFoundation": ["*** Terminating app: no window\nmore"]}}"#)
+    assert thrown.starts_with("Lamp crashed: Abort trap: 6, *** Terminating app: no window\n")
+}
+
+test "a report that says little" {
+    for body in ["", "no JSON", "[]", "{}", r#"{"termination": 3, "asi": [1]}"#, r#"{"termination": {"namespace": "TCC"}, "asi": {"a": 1, "b": [2]}}"#] {
+        assert problem_from(body).ends_with("  fix: the whole report is /r.ips")
+    }
+    assert crash_problem("Lamp", "/r.ips", "").message == "Lamp crashed"
+}
