@@ -19,7 +19,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. `bloodseal init` makes it from the package's name, without an ending such as `.cli` or `.app`. A package called only `app` or `cli` gets the name of your GitHub repository, or else of the project's folder. |
+| `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. `bloodseal init` makes it from the package's name, without an ending such as `.cli` or `.app`. A package called only `app` or `cli` gets the name of your GitHub repository, also without such an ending, or else of the project's folder. |
 | `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. `bloodseal init` uses `io.github.you.lamp` when the app was cloned from your GitHub account, and otherwise fills in `com.example.lamp` for you to replace. Without a domain, `io.github.yourname.lamp` is fine. |
 | `kind` | `"app"` | `"tool"` for a program people run in the terminal. See [below](#command-line-tools). |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. `bloodseal init` writes `0.1.0` here when `package.blood` has none. |
