@@ -41,6 +41,7 @@ pub struct Config {
     menu_bar_only: bool = false,
     /// Whether libraries that don't come with macOS are copied into the app.
     bundle_libraries: bool = false,
+    open_help: bool = true,
     /// What people type in the terminal to start the app, or "".
     command: str = "",
     resources: Vec<str> = [],
@@ -173,6 +174,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
             if !is_command(c.command) { fail Problem { message: "$CONFIG_FILE: \"${c.command}\" can't be a command", fix: "use letters, digits, dots, hyphens, underscores and plus signs, starting with a letter or digit, and no word that shells keep for themselves" } }
         }
         else if e.key == "bundle_libraries" { c.bundle_libraries = flag_of(e.key, e.value)? }
+        else if e.key == "open_help" { c.open_help = flag_of(e.key, e.value)? }
         else if e.key == "mac_icon_shape" { c.mac_icon_shape = flag_of(e.key, e.value)? }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }

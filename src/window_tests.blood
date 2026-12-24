@@ -123,13 +123,18 @@ test "a name too long for one block is refused" {
 }
 
 test "long names get bigger icons" {
-    assert window_layout("Lamp.app").icon == 128
-    assert window_layout("A Remarkably Long Application Name For Checking.app").icon == 192
-    assert window_layout("ランプランプランプランプランプ.app").icon == 192
+    assert window_layout("Lamp.app", false).icon == 128
+    assert window_layout("A Remarkably Long Application Name For Checking.app", false).icon == 192
+    assert window_layout("ランプランプランプランプランプ.app", false).icon == 192
     // Both icons are inside the window, as far from its left side as from its right.
     for name in ["Lamp.app", "A Remarkably Long Application Name For Checking.app"] {
-        let l = window_layout(name)
+        let l = window_layout(name, false)
         assert l.app_x + l.applications_x == l.width
         assert l.app_x > l.icon / 2
+        // The help goes under the names of the other two, and the window grows by as much.
+        let with_help = window_layout(name, true)
+        assert with_help.help_x * 2 == with_help.width
+        assert with_help.help_y - with_help.icon / 2 >= l.y + l.icon / 2 + 40
+        assert with_help.height - with_help.help_y == l.height - l.y
     }
 }

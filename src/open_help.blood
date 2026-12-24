@@ -1,0 +1,31 @@
+/// The help that comes along in a `.dmg` whose app Apple hasn't checked. macOS blocks the first open
+/// of such an app and doesn't say what to do about it.
+namespace bloodseal
+
+/// The help's name in the `.dmg`.
+pub const OPEN_HELP: str = "How to open.txt"
+
+/// Whether the `.dmg` needs the help. An app signed with a Developer ID is one that Apple can
+/// check, and then macOS opens it without any of this.
+pub fn needs_open_help(c: Config, by: Signer) -> bool { c.open_help && !by.is_developer_id() }
+
+/// What the help says.
+pub fn open_help_text(c: Config) -> str {
+    let name = c.name
+    let out = "How to open $name\n\nApple has not checked this app, so your Mac blocks it the first time.\n\n"
+    out.push("1. Drag $name onto the Applications folder in this window.\n\n")
+    out.push("2. Open $name from your Applications folder. Your Mac says that it was not opened. Click Done, not Move to Trash.\n\n")
+    out.push("3. Open System Settings, click Privacy & Security, and scroll down to Security. Click Open Anyway next to the line about $name. The button goes away about an hour after step 2.\n\n")
+    out.push("4. Click Open Anyway once more, and enter your Mac's password if it asks.\n\n")
+    out.push("From then on, $name opens like any other app. Do this only if you trust the place you got it from.\n")
+    if !c.homepage.is_empty() { out.push("\nThe web page of $name: ${c.homepage}\n") }
+    out
+}
+
+/// Puts the help in `disk`, the folder that becomes the `.dmg`.
+pub fn add_open_help(c: Config, disk: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let file = "$disk/$OPEN_HELP"
+    std.sys.write_text(file, open_help_text(c)) catch { e => fail io_problem("could not write the help", e) }
+    // Without this, TextEdit takes accented letters for others.
+    let _ = must("marking the help", "/usr/bin/xattr", ["-w", "com.apple.TextEncoding", "UTF-8;134217984", file], "")?
+}

@@ -35,13 +35,32 @@ pub fn close_disks(work: str) needs { std.sys.Process } fails { Problem } {
     }
 }
 
+/// Whether macOS said that a disk is in use just then, which passes.
+pub fn is_busy(said: str) -> bool { said.contains("Resource busy") || said.contains("Resource temporarily unavailable") }
+
+/// Runs `program`, which must work and may make the file `makes`. Now and then macOS says that a disk
+/// is busy, most often while it looks at files that were just written. This then tries again for a
+/// while, `pause` seconds apart.
+pub fn patiently(doing: str, program: str, args: Vec<str>, makes: str, work: str, pause: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    for _ in 0..8 {
+        let ran = ask(program, args, "")?
+        if ran.ok { return }
+        if !is_busy(ran.err) { fail Problem { message: "$doing failed: ${ran.err.trim()}" } }
+        // What is left of this try would be in the way of the next one.
+        close_disks(work)?
+        if !makes.is_empty() && is_there(makes)? { std.sys.Fs.remove(makes) catch { e => fail io_problem("could not try again", e) } }
+        let _ = ask("/bin/sleep", [pause.clone()], "")?
+    }
+    let _ = must(doing, program, args, "")?
+}
+
 /// Finder's notes on a folder, 32 bytes that only say it has an icon of its own.
 priv const HAS_ICON: str = "0000000000000000040000000000000000000000000000000000000000000000"
 
 /// Tells Finder that the disk in `image` has its own icon, mounting it at `at` for a moment.
-priv fn mark_disk_icon(image: str, at: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+priv fn mark_disk_icon(image: str, at: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     std.sys.Fs.make_dir_all(at) catch { e => fail io_problem("could not make a folder for the disk", e) }
-    let _ = must("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "")?
+    patiently("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "", work, "2")?
     let marked = try must("setting the disk's icon", "/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", HAS_ICON, at.clone()], "")
     if !ask("/usr/bin/hdiutil", ["detach", "-quiet", at.clone()], "")?.ok { close_disk(at)? }
     if marked is .Err(e) { fail e.clone() }
@@ -54,7 +73,9 @@ pub fn make_dmg(c: Config, app: str, work: str, made: str, by: Signer) needs { s
     let inside = "$disk/${as_on_disk("${c.name}.app", work)?}"
     let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), inside.clone()], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
-    arrange_window(disk, c.name, work)?
+    let help = needs_open_help(c, by)
+    if help { add_open_help(c, disk)? }
+    arrange_window(disk, c.name, help, work)?
     // APFS, because HFS+ respells accented file names, and the app's signature covers its names.
     let icon = "$inside/Contents/Resources/AppIcon.icns"
     if is_there(icon)? {
@@ -62,12 +83,12 @@ pub fn make_dmg(c: Config, app: str, work: str, made: str, by: Signer) needs { s
         // The mark that says a disk has its own icon can only be set on a mounted disk that takes
         // changes. Without a partition map, hdiutil turns that disk into the final one at once.
         let draft = "$work/draft.dmg"
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDRW", draft.clone()], "")?
+        patiently("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDRW", draft.clone()], draft, work, "2")?
         close_disks(work)?
-        mark_disk_icon(draft, "$work/mounted")?
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["convert", draft, "-format", "UDZO", "-o", made.clone()], "")?
+        mark_disk_icon(draft, "$work/mounted", work)?
+        patiently("making the .dmg", "/usr/bin/hdiutil", ["convert", draft, "-format", "UDZO", "-o", made.clone()], made, work, "2")?
     } else {
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDZO", made.clone()], "")?
+        patiently("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDZO", made.clone()], made, work, "2")?
     }
     close_disks(work)?
     if !by.is_ad_hoc() {

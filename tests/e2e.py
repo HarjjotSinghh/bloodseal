@@ -14,6 +14,8 @@ BLOOD = os.environ.get("BLOOD") or shutil.which("blood") or ""
 if "/" in BLOOD:
     BLOOD = str(Path(BLOOD).resolve())
 ENV = {**os.environ, "BLOOD": BLOOD}
+# The file in a .dmg that says how to open the app.
+HELP = "How to open.txt"
 CERTIFICATE = Path(__file__).resolve().parent.parent / "scripts/test-certificate.sh"
 
 
@@ -384,6 +386,10 @@ def programs_in_resources(root):
     for place in ("MacOS", "Frameworks"):
         (helper / place).mkdir(parents=True)
     (helper / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "helper", "CFBundleIdentifier": "com.test.helper"}))
+    # Only the name says that this is a bundle.
+    (data / "Loose.bundle").mkdir()
+    shutil.copy(ready_program(), data / "Loose.bundle/inner")
+    run("/usr/bin/codesign", "--remove-signature", data / "Loose.bundle/inner")
     (root / "lib.c").write_text("int f(void) { return 0; }\n")
     (root / "load.c").write_text("#include <dlfcn.h>\nint main(int n, char **a) { return dlopen(a[1], RTLD_NOW) ? 0 : 3; }\n")
     old = "-mmacosx-version-min=14.0"
@@ -400,9 +406,10 @@ def programs_in_resources(root):
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", inside / "Helper.app")
         run(inside / "tool")
+        run(inside / "Loose.bundle/inner")
         run(inside / "Helper.app/Contents/MacOS/helper")
         if signer != "-":
-            for part in ("tool", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
+            for part in ("tool", "Loose.bundle/inner", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
                 assert f"Authority={signer}" in signature(inside / part), part
         if not signer.startswith("Apple"):  # a pretend Apple certificate has no team to share
             run(app / "Contents/MacOS/tiny-tool", inside / "l i b.dylib")
@@ -943,7 +950,7 @@ def disk_image(root):
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", mount / "Tiny Tool.app")
         assert os.readlink(mount / "Applications") == "/Applications"
         # The disk has the app's icon: a hidden file, and Finder's mark that says to use it.
-        assert sorted(os.listdir(mount)) == [".DS_Store", ".VolumeIcon.icns", "Applications", "Tiny Tool.app"]
+        assert sorted(os.listdir(mount)) == [".DS_Store", ".VolumeIcon.icns", "Applications", HELP, "Tiny Tool.app"]
         assert (mount / ".VolumeIcon.icns").read_bytes() == (mount / "Tiny Tool.app/Contents/Resources/AppIcon.icns").read_bytes()
         assert has_own_icon(mount)
     finally:
@@ -1148,6 +1155,34 @@ def finder_records(data):
     return records
 
 
+def open_help(root):
+    """The .dmg says how to open an app Apple hasn't checked, unless the settings leave that out."""
+    folder = project(root, 'homepage = "https://example.com/tiny"\n', name="Löwe 가")
+    mount = root / "mount"
+    mount.mkdir()
+
+    def packed():
+        run(SEAL, "dmg", "--binary", ready_program(), folder)
+        run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, next((folder / "dist").glob("*.dmg")))
+        try:
+            shown = sorted(n for n in os.listdir(mount) if not n.startswith("."))
+            places = {n for n, code, _ in finder_records((mount / ".DS_Store").read_bytes()) if code == "Iloc"}
+            assert places == set(shown)
+            if HELP not in shown:
+                return None
+            # TextEdit goes by this mark, and shows the wrong letters without it.
+            assert run("/usr/bin/xattr", "-p", "com.apple.TextEncoding", mount / HELP).strip() == "UTF-8;134217984"
+            return (mount / HELP).read_text(encoding="utf-8")
+        finally:
+            close_disk(mount)
+
+    said = packed()
+    assert said.startswith("How to open Löwe 가\n") and "Open Anyway" in said and "https://example.com/tiny" in said
+    settings = folder / "bloodseal.toml"
+    settings.write_text("open_help = false\n" + settings.read_text())
+    assert packed() is None
+
+
 def dmg_window(root):
     """The .dmg opens as a small window with the app on the left and Applications on the right."""
     for number, name in enumerate(["Tiny Tool", "😀 Löwe & Söhne 가", "A Remarkably Long Application Name For Checking Finder Labels"]):
@@ -1163,7 +1198,7 @@ def dmg_window(root):
         finally:
             close_disk(mount)
         app = next(n for n in shown if n.endswith(".app"))
-        assert sorted(shown) == sorted([app, "Applications"])
+        assert sorted(shown) == sorted([app, "Applications", HELP])
         assert app == unicodedata.normalize("NFD", f"{name}.app")
         order = [(n.lower().encode("utf-16-be"), code) for n, code, _ in records]
         assert order == sorted(order)
@@ -1176,7 +1211,9 @@ def dmg_window(root):
         half = icons["iconSize"] / 2
         (left, top), (right, level) = [struct.unpack(">2I", said[n, "Iloc"][:8]) for n in (app, "Applications")]
         assert top == level and half < left and left + half < right - half and right + half < width and half < top
-        assert top + half + 40 < height - 32, "no room for the names under the icons"
+        (middle, low) = struct.unpack(">2I", said[HELP, "Iloc"][:8])
+        assert middle * 2 == width and top + half + 40 <= low - half
+        assert low + half + 40 < height - 32, "no room for the names under the icons"
         assert icons["iconSize"] == (192 if number == 2 else 128)
 
 
@@ -2386,7 +2423,7 @@ def release_workflow(root):
 
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
+         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_left_alone, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- The `.dmg` now has a file called "How to open.txt" under the two icons. It takes people through the first open of an app that Apple hasn't checked, which macOS blocks without saying what to do. `open_help = false` leaves it out, and an app signed with a Developer ID never gets it.
+- `bloodseal dmg` waits and tries again when macOS says that a disk is busy. This happens now and then, mostly on GitHub's Macs, and the build used to stop with `hdiutil: create failed - Resource busy`.
+- A folder of resources whose name ends in `.bundle`, `.plugin` or the like no longer stops the build when it isn't a real bundle but holds a program.
+
 ## 0.16.0
 
 - `bundle_libraries = true` also covers the programs and libraries in your `resources`, such as an `ffmpeg` that your app starts. Their libraries go into the app, and the copies in the app load them from there.

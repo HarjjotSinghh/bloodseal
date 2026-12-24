@@ -105,7 +105,7 @@ Part of the name is enough if only one certificate matches. bloodseal then adds 
 
 ## What people see when they open it
 
-bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that downloads one blocks the first open. The person has to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. `bloodseal dmg` reminds you of this.
+bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that downloads one blocks the first open. The person has to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. The `.dmg` has a file called "How to open.txt" that takes people through it. `open_help = false` leaves it out.
 
 ## What it won't do
 

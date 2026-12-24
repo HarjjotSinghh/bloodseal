@@ -1,5 +1,5 @@
-/// How the opened `.dmg` looks: the app on the left, Applications on the right. Finder reads this
-/// from a file called `.DS_Store` in the folder it shows. Apple doesn't document the format, but
+/// How the opened `.dmg` looks: the app on the left, Applications on the right, and the help for the
+/// first open, if there is any, under them in the middle. Finder reads this from a file called `.DS_Store` in the folder it shows. Apple doesn't document the format, but
 /// it has stayed the same for many years.
 ///
 /// The file is a set of blocks whose sizes are powers of two, each starting at a multiple of its
@@ -175,16 +175,21 @@ struct Layout {
     app_x: u32,
     applications_x: u32,
     y: u32,
+    /// The same for the help, when there is any.
+    help_x: u32,
+    help_y: u32,
 }
 
 /// Finder cuts a name that doesn't fit on two lines, and gives bigger icons longer lines. A name
 /// of 60 letters fits under the big ones.
-pub fn window_layout(file_name: str) -> Layout {
+pub fn window_layout(file_name: str, help: bool) -> Layout {
     let width: u64 = 0
     // Letters outside the Latin ones can be twice as wide.
     for c in file_name.chars() { width = width + if c < 768 { 1 } else { 2 } }
-    if width <= 32 { Layout { icon: 128, text: 13, width: 500, height: 300, app_x: 130, applications_x: 370, y: 110 } }
-    else { Layout { icon: 192, text: 12, width: 580, height: 360, app_x: 155, applications_x: 425, y: 138 } }
+    let l = if width <= 32 { Layout { icon: 128, text: 13, width: 500, height: 300, app_x: 130, applications_x: 370, y: 110, help_x: 250, help_y: 290 } }
+    else { Layout { icon: 192, text: 12, width: 580, height: 360, app_x: 155, applications_x: 425, y: 138, help_x: 290, help_y: 382 } }
+    if help { l.height = l.height + l.help_y - l.y }
+    l
 }
 
 priv fn push_off(mut out: str, keys: Vec<str>) {
@@ -215,11 +220,11 @@ priv fn icon_settings(l: Layout) -> str {
     out
 }
 
-/// Sets up the window for `disk`, the folder that becomes the `.dmg`. It holds the app `name` and
-/// the Applications shortcut.
-pub fn arrange_window(disk: str, name: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Sets up the window for `disk`, the folder that becomes the `.dmg`. It holds the app `name`, the
+/// Applications shortcut and maybe the `help` for the first open.
+pub fn arrange_window(disk: str, name: str, help: bool, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let app = "$name.app"
-    let l = window_layout(app)
+    let l = window_layout(app, help)
     let records: Vec<Record> = [
         icon_place(as_on_disk(app, work)?, l.app_x, l.y),
         icon_place("Applications", l.applications_x, l.y),
@@ -228,6 +233,7 @@ pub fn arrange_window(disk: str, name: str, work: str) needs { std.sys.Fs, std.s
         Record { name: ".", code: "icvl", kind: "type", value: std.bytes.of_str("icnv") },
         Record { name: ".", code: "vSrn", kind: "long", value: [0, 0, 0, 1] },
     ]
+    if help { records.push(icon_place(OPEN_HELP, l.help_x, l.help_y)) }
     let file = finder_file(move records)?
     std.sys.Fs.write("$disk/.DS_Store", file) catch { e => fail io_problem("could not write the window's settings", e) }
 }

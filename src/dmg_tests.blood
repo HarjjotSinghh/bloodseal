@@ -1,0 +1,26 @@
+namespace bloodseal
+
+/// Runs a pretend `hdiutil` in the folder `work` that says `fault` twice and then works. Each time it
+/// leaves its file behind, as the real one can, and refuses to start when the file is there.
+priv fn tried(fault: str, work: str) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let made = "$work/made"
+    let script = "echo x >> \"$$0/runs\"; [ ! -e \"$$1\" ] || { echo in the way >&2; exit 1; }; echo half > \"$$1\"; [ $$(wc -l < \"$$0/runs\") -gt 2 ] || { echo \"$$2\" >&2; exit 1; }"
+    let done = try patiently("making it", "/bin/sh", ["-c", script, work.clone(), made.clone(), fault.clone()], made, work, "0")
+    let runs = must("counting", "/usr/bin/wc", ["-l", "$work/runs"], "")?.trim().split(" ")[0]
+    (match done { .Ok(_) => "", .Err(e) => e.message.clone() }, runs.clone())
+}
+
+test "a busy disk gets more tries, and another fault none" {
+    provide { std.sys.Host } {
+        for (fault, message, runs) in [
+            ("hdiutil: create failed - Resource busy", "", "3"),
+            ("hdiutil: create failed - No space left on device", "making it failed: hdiutil: create failed - No space left on device", "1"),
+        ] {
+            let work = make_work_folder(must("finding a place", "/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], "")?.trim())?
+            let got = tried(fault, work)?
+            remove_work(work)?
+            assert got.0 == message
+            assert got.1 == runs
+        }
+    }
+}

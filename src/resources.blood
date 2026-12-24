@@ -104,6 +104,12 @@ pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Process } fails {
         let args = sign_args(by)
         args.push("--preserve-metadata=identifier,entitlements")
         args.push(path.clone())
+        // A folder can have such a name without being a bundle, like a SwiftPM one that holds only
+        // files. codesign has nothing to sign there, and the programs in it have their signatures.
+        if folders.contains(path) {
+            let ran = ask("/usr/bin/codesign", args.clone(), "")?
+            if ran.ok || ran.err.contains("bundle format unrecognized") { continue }
+        }
         let _ = must("signing ${std.text.strip_prefix(path, "$folder/") ?? path}", "/usr/bin/codesign", args, "")?
     }
 }

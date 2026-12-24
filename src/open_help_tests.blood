@@ -1,0 +1,18 @@
+namespace bloodseal
+
+test "only apps that Apple can't check come with help" {
+    let c = parse_config("name = \"Lamp\"\nid = \"b.c\"", "1.0")?
+    assert needs_open_help(c, Signer {})
+    assert needs_open_help(c, Signer { hash: "1", name: "My Mac apps" })
+    assert needs_open_help(c, Signer { hash: "1", name: "Apple Development: Ann" })
+    assert !needs_open_help(c, Signer { hash: "1", name: "Developer ID Application: Ann" })
+    assert !needs_open_help(parse_config("name = \"Lamp\"\nid = \"b.c\"\nopen_help = false", "1.0")?, Signer {})
+}
+
+test "the help names the app and its page" {
+    let c = parse_config("name = \"Lamp\"\nid = \"b.c\"", "1.0")?
+    assert open_help_text(c).starts_with("How to open Lamp\n")
+    assert !open_help_text(c).contains("web page")
+    let with_page = parse_config("name = \"Lamp\"\nid = \"b.c\"\nhomepage = \"https://example.com\"", "1.0")?
+    assert open_help_text(with_page).ends_with("The web page of Lamp: https://example.com\n")
+}
