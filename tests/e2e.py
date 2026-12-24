@@ -2779,6 +2779,10 @@ int main(int n, char **said) {
 
 def first_steps(root):
     """What newcomers run into says what to do next."""
+    guide = (Path(__file__).resolve().parent.parent / "docs/first-app.md").read_text()
+    code = (Path(__file__).resolve().parent.parent / "example/src/main.blood").read_text()
+    assert f"```blood\n{code}```\n" in guide, "the program in docs/first-app.md is not the example app, which CI builds"
+
     page = run(SEAL)
     assert "doctor" in page and run(SEAL, "help") == page and run(SEAL, "-v") == run(SEAL, "--version")
     assert "already optimized" in run(SEAL, "build", "--release", code=2)
