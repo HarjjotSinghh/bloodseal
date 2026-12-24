@@ -10,6 +10,7 @@ This version was tried on the Blood projects that are public on GitHub, and what
 - `bloodseal init` tells you when the version in the settings is its own guess, fills in the address of your repository for a tool's `homepage`, and also finds an icon in a `logo` folder or an `.icns` file named after the package.
 - `bloodseal github` no longer tells you to delete a `release.yml` that it didn't write, and leaves a `release.yaml` alone too. It points to [the steps for a workflow of your own](https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#a-workflow-of-your-own).
 - When no Blood release is set, `bloodseal github` names the file to put it in, which in a workspace is `workspace.blood`.
+- On a busy Mac `bloodseal run` could take an app that quit at once with an error for one that ended well, and `run --watch` stopped without a word. macOS sometimes notes the error in its log a moment late, and bloodseal now waits for it.
 
 ## 0.31.0
 
