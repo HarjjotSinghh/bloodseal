@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.0
+
+- `bloodseal inspect FILE` looks inside a finished `.dmg`, `.zip`, `.tar.gz`, `.app` or program and says what people on other Macs will meet: the macOS and processors it needs, whose signature it has, what happens at the first open, libraries that only your Mac has, and a checksum that doesn't fit. It needs no project, runs nothing in the file and doesn't change it.
+
 ## 0.27.0
 
 - `bloodseal bump minor` raises your app's version for the next release in every file that has it, and gives an "Unreleased" heading in your changelog the new number. It then shows the git commands for the release. `major`, `patch` and an exact version work too. [docs/github.md](docs/github.md#making-a-release) says what it changes.

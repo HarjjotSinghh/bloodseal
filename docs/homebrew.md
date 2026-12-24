@@ -59,7 +59,7 @@ bloodseal github --tap you/homebrew-tap
 The workflow then ends with this step, after the one that makes the release:
 
 ```yaml
-      - uses: HarjjotSinghh/bloodseal/tap@v0.27.0
+      - uses: HarjjotSinghh/bloodseal/tap@v0.28.0
         with:
           tap: you/homebrew-tap
           file: ${{ steps.seal.outputs.cask }}
