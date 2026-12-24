@@ -126,6 +126,41 @@ def compiles_and_runs(root):
     assert "tiny runs" in run(signed / "Contents/MacOS/tiny-tool")
 
 
+def compiles_again(root):
+    """The program of the last build is used again only while it is the right one."""
+    folder = project(root, 'min_macos = "14.0"\n')
+    program = folder / "dist/Tiny Tool.app/Contents/MacOS/tiny-tool"
+    run(SEAL, "build", folder)
+    first = program.read_bytes()
+    run(SEAL, "build", folder)
+    assert program.read_bytes() == first
+
+    kept = [f for f in (folder / ".blood/bloodseal").rglob("tiny-tool") if f.is_file()]
+    assert len(kept) == 1, kept
+    kept[0].write_bytes(Path("/usr/bin/true").read_bytes())
+    run(SEAL, "build", folder)
+    assert "tiny runs" in run(program)
+
+    source = folder / "src/main.blood"
+    source.write_text(source.read_text().replace("tiny runs", "tiny walks"))
+    (folder / "bloodseal.toml").write_text((folder / "bloodseal.toml").read_text().replace("14.0", "15.0"))
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+    said = run("/usr/bin/vtool", "-show-build", program)
+    assert "minos 15.0" in said, said
+
+    # Two at once don't get in each other's way, and a file in the place of the folder is no problem.
+    both = [subprocess.Popen([SEAL, "build", "--out", root / name, folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in ("one", "two")]
+    for at, name in zip(both, ("one", "two")):
+        said = at.communicate(timeout=300)[0]
+        assert at.returncode == 0, said
+        assert "tiny walks" in run(root / name / "Tiny Tool.app/Contents/MacOS/tiny-tool")
+    shutil.rmtree(folder / ".blood/bloodseal")
+    (folder / ".blood/bloodseal").write_text("in the way")
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+
+
 def compile_error_keeps_last_app(root):
     folder = project(root)
     run(SEAL, "build", "--binary", ready_program(), folder)
@@ -736,6 +771,9 @@ def programs_in_resources(root):
         shutil.copy(ready_program(), copy)
         run("/usr/bin/codesign", "--remove-signature", copy)
     shutil.copy(data / "l i b.dylib", helper / "Frameworks/inner.dylib")
+    # Signed by its maker, and after others that are not signed at all.
+    shutil.copy(ready_program(), data / "z made")
+    run("/usr/bin/codesign", "--force", "--sign", "Self made", data / "z made", env=home)
     app = folder / "dist/Tiny Tool.app"
     inside = app / "Contents/Resources/data"
     for signer in ("-", "Self made", "Apple Development: tiny"):
@@ -745,6 +783,8 @@ def programs_in_resources(root):
         run(inside / "tool")
         run(inside / "Loose.bundle/inner")
         run(inside / "Helper.app/Contents/MacOS/helper")
+        if signer == "-":
+            assert (inside / "z made").read_bytes() == (data / "z made").read_bytes()
         if signer != "-":
             for part in ("tool", "Loose.bundle/inner", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
                 assert f"Authority={signer}" in signature(inside / part), part
@@ -1954,6 +1994,36 @@ def bundled_libraries(root):
     assert not (app / "Contents/Frameworks").exists()
 
 
+def many_libraries(root):
+    """More libraries than go to a tool at once, among them some that are not signed right."""
+    folder = project(root, "bundle_libraries = true\n")
+    old, away = "-mmacosx-version-min=14.0", root / "libs"
+    away.mkdir()
+    (root / "one.c").write_text("int one(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "one.c", "-install_name", away / "lib0.dylib", "-Wl,-headerpad,0x1000", "-o", root / "one.dylib")
+    names = [f"lib{i}.dylib" for i in range(205)]
+
+    def named(name):
+        shutil.copy(root / "one.dylib", away / name)
+        run("install_name_tool", "-id", away / name, away / name)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(named, names))
+    run("codesign", "--remove-signature", away / "lib7.dylib")
+    (root / "main.c").write_text("int one(void); int main(void) { return one() - 1; }\n")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", *[away / n for n in names], "-o", linked)
+    run(SEAL, "build", "--binary", linked, folder)
+    app = folder / "dist/Tiny Tool.app"
+    copies = sorted((app / "Contents/Frameworks").iterdir())
+    assert [p.name for p in copies] == sorted(names)
+    said = run("otool", "-m", "-L", app / "Contents/MacOS/tiny-tool", *copies)
+    assert str(away) not in said, said
+    run("codesign", "--verify", "--strict", *copies)
+    run("codesign", "--verify", "--deep", "--strict", app)
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
+
+
 def bundled_frameworks(root):
     """Frameworks are copied whole, with only the version in use and nothing that is for compiling."""
     folder = project(root, "bundle_libraries = true\n")
@@ -2660,7 +2730,7 @@ def unusual_libraries(root):
         run(program)
         (root / "away").rename(libs)
         for file in [program, *(copies.iterdir() if copies.exists() else [])]:
-            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+            assert str(root) not in run("/usr/bin/otool", "-m", "-arch", "all", "-l", file).replace(f"{file}", ""), file
 
     # Two names for one file. macOS refuses a program that names the same library twice.
     one = library("one", at=libs / "libone.dylib")
@@ -2684,6 +2754,26 @@ def unusual_libraries(root):
     ready(root / "parts")
     assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
     assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
+
+    # A library put together from two builds, each with its own name for itself. One is for other Macs.
+    halves = [library(f"half{arch}", arch, "-Wl,-headerpad_max_install_names", code="int half(void) { return 1; }\n", at=at) for arch, at in (("arm64", libs / "libhalf.dylib"), ("x86_64", "/usr/local/nowhere/libhalf.dylib"))]
+    run("/usr/bin/lipo", "-create", *halves, "-output", libs / "libhalf.dylib")
+    both = [linked(f"half{arch}", arch, "int half(void); int main(void) { return half() == 1 ? 0 : 1; }\n", libs / "libhalf.dylib", "-Wl,-headerpad_max_install_names") for arch in ("arm64", "x86_64")]
+    run("/usr/bin/install_name_tool", "-change", "/usr/local/nowhere/libhalf.dylib", libs / "libhalf.dylib", both[1])
+    run("/usr/bin/lipo", "-create", *both, "-output", root / "halves")
+    ready(root / "halves")
+    assert [p.name for p in copies.iterdir()] == ["libhalf.dylib"]
+    assert "nowhere" not in run("/usr/bin/otool", "-arch", "all", "-l", copies / "libhalf.dylib")
+
+    # One with the name that otool gives to a part of the one before it.
+    inner = library("inner", at=libs / "libinner.dylib")
+    fat = [library(f"fat{arch}", arch, *more, code=code, at=libs / "fat") for arch, code, more in (
+        ("arm64", "int inner(void); int fat(void) { return inner(); }\n", [inner, "-Wl,-headerpad_max_install_names"]), ("x86_64", "int fat(void) { return 1; }\n", []))]
+    run("/usr/bin/lipo", "-create", *fat, "-output", libs / "fat")
+    odd = library("odd", at=libs / "fat (architecture arm64)")
+    odd.rename(libs / "fat (architecture arm64)")
+    ready(linked("names", "arm64", "int fat(void); int odd(void); int main(void) { return fat() + odd() == 2 ? 0 : 1; }\n", libs / "fat", libs / "fat (architecture arm64)", "-Wl,-headerpad_max_install_names"))
+    assert sorted(p.name for p in copies.iterdir()) == ["fat", "fat (architecture arm64)", "libinner.dylib"]
 
     # A library that is missing, and may be, leaves nothing to copy.
     gone = library("gone")
@@ -2884,7 +2974,9 @@ int main(int n, char **said) {
     def start(word, *before):
         there = set(running(program))
         child = subprocess.Popen([*before, SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
-        assert f"word [{word}]" in child.stdout.readline()
+        # The app's two outputs come through two pipes, so either line can be first.
+        said = child.stdout.readline() + child.stdout.readline()
+        assert f"word [{word}]" in said and "a complaint" in said, said
         return child, (set(running(program)) - there).pop()
 
     def stop(child, pid):
@@ -3235,6 +3327,7 @@ int main(int n, char **said) {
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "null")) *(volatile int *)0 = 1;
     if (!strcmp(how, "status")) return 3;
+    if (!strcmp(how, "late")) { sleep(2); return 4; }
     if (!strcmp(how, "killed")) { char ask[60]; snprintf(ask, sizeof ask, "/bin/kill -KILL %d", getpid()); system(ask); }
     if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
     return 0;
@@ -3248,10 +3341,20 @@ int main(int n, char **said) {
         for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "the whole report is" in said, said
-        # The exit code and a signal from elsewhere come from the log. Neither is a crash.
+        # The exit code of one that quits at once and a signal from elsewhere come from the log. Neither is a crash.
         for how, why in [("status", f"{name} quit with exit code 3"), ("killed", f"{name} did not quit by itself: SIGKILL, sent by kill[")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "crash" not in said, said
+        # After a moment, bloodseal follows the process itself.
+        said = run(SEAL, "run", "--no-build", folder, "--", "late", code=1)
+        assert f"{name} quit with exit code 4" in said and "crash" not in said, said
+        # The same with nowhere to say it.
+        quiet = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 2>&-', "sh", SEAL, "run", "--no-build", folder, "--", "late"], stdout=subprocess.PIPE, start_new_session=True)
+        try:
+            assert (quiet.communicate(timeout=30)[0], quiet.returncode) == (b"it opened\n", 1)
+        finally:
+            if quiet.returncode is None:
+                os.killpg(quiet.pid, signal.SIGKILL)
         # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
         for how in ["", "helper"]:
             said = run(SEAL, "run", "--no-build", folder, "--", how)
@@ -3363,6 +3466,48 @@ int main(void) {
             return
         time.sleep(0.1)
     raise AssertionError("the helper's output got lost")
+
+
+def reader_leaves(root):
+    """`bloodseal run | head -1` ends, and stops the app, once the app prints more than anyone reads."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Flood", app_id="com.test.flood")
+    (root / "flood.c").write_text("""#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static void asked(int got) { close(open(ROOT "/asked", O_CREAT | O_WRONLY, 0644)); _exit(0); }
+int main(int n, char **said) {
+    signal(SIGTERM, asked);
+    printf("first\\n"); fflush(stdout);
+    if (!strcmp(said[1], "once")) { sleep(3); return 0; }
+    // Far more than fits in a pipe, so an app that nobody reads would wait there forever.
+    for (;;) { fprintf(strcmp(said[1], "out") ? stderr : stdout, "and more\\n"); }
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", f'-DROOT="{root}"', root / "flood.c", "-o", root / "flood")
+    run(SEAL, "build", "--binary", root / "flood", folder)
+    program = folder / "dist/Tiny Flood.app/Contents/MacOS/tiny-flood"
+
+    def first_line(word, *more):
+        child = subprocess.Popen([SEAL, "run", "--no-build", *more, folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            assert child.stdout.readline()
+            child.stdout.close()
+            return child.wait(60)
+        finally:
+            # Nothing may go on printing after a failed test.
+            for pid in running(program):
+                os.kill(int(pid), signal.SIGKILL)
+                raise AssertionError("the app is still running")
+    # What a shell says of `yes` in `yes | head -1`.
+    assert first_line("out") == 141
+    assert (root / "asked").exists(), "the app was not asked to quit first"
+    assert first_line("err") == 141
+    # An app with nothing more to say is left alone.
+    (root / "asked").unlink()
+    assert first_line("once") == 0
+    assert not (root / "asked").exists()
 
 
 def quiet_copies(root):
@@ -4633,9 +4778,9 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, no_program_here, first_settings, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, no_program_here, first_settings, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
+         outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 
 def main():

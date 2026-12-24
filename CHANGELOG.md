@@ -11,6 +11,15 @@ This version was tried on the Blood projects that are public on GitHub, and what
 - `bloodseal github` no longer tells you to delete a `release.yml` that it didn't write. It points to [the steps for a workflow of your own](https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#a-workflow-of-your-own).
 - When no Blood release is set, `bloodseal github` names the file to put it in, which in a workspace is `workspace.blood`.
 
+## 0.31.0
+
+- `bloodseal run` ends as soon as the app has quit. It took about a second longer, to look for the error code in the macOS log. Now the code comes from macOS directly, so accounts that may not read the log get it too.
+- `bundle_libraries = true` is much quicker with many libraries: a build with 300 small ones takes 8 seconds and no longer a minute. The app is the same.
+- `bloodseal run | head -1` ends and stops the app, the next time the app prints something. It used to wait forever with an app that prints a lot. The exit code is 141, as for other commands.
+- `bloodseal run 2>&-`, with its error output closed, opens the app. It used to wait forever.
+- Vietnamese letters become plain ones in ids and file names, as other accented letters do: `Phở` gives `pho`, where it was `ph`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
+- `bloodseal build` takes less than half as long when your code hasn't changed: 0.6 seconds instead of 1.4 for the example app. It keeps the last program in `.blood/bloodseal`, where the compiler sees that nothing has to be linked again. Icon sizes that are the same picture are drawn once.
+
 ## 0.30.0
 
 - The GitHub Action looks at the finished `.dmg` or `.tar.gz` with `bloodseal inspect` and stops before the release when people on other Macs would have a problem with it. Workflows that `bloodseal github` wrote get this with the new version of the action. `inspect: false` switches it off. [docs/github.md](docs/github.md) says more.

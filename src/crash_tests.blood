@@ -20,6 +20,15 @@ test "an app that was built before the settings had the text" {
     assert said.fix.contains("without --no-build")
 }
 
+test "the exit code in what macOS says about an ended process" {
+    assert exit_code(0x0300) == .Some(3)
+    assert exit_code(0) == .Some(0)
+    assert exit_code(0xff00) == .Some(255)
+    // SIGKILL, and an abort that left a core file.
+    assert exit_code(9) == .None
+    assert exit_code(0x86) == .None
+}
+
 test "an app that ended in another way than a crash with a report" {
     assert ending_problem(lamp(), "exit(3)").message == "Lamp quit with exit code 3"
     assert ending_problem(lamp(), "exit(101)").fix.contains("printed where it was")

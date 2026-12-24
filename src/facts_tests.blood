@@ -1,0 +1,48 @@
+namespace bloodseal
+
+test "what otool says about several files" {
+    let otool = "a.dylib:\n\t@rpath/a.dylib (compatibility version 1.0.0, current version 1.0.0)\nb dir/b (architecture x86_64):\n\tx.dylib (compatibility version 1.0.0, current version 1.0.0)\nb dir/b (architecture arm64):\n\ty.dylib (compatibility version 1.0.0, current version 1.0.0)\nc:\n"
+    let parts = said_of_each(otool, ["a.dylib", "b dir/b", "c"])
+    assert parts.len() == 3
+    assert outside_libraries(parts[0]).len() == 1
+    let loads = outside_libraries(parts[1])
+    assert loads.len() == 2 && loads[0].archs == ["x86_64"] && loads[1].archs == ["arm64"]
+    assert outside_libraries(parts[2]).is_empty()
+    // One that otool said nothing about: then each file is read by itself.
+    assert said_of_each("a.dylib:\nnot.txt: is not an object file\nc:\n", ["a.dylib", "not.txt", "c"]).len() == 1
+    assert said_of_each("", ["a.dylib"]).is_empty()
+}
+
+test "the processors of several files" {
+    let lipo = "Non-fat file: /a is architecture: arm64\nArchitectures in the fat file: /b c are: x86_64 arm64e \n"
+    assert archs_in(lipo, "/a") == ["arm64"]
+    assert archs_in(lipo, "/b c") == ["x86_64", "arm64e"]
+    assert archs_in(lipo, "/b") == []
+}
+
+test "a file with the name of an answer is read by itself" {
+    // What otool says about the part of /a for arm64 starts the same as what it says about this file.
+    assert reads_like_an_answer("/a (architecture arm64)") && reads_like_an_answer("/a is architecture: arm64")
+    assert reads_like_an_answer("/a are: x86_64") && reads_like_an_answer("/a\nb")
+    assert !reads_like_an_answer("/a b (x) are/c: d.dylib")
+}
+
+test "a library's own name goes, and another library with that name stays" {
+    let line = "\t@rpath/libz.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+    assert outside_libraries(without_own_name("z:\n$line", ["@rpath/libz.dylib"])).is_empty()
+    assert outside_libraries(without_own_name("z:\n$line$line", ["@rpath/libz.dylib"])).len() == 1
+    let fat = without_own_name("z (architecture x86_64):\n${line}z (architecture arm64):\n$line", ["@rpath/libz.dylib"])
+    assert outside_libraries(fat).is_empty()
+    assert outside_libraries(without_own_name("z:\n$line", [])).len() == 1
+}
+
+test "the parts of a library can have different names for themselves" {
+    let id = "Load command 3\n          cmd LC_ID_DYLIB\n      cmdsize 48\n         name"
+    let load = "Load command 4\n          cmd LC_LOAD_DYLIB\n         name /c.dylib (offset 24)\n"
+    let own = own_names("z (architecture x86_64):\n$id /a b/z.dylib (offset 24)\n${load}z (architecture arm64):\n$id /b/z.dylib (offset 24)\n$load")
+    assert own == ["/a b/z.dylib", "/b/z.dylib"]
+    assert own_names("z:\n$load").is_empty()
+    let after = " (compatibility version 1.0.0, current version 1.0.0)\n"
+    let loads = outside_libraries(without_own_name("z (architecture x86_64):\n\t/a b/z.dylib$after\t/c.dylib${after}z (architecture arm64):\n\t/b/z.dylib$after\t/c.dylib$after", own))
+    assert loads.len() == 1 && loads[0].path == "/c.dylib"
+}

@@ -1,0 +1,158 @@
+/// What programs and libraries say about themselves. The tools of macOS read hundreds of files as
+/// quickly as one, so they get many at once.
+namespace bloodseal
+
+/// What bloodseal needs to know about a program or library to copy what it loads.
+pub struct Facts {
+    file: str,
+    /// The processors it is for, such as "arm64".
+    archs: Vec<str>,
+    is: Nature,
+    /// What it loads and macOS doesn't have, with the name that a library has for itself.
+    loads: Vec<Load>,
+    /// The same without that name.
+    others: Vec<Load>,
+    /// Whether it lists a folder to look in more than once.
+    repeats: bool,
+}
+
+/// What was read so far. None of it changes while an app is put together: a copy only gets new names.
+pub struct Known {
+    files: Vec<Facts> = [],
+    /// Whether macOS has a library at a place.
+    places: Vec<(str, bool)> = [],
+}
+
+/// How many files go to a tool at once. The names have to fit in one command.
+const FILES_AT_ONCE: u64 = 200
+
+/// Reads those of `files` that are not in `known`. One that can't be read stays unknown, and `facts_of`
+/// says why.
+pub fn learn(mut known: Known, files: Vec<str>) needs { std.sys.Process } fails { Problem } {
+    let fresh: Vec<str> = []
+    for f in files { if !fresh.contains(f) && !is_known_file(known, f) && !reads_like_an_answer(f) { fresh.push(f.clone()) } }
+    let next: u64 = 0
+    while next < fresh.len() {
+        let some: Vec<str> = []
+        while next < fresh.len() && some.len() < FILES_AT_ONCE { some.push(fresh[next].clone()); next = next + 1 }
+        // Everywhere `-m`, or otool takes "tool (1)" for the part 1 of an archive called "tool ".
+        let loads = asked_about("/usr/bin/otool", ["-m", "-L"], some)?
+        let commands = asked_about("/usr/bin/otool", ["-m", "-l"], some)?
+        let processors = asked_about("/usr/bin/lipo", ["-info"], some)?
+        let said_loads = said_of_each(loads, some)
+        let said_commands = said_of_each(commands, some)
+        if said_loads.len() != some.len() || said_commands.len() != some.len() { continue }
+        for i in 0..some.len() {
+            let archs = archs_in(processors, some[i])
+            if !archs.is_empty() { known.files.push(facts_in(some[i], archs, said_commands[i], said_loads[i])) }
+        }
+    }
+}
+
+/// Whether what a tool says about several files can't be told apart with `file` among them. Such a file
+/// is read by itself.
+pub fn reads_like_an_answer(file: str) -> bool {
+    for part in ["\n", " (architecture ", " is architecture: ", " are: "] { if file.contains(part) { return true } }
+    false
+}
+
+priv fn is_known_file(known: Known, file: str) -> bool {
+    for k in known.files { if k.file == file { return true } }
+    false
+}
+
+/// What `tool` says about `files`, or "" when one of them is not for it.
+priv fn asked_about(tool: str, how: Vec<str>, files: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
+    let args = how.clone()
+    for f in files { args.push(f.clone()) }
+    let ran = ask(tool, args, "")?
+    if ran.ok { ran.out.clone() } else { "" }
+}
+
+/// Everything about `file`.
+pub fn facts_of(mut known: Known, file: str) -> Facts needs { std.sys.Process } fails { Problem } {
+    for k in known.files { if k.file == file { return k.clone() } }
+    let facts = read_facts(file)?
+    known.files.push(facts.clone())
+    facts
+}
+
+pub fn read_facts(file: str) -> Facts needs { std.sys.Process } fails { Problem } {
+    let archs = archs_of(file)?
+    let commands = must("reading the program's libraries", "/usr/bin/otool", ["-m", "-l", file.clone()], "")?
+    facts_in(file, archs, commands, must("reading the program's libraries", "/usr/bin/otool", ["-m", "-L", file.clone()], "")?)
+}
+
+/// The parts of what otool said about `files`, one for each. Gives fewer when it left one out.
+pub fn said_of_each(otool: str, files: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for line in otool.split("\n") {
+        let next = out.len() + (if now.is_empty() { 0u64 } else { 1u64 })
+        if next < files.len() && (line == "${files[next]}:" || line.starts_with("${files[next]} (architecture ")) {
+            if !now.is_empty() { out.push(now) }
+            now = ""
+        }
+        else if now.is_empty() { continue }
+        now.push(line)
+        now.push("\n")
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+/// The processors that `file` is for, in what `lipo -info` said about several files.
+pub fn archs_in(lipo: str, file: str) -> Vec<str> {
+    for line in lipo.split("\n") {
+        for (start, middle) in [("Non-fat file: ", " is architecture: "), ("Architectures in the fat file: ", " are: ")] {
+            let rest = std.text.strip_prefix(line, "$start$file$middle") catch { std.NotFound => continue }
+            return [a.clone() for a in rest.trim().split(" ") if !a.is_empty()]
+        }
+    }
+    []
+}
+
+/// `commands` is from `otool -l`, and `loads` from `otool -L`.
+priv fn facts_in(file: str, archs: Vec<str>, commands: str, loads: str) -> Facts {
+    let is = nature_of(commands)
+    let listed: u64 = 0
+    for line in commands.split("\n") { if line.trim() == "cmd LC_RPATH" { listed = listed + 1 } }
+    let others = outside_libraries(without_own_name(loads, own_names(commands)))
+    let repeats = listed > is.folders.len()
+    Facts { file: file.clone(), archs: archs.clone(), is, loads: outside_libraries(loads), others, repeats }
+}
+
+/// The names a library has for itself in `otool -l` output. Each processor's part can have another one,
+/// as in a file that was put together from two builds.
+pub fn own_names(commands: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = commands.split("cmd LC_ID_DYLIB\n")
+    for i in 1..parts.len() {
+        let name = nature_of("cmd LC_ID_DYLIB\n${parts[i]}").own
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// `otool -L` output without the names `own` that a library has for itself. There is one for each
+/// processor, and it can also be the name of another library that this one loads.
+pub fn without_own_name(otool: str, own: Vec<str>) -> str {
+    let out = ""
+    let gone = false
+    for line in otool.split("\n") {
+        if !line.starts_with("\t") { gone = false }
+        else if !gone && own.contains((std.text.strip_prefix(line, "\t") ?? "").split(" (compatibility version ")[0]) { gone = true; continue }
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+/// Whether macOS has a library at `place`.
+pub fn has_place(mut known: Known, place: str) -> bool needs { std.sys.Process } fails { Problem } {
+    let path = std.path.normalize(place)
+    for (known_path, has) in known.places { if known_path == path { return has } }
+    let has = macos_has(path)?
+    known.places.push((path, has))
+    has
+}
