@@ -117,6 +117,9 @@ priv fn open_disk(path: str, name: str, copy: str, at: str) -> str needs { std.s
     // hdiutil notes on a .dmg that it has checked it, so it gets a copy. On the same disk that takes
     // no time and no room.
     let _ = must("copying $name", "/bin/cp", ["-c", path.clone(), copy.clone()], "")?
+    // The copy is as locked as the file.
+    let _ = must("unlocking the copy", "/usr/bin/chflags", ["nouchg", copy.clone()], "")?
+    let _ = must("unlocking the copy", "/bin/chmod", ["600", copy.clone()], "")?
     let _ = must("cleaning the copy", "/usr/bin/xattr", ["-c", copy.clone()], "")?
     // Asking macOS to open one with a password would bring up a window.
     if ask("/usr/bin/hdiutil", ["isencrypted", copy.clone()], "")?.out.contains("encrypted: YES") { fail Problem { message: "$name has a password", fix: "open it yourself, then run bloodseal inspect on the app in it" } }

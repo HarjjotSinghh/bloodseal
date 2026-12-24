@@ -4112,6 +4112,12 @@ def inspects_downloads(root):
                  "ok       every library it needs", "ok       the signature is whole: ad hoc", "note     macOS blocks the first open", "Open Anyway",
                  f"ok       the checksum in {dmg.name}.sha256 fits\n", " to download, and the app takes ", "\n\nNo problems found.\n"):
         assert line in said, (line, said)
+    # A locked one can be looked at too, and stays locked.
+    dmg.chmod(0o444)
+    run("/usr/bin/chflags", "uchg", dmg)
+    assert look(dmg) == said and dmg.stat().st_flags & stat.UF_IMMUTABLE
+    run("/usr/bin/chflags", "nouchg", dmg)
+    dmg.chmod(0o644)
     # It needs no project, and a name without a folder will do.
     assert run(SEAL, "inspect", dmg.name, cwd=dist) == said
 
