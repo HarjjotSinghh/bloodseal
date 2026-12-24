@@ -36,7 +36,7 @@ pub fn own_command(package: str, name: str) -> str {
 /// A name for the program in `p`. A package called `app` is known by its repository, or its folder.
 pub fn first_name(p: Project, remote: str) -> str {
     let known = known_as(p.manifest.name)
-    if known.is_empty() { 
+    if known.is_empty() {
         let repository = std.path.file_name(github_repository(remote)) ?? ""
         // `lamp-cli` is Lamp here too, but a repository called `app` has no better name.
         known = if known_as(repository).is_empty() { repository } else { known_as(repository) }
