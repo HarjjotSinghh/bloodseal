@@ -10,24 +10,28 @@ pub struct Place {
     before: str,
 }
 
-/// Looks at where the app would go in `to`, and stops if it can't go there. `built` is the app in
-/// `dist`. Nothing is made or changed.
-pub fn find_place(c: Config, built: str, to: str) -> Place needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
-    if to.trim().is_empty() { fail Problem { message: "--to is empty", fix: "name a folder: bloodseal install --to ~/Applications" } }
-    let named = to.clone()
-    // The shell leaves a ~ in quotes as it is.
-    if to == "~" || to.starts_with("~/") {
-        let home = std.sys.Env.var("HOME") ?? ""
-        if !home.is_empty() { named = "$home${std.text.strip_prefix(to, "~") ?? ""}" }
-    }
-    let folder = whole_path(named)?
+/// `path` with the home folder filled in. The shell leaves a ~ in quotes as it is.
+pub fn from_home(path: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() || !(path == "~" || path.starts_with("~/")) { path.clone() } else { "$home${std.text.strip_prefix(path, "~") ?? ""}" }
+}
+
+/// Stops when `folder` can be neither used nor made. `own` is one that anybody can use.
+pub fn check_folder(folder: str, what: str, own: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let near = folder.clone()
     for _ in 0..256 {
         if near == "/" || is_there(near)? { break }
         near = std.path.parent(near) catch { std.NotFound => break }
     }
-    if !ask("/bin/test", ["-d", near.clone()], "")?.ok { fail Problem { message: "$near is not a folder", fix: "name a folder with --to" } }
-    if !ask("/bin/test", ["-w", near.clone()], "")?.ok { fail Problem { message: "you can't add apps to $near", fix: "use a folder of your own: bloodseal install --to ~/Applications" } }
+    if !is_folder(near)? { fail Problem { message: "$near is not a folder", fix: "name a folder with --to" } }
+    if !is_writable(near)? { fail Problem { message: "you can't add $what to $near", fix: "use a folder of your own: bloodseal install --to $own" } }
+}
+
+/// Looks at where the app would go in `to`, and stops if it can't go there. `built` is the app in
+/// `dist`. Nothing is made or changed.
+pub fn find_place(c: Config, built: str, to: str) -> Place needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = whole_path(from_home(to))?
+    check_folder(folder, "apps", "~/Applications")?
     let app = "$folder/${c.name}.app"
     if app == built { fail Problem { message: "$app is where the app was built", fix: "name another folder with --to" } }
     if !check_replaceable(app, c.id)? { return Place { folder, app, before: "" } }

@@ -1,16 +1,17 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.17.0"
+pub const VERSION: str = "0.18.0"
 
 @derive(cli.Command)
-@cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
+@cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open, or a tool they can install.")
 pub enum Cli {
     @cli.Command(help: "Write a first bloodseal.toml for the app in this folder")
     Init {
         @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "The app's name, as people will see it") name: str,
         @cli.Command(last_wins: true, default: "", value_name: "ID", help: "The app's identifier, such as com.yourname.myapp") id: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "A square PNG, 1024 by 1024 pixels") icon: str,
+        @cli.Command(help: "The program is a command-line tool: no app around it, no icon") tool: bool,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
     @cli.Command(help: "Draw a simple icon for an app that has none: a letter on a color")
@@ -19,18 +20,18 @@ pub enum Cli {
         @cli.Command(last_wins: true, default: "", value_name: "COLOR", help: "The color behind them, such as 2f6fed (default: one that goes with the name)") color: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Build Name.app, with its icon, details and signature")
+    @cli.Command(help: "Build Name.app, with its icon, details and signature, or the command-line tool")
     Build {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the app (default: dist)") out: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Build the app and open it, with its output here; Ctrl-C stops it")
+    @cli.Command(help: "Build the app or tool and run it, with its output here; Ctrl-C stops it")
     Run {
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
-        @cli.Command(help: "Open the app that is already in dist") no_build: bool,
+        @cli.Command(help: "Run what is already in dist") no_build: bool,
         @cli.Command(positional: true, value_name: "FOLDER] [-- ARGUMENT", help: "The app's folder (default: this one), then -- and what to hand to the app") words: Vec<str>,
     },
     @cli.Command(help: "Build the app and pack it in a .dmg to share")
@@ -49,9 +50,16 @@ pub enum Cli {
         @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Build the app and put it in your Applications folder")
+    @cli.Command(help: "Build the command-line tool and pack it in a .tar.gz, for download and for Homebrew")
+    Tar {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the .tar.gz (default: dist)") out: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The tool's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Build the app and put it in your Applications folder, or the tool where your terminal finds it")
     Install {
-        @cli.Command(last_wins: true, default: "/Applications", value_name: "FOLDER", help: "Where to put the app") to: str,
+        @cli.Command(last_wins: true, value_name: "FOLDER", help: "Where to put it (default: /Applications, or for a tool a folder on your PATH)") to: Option<str>,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(help: "Install the app that is already in dist") no_build: bool,
@@ -62,7 +70,7 @@ pub enum Cli {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the .dmg is (default: dist)") out: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Write a GitHub workflow that makes a release with the .dmg from each tag")
+    @cli.Command(help: "Write a GitHub workflow that makes a release with the .dmg or .tar.gz from each tag")
     Github {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
@@ -70,7 +78,7 @@ pub enum Cli {
     Certificate {
         @cli.Command(positional: true, value_name: "NAME", help: "What to call it (default: My Mac apps)") name: Option<str>,
     },
-    @cli.Command(help: "Look for anything that would stop the app from opening, and say how to fix it")
+    @cli.Command(help: "Look for anything that would stop the app or tool from running, and say how to fix it")
     Doctor {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the app was built (default: dist)") out: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Look for this certificate, not the one in the settings (- for none)") sign: Option<str>,
@@ -83,6 +91,8 @@ priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.
     if !by.is_ad_hoc() { say("Signed by ${by.name}") }
     if outside_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
     if minimum_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
+    // The rest is about what an app has around its program.
+    if c.tool { return }
     let resources: Result<ResourceFaults, Problem> = try resource_faults(b.app, c, b.asks)
     let all: Vec<Option<Problem>> = [permission_fault(b.app, c), wanted_fault(p, c)]
     if resources is .Ok(r) {
@@ -124,6 +134,14 @@ priv struct Made {
     app: str,
 }
 
+/// Builds what the settings make, says so, and answers where it is.
+priv fn build_any(p: Project, c: Config, options: BuildOptions) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let built = if c.tool { build_tool(p, c, options)? } else { build_app(p, c, options)? }
+    let at = built.app.clone()
+    tell_built(built, p, c, options.signer)
+    at
+}
+
 /// Builds the app, unless it was asked for as it is in `dist`.
 priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if m.no_build && !m.binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
@@ -131,13 +149,15 @@ priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let c = load_config(p)?
     let signer = find_signer(m.sign, c)?
     let app = "${out_folder(p, "")?}/${c.name}.app"
-    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, p, c, signer) }
+    if !m.no_build { let _ = build_any(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })? }
     Made { project: p, config: c, signer, app }
 }
 
 priv fn share(m: Making, out: str, kind: Kind) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    // Before the build, so that nobody waits for one that can't be saved.
-    if !out.is_empty() { let _ = out_folder(open_project(m.folder ?? ".")?, out)? }
+    // Before the build, so that nobody waits for one that can't be packed or saved.
+    let p = open_project(m.folder ?? ".")?
+    refuse_tool(load_config(p)?, if kind == .Dmg { "dmg" } else { "zip" })?
+    if !out.is_empty() { let _ = out_folder(p, out)? }
     let made = make_app(m)?
     let packed = pack_app(made.project, made.config, made.app, out_folder(made.project, out)?, made.signer, kind)?
     say("Packed ${packed.path}")
@@ -148,12 +168,53 @@ priv fn share(m: Making, out: str, kind: Kind) -> u8 needs { std.sys.Env, std.sy
     0
 }
 
-priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// Builds the tool and packs it for other people.
+priv fn share_tool(p: Project, out: str, binary: str, sign: Option<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let c = load_config(p)?
+    if !c.tool { fail Problem { message: "bloodseal tar is for command-line tools, and ${c.name} is an app", fix: "run bloodseal dmg or bloodseal zip; if it has no windows, add kind = \"tool\" to $CONFIG_FILE" } }
+    let into = out_folder(p, out)?
+    let signer = find_signer(sign, c)?
+    let made = pack_tool(p, c, build_any(p, c, BuildOptions { binary: binary.clone(), signer })?, into)?
+    say("Packed ${made.packed.path}")
+    say("Checksum in ${made.packed.sums}")
+    if !made.formula.is_empty() { say("Wrote ${made.formula}") }
+    else if cask_fault(c) is .Some(fault) {
+        // Only the formula uses the homepage, so whoever sets it wants one.
+        if !c.homepage.is_empty() {
+            say("note: it makes no Homebrew formula, because ${fault.message}")
+            say("  fix: ${fault.fix}")
+        }
+    }
+    say("")
+    if !made.formula.is_empty() { say("Next: publish the .tar.gz, then put the formula in the Formula folder of your homebrew-tap repository.") }
+    say("Homebrew and curl bring it to other Macs ready to run. macOS blocks it after a download in a browser.")
+    say("Tell those people to run this once: xattr -d com.apple.quarantine ${tool_name(c)}")
+    0
+}
+
+/// Builds the tool and puts it where the terminal finds it.
+priv fn put_tool(p: Project, c: Config, to: str, binary: str, sign: Option<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    // Before the build, so that nobody waits for one that can't go there.
+    let place = find_tool_place(c, to)?
+    let signer = find_signer(sign, c)?
+    let built = build_any(p, c, BuildOptions { binary: binary.clone(), signer })?
+    let at = install_tool(c, built, place)?
+    say(if place.replaces { "Installed $at, in place of the earlier one" } else { "Installed $at" })
+    if !place.on_path { say(path_advice(place.folder)) }
+    0
+}
+
+priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     match command {
-        .Init { name, id, icon, folder } => {
+        .Init { name, id, icon, tool, folder } => {
             let p = open_project(folder ?? ".")?
-            let path = write_first_config(p, name, id, icon)?
+            let path = write_first_config(p, name, id, icon, tool)?
             say("Wrote $path")
+            if tool { say("Next: check the name, id and command in it, then run bloodseal build"); return 0 }
+            if !seems_windowed(p) {
+                say("note: nothing in the code seems to open a window. If this is a command-line tool, it needs no app around it")
+                say("  fix: delete that file and run bloodseal init --tool")
+            }
             say("Next: check the name, id, icon and resources in it, then run bloodseal build")
             0
         }
@@ -167,7 +228,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             let signer = find_signer(sign, c)?
-            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, p, c, signer)
+            let _ = build_any(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer })?
             0
         }
         .Run { binary, sign, no_build, words } => {
@@ -175,23 +236,30 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let asked = launch_words(words, words_after_dashes())?
             let p = open_project(asked.folder)?
             let c = load_config(p)?
-            let app = "${out_folder(p, "")?}/${c.name}.app"
+            let app = made_in(out_folder(p, "")?, c)
             if no_build {
                 if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build" } }
             }
             else {
                 let signer = find_signer(sign, c)?
-                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, p, c, signer)
+                let _ = build_any(p, c, BuildOptions { binary: binary.clone(), signer })?
             }
+            if c.tool { become_tool(app, asked.args)? }
             launch(app, c, asked.args)?
             0
         }
         .Dmg { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Dmg)?,
         .Zip { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Zip)?,
+        .Tar { out, binary, sign, folder } => share_tool(open_project(folder ?? ".")?, out, binary, sign)?,
         .Install { to, binary, sign, no_build, folder } => {
-            // Before the build, so that nobody waits for one that can't go there.
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
+            if c.tool {
+                if no_build { fail Problem { message: "bloodseal install always builds a command-line tool", fix: "leave out --no-build" } }
+                return put_tool(p, c, to ?? "", binary, sign)?
+            }
+            // Before the build, so that nobody waits for one that can't go there.
+            let to = to ?? "/Applications"
             let _ = find_place(c, "${out_folder(p, "")?}/${c.name}.app", to)?
             let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
             let done = install_app(made.project, made.config, made.app, to, made.signer)?
@@ -203,6 +271,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
         .Cask { out, folder } => {
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
+            refuse_tool(c, "cask")?
             say("Wrote ${write_cask(p, c, out_folder(p, out)?)?}")
             say("Next: publish the .dmg, then put this file in the Casks folder of your homebrew-tap repository.")
             0
@@ -213,7 +282,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say("Wrote ${write_workflow(p, c)?}")
             // Only a cask uses the homepage, so whoever sets it wants one.
             if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) {
-                say("note: it makes no Homebrew cask, because ${fault.message}")
+                say("note: it makes no Homebrew ${if c.tool { "formula" } else { "cask" }}, because ${fault.message}")
                 say("  fix: ${fault.fix}. Then delete that file and run bloodseal github again")
             }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
@@ -243,7 +312,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Handover } {
         std.sys.Process.ignore_sigpipe()
         cli.run_as<Cli>("bloodseal", VERSION) { command =>
             try { run(command)? } catch { e => {

@@ -1,5 +1,5 @@
 name: bloodseal
-description: Turns an app written in Blood into a .dmg people can open on a Mac.
+description: Turns an app written in Blood into a .dmg people can open on a Mac, or a command-line tool into a .tar.gz.
 branding:
   icon: package
   color: red
@@ -16,23 +16,29 @@ inputs:
   blood:
     description: The Blood release to build with, such as 0.0.22. The default is the one package.blood names, or the one package.lock has packages from.
   cask:
-    description: Set to true to also write a cask, the file Homebrew installs the app from.
+    description: Set to true to also write a cask, the file Homebrew installs the app from. A command-line tool gets its formula without this.
     default: "false"
 outputs:
   dmg:
     description: The path of the .dmg.
     value: ${{ steps.pack.outputs.dmg }}
+  archive:
+    description: The path of the .tar.gz, for a command-line tool.
+    value: ${{ steps.pack.outputs.archive }}
   checksum:
-    description: The path of the file with the SHA-256 of the .dmg.
+    description: The path of the file with the SHA-256 of the .dmg or .tar.gz.
     value: ${{ steps.pack.outputs.checksum }}
   app:
-    description: The path of the .app.
+    description: The path of the .app, or of the command-line tool.
     value: ${{ steps.pack.outputs.app }}
   cask:
     description: The path of the cask, if you asked for one.
     value: ${{ steps.pack.outputs.cask }}
+  formula:
+    description: The path of the Homebrew formula, for a command-line tool whose settings have a homepage and an about.
+    value: ${{ steps.pack.outputs.formula }}
   version:
-    description: The version of the app.
+    description: The version of the app or tool.
     value: ${{ steps.pack.outputs.version }}
 runs:
   using: composite

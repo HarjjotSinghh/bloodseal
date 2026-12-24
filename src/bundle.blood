@@ -259,9 +259,9 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
         let locked = locked_version(p)?
-        if release.is_empty() && !locked.is_empty() && locked != have && pinned_version(p)?.is_empty() { fail Problem { message: "the app did not build: its packages are for Blood $locked and this is Blood $have", fix: "unset BLOOD_TOOLCHAIN, or run blood pkg update" } }
-        if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
-        fail Problem { message: "the app did not build", fix: if c.before_build.is_empty() { "fix the errors above; blood check shows them too. When a script has to run first, name it in $CONFIG_FILE: before_build = [\"./setup.sh\"]" } else { "fix the errors above; blood check shows them too" } }
+        if release.is_empty() && !locked.is_empty() && locked != have && pinned_version(p)?.is_empty() { fail Problem { message: "the ${noun(c)} did not build: its packages are for Blood $locked and this is Blood $have", fix: "unset BLOOD_TOOLCHAIN, or run blood pkg update" } }
+        if !missing.is_empty() { fail Problem { message: "the ${noun(c)} did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
+        fail Problem { message: "the ${noun(c)} did not build", fix: if c.before_build.is_empty() { "fix the errors above; blood check shows them too. When a script has to run first, name it in $CONFIG_FILE: before_build = [\"./setup.sh\"]" } else { "fix the errors above; blood check shows them too" } }
     }
 }
 
@@ -276,7 +276,7 @@ pub fn no_script(script: str) -> Problem { Problem { message: "before_build name
 
 /// Runs what the app needs before each build, such as a script that gets its packages. It is told
 /// which compiler is used and the oldest macOS the app is for.
-priv fn prepare(p: Project, c: Config) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn prepare(p: Project, c: Config) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if c.before_build.is_empty() { return }
     if own_script(p, c) is .Some(script) { if !is_there(script)? { fail no_script(script) } }
     let words = join(c.before_build, " ")
@@ -313,6 +313,16 @@ pub fn tidy_up(work: str, failed: bool) needs { std.sys.Fs, std.sys.Process, std
     remove_work(work)?
 }
 
+/// Puts the program at `to`: a new one, or the one that was asked for.
+pub fn get_program(p: Project, c: Config, options: BuildOptions, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if options.binary.is_empty() { compile(p, c, to)? }
+    else { copy_plain(options.binary, options.binary, to)? }
+    if !is_program(to)? {
+        if tools_fault()? is .Some(fault) { fail fault }
+        fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
+    }
+}
+
 priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let bundle = "$work/${c.name}.app"
     let resources = "$bundle/Contents/Resources"
@@ -327,13 +337,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     copy_resources(p, c, resources)?
     if !c.command.is_empty() { add_command(bundle, c)? }
 
-    if options.binary.is_empty() { compile(p, c, program)? }
-    else { copy_plain(options.binary, options.binary, program)? }
-    if !is_program(program)? {
-        if tools_fault()? is .Some(fault) { fail fault }
-        fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
-    }
-
+    get_program(p, c, options, program)?
     let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
 
     if c.bundle_libraries {
@@ -365,6 +369,17 @@ priv fn sign(bundle: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, 
     let _ = must("cleaning file tags", "/usr/bin/xattr", ["-cr", bundle.clone()], "")?
     sign_resources("$bundle/Contents/Resources", by)?
     if is_there("$bundle/$LIBRARIES")? { sign_resources("$bundle/$LIBRARIES", by)? }
+    sign_as(bundle, c, by, work)?
+}
+
+/// Signs the tool at `program`.
+pub fn sign_file(program: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let _ = must("cleaning file tags", "/usr/bin/xattr", ["-c", program.clone()], "")?
+    sign_as(program, c, by, work)?
+}
+
+/// Signs the app or tool at `what` with its id and entitlements.
+priv fn sign_as(what: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let args = sign_args(by)
     args.push("--identifier")
     args.push(c.id.clone())
@@ -375,9 +390,9 @@ priv fn sign(bundle: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, 
         args.push("--entitlements")
         args.push(file)
     }
-    args.push(bundle.clone())
+    args.push(what.clone())
     let _ = must("signing", "/usr/bin/codesign", args, "")?
-    check_signature(bundle)?
+    check_signature(what)?
 }
 
 /// The start of a `codesign` command that signs as `by`.
@@ -391,7 +406,7 @@ pub fn sign_args(by: Signer) -> Vec<str> {
 
 pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {
     let ran = ask("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", app.clone()], "")?
-    if !ran.ok { fail Problem { message: "the signature on $app is broken: ${ran.err.trim()}", fix: "run bloodseal build again, and don't change files inside the app afterwards" } }
+    if !ran.ok { fail Problem { message: "the signature on $app is broken: ${ran.err.trim()}", fix: "run bloodseal build again, and don't change it afterwards" } }
 }
 
 /// Moves the new bundle to `app`. An old one trades places with it in one step, so there is a whole

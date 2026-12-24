@@ -25,6 +25,10 @@ pub struct Start {
     version: str,
     /// What the app's code looks for in its Resources folder.
     resources: Vec<str> = [],
+    /// Whether it is a program for the terminal.
+    tool: bool = false,
+    /// What people type to run the tool, when its name doesn't say.
+    command: str = "",
 }
 
 pub fn first_config(s: Start) -> str {
@@ -34,11 +38,16 @@ pub fn first_config(s: Start) -> str {
     if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share the app: your domain backwards, then the app's name.\n") }
     out.push("id = ${toml.format_toml_string(s.id)}\n")
     if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
-    if s.icon.is_empty() { out.push("$ICON_HINT\n") }
+    if s.tool {
+        out.push("# A program for the terminal, with no app around it.\nkind = \"tool\"\n")
+        if !s.command.is_empty() { out.push("# What people type to run it.\ncommand = ${toml.format_toml_string(s.command)}\n") }
+    }
+    else if s.icon.is_empty() { out.push("$ICON_HINT\n") }
     else { out.push("icon = ${toml.format_toml_string(s.icon)}\n") }
     if s.square_icon { out.push("# Gives the square picture the rounded shape of other Mac icons.\nmac_icon_shape = true\n") }
     if !s.resources.is_empty() { out.push("# Your code looks for these in the app's Resources folder.\n${resources_line(s.resources)}\n") }
     out.push("min_macos = \"$DEFAULT_MIN_MACOS\"\n")
+    if s.tool { out.push("# With these two, bloodseal tar also writes the file Homebrew installs the tool from.\n# about = \"What it does, in a few words\"\n# homepage = \"https://github.com/you/your-tool\"\n") }
     out
 }
 
@@ -96,17 +105,21 @@ priv fn named_icon(p: Project, icon: str) -> str needs { std.sys.Fs } fails { Pr
 }
 
 /// Writes the file and answers where. Never replaces one that is there.
-pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if tool && !icon.is_empty() { fail Problem { message: "--tool and --icon can't be used together", fix: "leave out --icon: a command-line tool has none" } }
     let path = "${p.folder}/$CONFIG_FILE"
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
-    let picture = if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
+    let picture = if tool { "" } else if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
     let owned = if id.is_empty() { github_id(p.folder)? } else { "" }
     let start = Start {
         id: if id.is_empty() { "${if owned.is_empty() { PLACEHOLDER_ID } else { owned }}${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,
         icon: picture,
-        resources: left_out(p, wanted(p), []).here,
+        resources: if tool { [] } else { left_out(p, wanted(p), []).here },
+        tool,
+        // Blood calls the program after the package, so people may know it by that name.
+        command: if tool && is_command(p.manifest.name) && p.manifest.name != slug(called) { p.manifest.name.clone() } else { "" },
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
         name: called,
     }

@@ -76,27 +76,45 @@ priv fn is_plain(b: u8) -> bool { is_letter_or_digit(b) || b == 32 || b == 43 ||
 /// What the app's own code looks for. The code of a package inside its folder isn't the app's, and
 /// tests don't run in an app.
 pub fn wanted(p: Project) -> Wanted needs { std.sys.Fs, std.sys.Process } {
+    let all = Wanted { names: [] }
+    for text in own_code(p) { read_wanted(mut all, text) }
+    all
+}
+
+/// The text of every source file that is the app's own.
+priv fn own_code(p: Project) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     let args: Vec<str> = [p.folder.clone(), "-mindepth", "1", "-type", "d", "(", "-name", ".*", "-o", "-name", "dist", "-o", "-name", "out", "-o", "-name", "node_modules", ")", "-prune", "-o", "-type", "f", "-name", "*.blood", "!", "-name", "*_tests.blood", "-print"]
     let files: Vec<str> = []
     let others: Vec<str> = []
     // This is only advice. A folder that can't be opened is no reason to stop, so whatever `find`
     // could list counts.
-    let looked = ask("/usr/bin/find", args, "") catch { Problem { .. } => return Wanted { names: [] } }
+    let looked = ask("/usr/bin/find", args, "") catch { Problem { .. } => return [] }
     for path in looked.out.split("\n") {
         if path.is_empty() { continue }
         let folder = path.strip_suffix("/package.blood") ?? ""
         if folder.is_empty() { files.push(path.clone()) } else if folder != p.folder { others.push("$folder/") }
     }
-    let all = Wanted { names: [] }
+    let all: Vec<str> = []
     for path in files {
         let ours = true
         for folder in others { if path.starts_with(folder) { ours = false } }
         if !ours { continue }
         // A file that can't be read is for the compiler to complain about.
         let read: Option<str> = try std.sys.Fs.read_text(path)
-        if read is .Some(text) { read_wanted(mut all, text) }
+        if read is .Some(text) { all.push(text.clone()) }
     }
     all
+}
+
+/// Whether the program seems to open windows, by the names in its code and among its packages.
+pub fn seems_windowed(p: Project) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let texts = own_code(p)
+    let read: Option<str> = try std.sys.Fs.read_text("${p.folder}/package.blood")
+    if read is .Some(text) { texts.push(text.clone()) }
+    for text in texts {
+        for sign in ["\"ui\"", "\"ui.", "use ui", "ui.app", "AppKit", "NSApp", "NSWindow", "Metal", "SDL", "glfw", "GLFW", "raylib", "sokol", "webview"] { if text.contains(sign) { return true } }
+    }
+    false
 }
 
 /// Where `name` is in the app's folder or the ones above it, up to the workspace's, as a path for

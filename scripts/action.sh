@@ -1,5 +1,6 @@
 #!/bin/bash
-# What the GitHub Action does: gets bloodseal and Blood, packs the app, and checks the result.
+# What the GitHub Action does: gets bloodseal and Blood, packs the app or command-line tool, and
+# checks the result.
 # It takes its settings from the environment; action.yml describes them.
 set -euo pipefail
 
@@ -96,17 +97,27 @@ if [ -n "$CERTIFICATE" ]; then
 fi
 unset CERTIFICATE CERTIFICATE_PASSWORD
 
-"$seal" dmg ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
-"$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER"
-if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; else : >"$work/said-cask"; fi
+# The settings say whether it is a tool, above their first [table].
+kind="$(sed -nE -e '/^[[:space:]]*\[/q' -e "s/^[[:space:]]*[\"']?kind[\"']?[[:space:]]*=[[:space:]]*[\"']([a-z]+)[\"'].*/\1/p" "$APP_FOLDER/bloodseal.toml" 2>/dev/null || true)"
+if [ "$kind" = tool ]; then pack=tar; else pack=dmg; fi
+"$seal" $pack ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
+"$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said-doctor"
+: >"$work/said-cask"
+if [ "${CASK:-false}" = true ] && [ $pack = dmg ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; fi
 # usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
 # `before_build` runs may print such lines too, always before bloodseal's own.
 last() { sed -n "s/^$1 //p" "$2" | tail -n 1; }
 app="$(last Built "$work/said")"
 {
     echo "app=$app"
-    echo "dmg=$(last Packed "$work/said")"
+    if [ $pack = tar ]; then
+        echo "archive=$(last Packed "$work/said")"
+        echo "formula=$(last Wrote "$work/said")"
+    else
+        echo "dmg=$(last Packed "$work/said")"
+    fi
     echo "checksum=$(last "Checksum in" "$work/said")"
-    echo "cask=$(last Wrote "$work/said-cask")"
-    echo "version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+    if [ $pack = dmg ]; then echo "cask=$(last Wrote "$work/said-cask")"; fi
+    # Doctor's line about the settings: the name, the version, the id and the oldest macOS.
+    echo "version=$(sed -nE 's/^ok +.* ([0-9]+(\.[0-9]+)*), [A-Za-z0-9.-]+, for macOS [0-9.]+ and later$/\1/p' "$work/said-doctor" | head -n 1)"
 } >>"${GITHUB_OUTPUT:-/dev/stdout}"

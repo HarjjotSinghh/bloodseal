@@ -96,10 +96,10 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
     good(mut all, "${c.name} ${c.version}, ${c.id}, for macOS ${c.min_macos} and later")
     let here = ask("/usr/bin/sw_vers", ["-productVersion"], "")?.out.trim()
     // Not a problem: an app may be built on an older Mac than it is for.
-    if !here.is_empty() && is_newer(c.min_macos, here) { note(mut all, "this Mac has macOS $here, so the app won't open on it", "set min_macos = \"$here\" or lower to run it here") }
+    if !here.is_empty() && is_newer(c.min_macos, here) { note(mut all, "this Mac has macOS $here, so the ${noun(c)} won't run on it", "set min_macos = \"$here\" or lower to run it here") }
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
-    if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) { note(mut all, "the settings are not enough for a Homebrew cask: ${fault.message}", fault.fix) }
+    if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) { note(mut all, "the settings are not enough for a Homebrew ${if c.tool { "formula" } else { "cask" }}: ${fault.message}", fault.fix) }
     if own_script(p, c) is .Some(script) {
         if !is_there(script)? { let e = no_script(script); bad(mut all, e.message, e.fix) }
     }
@@ -107,7 +107,7 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
         let found = try own_file(p, "resource \"$r\"", r)
         if found is .Err(e) { bad(mut all, e.message, e.fix) }
     }
-    if wanted_fault(p, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
+    if !c.tool && wanted_fault(p, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
 }
 
 priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -132,6 +132,21 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     if resources.minimum is .Some(fault) { note(mut all, fault.message, fault.fix) }
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
     else if permission_fault(app, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
+}
+
+priv fn look_at_tool(mut all: Vec<Finding>, c: Config, program: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if !is_there(program)? { note(mut all, "not built yet", "run bloodseal build"); return }
+    if !is_marked(program, c.id)? { bad(mut all, "bloodseal didn't make $program for ${c.id}", "move it away, then run bloodseal build"); return }
+    if !is_program(program)? { bad(mut all, "$program is not a program", "run bloodseal build"); return }
+    let whole: Result<(), Problem> = try check_signature(program)
+    match whole {
+        .Ok(_) => good(mut all, "the built tool is signed and whole"),
+        .Err(e) => bad(mut all, e.message, e.fix),
+    }
+    let asks = tool_demands(program)?
+    if outside_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
+    else { good(mut all, "it needs only libraries that come with macOS") }
+    if minimum_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
 }
 
 priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -161,10 +176,14 @@ pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs {
         .Err(e) => bad(mut all, e.message, e.fix),
         .Ok(c) => {
             look_at_settings(mut all, p, c)?
-            look_at_icon(mut all, p, c)
             let folder = if out.is_empty() { "${p.folder}/dist" } else { out.clone() }
-            look_at_app(mut all, p, c, "$folder/${c.name}.app")?
-            look_at_signer(mut all, c, "$folder/${c.name}.app", asked)?
+            let made = made_in(folder, c)
+            if c.tool { look_at_tool(mut all, c, made)? }
+            else {
+                look_at_icon(mut all, p, c)
+                look_at_app(mut all, p, c, made)?
+            }
+            look_at_signer(mut all, c, made, asked)?
             for app in stranded_apps(folder)? { note(mut all, "a stopped build left your last app in $app", "move it back if you need it, then delete that folder") }
         }
     }

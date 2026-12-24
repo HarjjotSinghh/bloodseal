@@ -79,10 +79,19 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
 /// What the settings lack for a cask, or `.None`.
 pub fn cask_fault(c: Config) -> Option<Problem> {
     if c.homepage.is_empty() { return .Some(Problem { message: "$CONFIG_FILE has no homepage", fix: "add homepage = \"https://github.com/you/${program_name(c)}\"; Homebrew shows it to people" }) }
-    if c.about.is_empty() { return .Some(Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"Switches a lamp on and off\"; Homebrew shows it to people" }) }
-    if download_folder(c).is_empty() { return .Some(Problem { message: "don't know where people download the .dmg", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" }) }
+    if c.about.is_empty() { return .Some(Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"${if c.tool { "Counts the words in a file" } else { "Switches a lamp on and off" }}\"; Homebrew shows it to people" }) }
+    if download_folder(c).is_empty() { return .Some(Problem { message: "don't know where people download the ${if c.tool { ".tar.gz" } else { ".dmg" }}", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" }) }
+    if c.tool && formula_class(formula_name(c)).is_empty() { return .Some(Problem { message: "Homebrew has no name for a tool called ${tool_name(c)}", fix: "add a command that starts with a letter and has single hyphens" }) }
     if homebrew_macos(c.min_macos) is .None { return .Some(Problem { message: "Homebrew has no name for macOS ${c.min_macos}", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" }) }
     .None
+}
+
+/// The SHA-256 of the file at `path`.
+pub fn sum_of(path: str) -> str needs { std.sys.Process } fails { Problem } {
+    let printed = must("adding up $path", "/usr/bin/shasum", ["-a", "256", "-b", path.clone()], "")?
+    let sum = printed.trim().split(" ")[0].clone()
+    // shasum puts a backslash first when the path has odd characters in it.
+    std.text.strip_prefix(sum, "\\") ?? sum
 }
 
 /// Writes the cask for the `.dmg` in `out`, next to it. Answers its path.
@@ -94,10 +103,7 @@ pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, st
     if found.len() > 1 { fail Problem { message: "there is more than one .dmg of ${c.name} ${c.version} in $out", fix: "delete the ones you don't publish" } }
     let dmg = "$out/${packed_name(c, found[0], .Dmg)}"
     if !is_marked(dmg, c.id)? { fail Problem { message: "bloodseal didn't make $dmg for this app", fix: "run bloodseal dmg first" } }
-    let printed = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", "-b", dmg.clone()], "")?
-    let sum = printed.trim().split(" ")[0].clone()
-    // shasum puts a backslash first when the path has odd characters in it.
-    sum = std.text.strip_prefix(sum, "\\") ?? sum.clone()
+    let sum = sum_of(dmg)?
     let checked = ask("/usr/bin/codesign", ["--verify", "-R=notarized", dmg.clone()], "")?.ok
     let text = cask_text(c, found[0], sum, checked)
     let path = "$out/${program_name(c)}.rb"
@@ -111,8 +117,8 @@ pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, st
     }
 }
 
-priv fn put_marked(text: str, made: str, path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    std.sys.write_text(made, text) catch { e => fail io_problem("could not write the cask", e) }
-    let _ = must("marking the cask", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
-    std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put the cask in place", e) }
+pub fn put_marked(text: str, made: str, path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    std.sys.write_text(made, text) catch { e => fail io_problem("could not write $path", e) }
+    let _ = must("marking $path", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
+    std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put $path in place", e) }
 }

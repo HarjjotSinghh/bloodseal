@@ -122,9 +122,13 @@ pub fn in_app(whole: str, place: str) -> str needs { std.sys.Fs } fails { Proble
 
 /// What `program`, the main one of `app`, asks for, with every library in the app that it loads.
 pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let all = Demands { outside: [], unfit: "", min_macos: "", because_of: "", reached: [] }
     let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }
-    let program_home = "$whole/Contents/MacOS"
+    demands_from(whole, "$whole/Contents/MacOS", program)?
+}
+
+/// The same for a program in the folder `program_home`. Libraries in `whole` come along with it.
+pub fn demands_from(whole: str, program_home: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all = Demands { outside: [], unfit: "", min_macos: "", because_of: "", reached: [] }
     all.reached.push("$program_home/${std.path.file_name(program) ?? ""}")
     let archs = archs_of(program)?
     // Where any of them looks. macOS lets a library look where the files that led to it do.
@@ -165,8 +169,8 @@ pub fn outside_fault(d: Demands, c: Config) -> Option<Problem> {
     if !d.unfit.is_empty() { return .Some(Problem { message: d.unfit.clone(), fix: "use a library for the same processors as the program, then run bloodseal build" }) }
     if d.outside.is_empty() { return .None }
     .Some(Problem {
-        message: "the app needs ${join(d.outside, ", ")}, which other Macs won't have",
-        fix: if c.bundle_libraries { "run bloodseal build" } else { "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program" },
+        message: "the ${noun(c)} needs ${join(d.outside, ", ")}, which other Macs won't have",
+        fix: if c.tool { "link it into the program: a tool is a single file, so it can't bring libraries along" } else if c.bundle_libraries { "run bloodseal build" } else { "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program" },
     })
 }
 
@@ -175,7 +179,7 @@ pub fn minimum_fault(d: Demands, c: Config) -> Option<Problem> {
     if d.min_macos.is_empty() || !is_newer(d.min_macos, c.min_macos) { return .None }
     let what = if d.because_of.is_empty() { "the program" } else { "the library ${d.because_of}" }
     .Some(Problem {
-        message: "$what needs macOS ${d.min_macos}, but the app says ${c.min_macos}",
+        message: "$what needs macOS ${d.min_macos}, but the ${noun(c)} says ${c.min_macos}",
         fix: if d.because_of.is_empty() { "build the program for ${c.min_macos}, or set min_macos = \"${d.min_macos}\"" } else { "use one built for macOS ${c.min_macos}, or set min_macos = \"${d.min_macos}\"" },
     })
 }

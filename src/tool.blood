@@ -1,0 +1,255 @@
+/// Command-line tools: programs that people run in the terminal, with no `.app` around them.
+namespace bloodseal
+
+/// What the settings make, for messages: "app" or "tool".
+pub fn noun(c: Config) -> str { if c.tool { "tool" } else { "app" } }
+
+/// What people type to run the tool, and its file's name.
+pub fn tool_name(c: Config) -> str { if c.command.is_empty() { program_name(c) } else { c.command.clone() } }
+
+/// Where a build puts what the settings make.
+pub fn made_in(folder: str, c: Config) -> str { if c.tool { "$folder/${tool_name(c)}" } else { "$folder/${c.name}.app" } }
+
+/// Stops when `command` is only for the other kind of program.
+pub fn refuse_tool(c: Config, command: str) fails { Problem } {
+    if !c.tool { return }
+    fail Problem { message: "bloodseal $command is for apps, and ${c.name} is a command-line tool", fix: if command == "icon" { "nothing to do: tools have no icon" } else { "run bloodseal tar, which packs it for download and for Homebrew" } }
+}
+
+/// What a tool asks of the Mac it runs on. It is one file, so nothing it loads can come along.
+pub fn tool_demands(program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let whole = std.sys.Fs.resolve(program) catch { e => fail io_problem("could not open $program", e) }
+    demands_from(whole, folder_of(whole), whole)?
+}
+
+/// Builds, signs and checks the tool, then puts it in place of the last build.
+pub fn build_tool(p: Project, c: Config, options: BuildOptions) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let out = out_folder(p, options.out)?
+    let to = made_in(out, c)
+    // Asked now, so that nobody waits for a build that can't be saved.
+    check_ours(to, c.id)?
+    if options.binary.is_empty() { prepare(p, c)? }
+    let work = make_work_folder(out)?
+    let result = try make_tool(p, c, options, work, to)
+    remove_work(work)?
+    match move result {
+        .Ok(built) => built,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn make_tool(p: Project, c: Config, options: BuildOptions, work: str, to: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let program = "$work/${tool_name(c)}"
+    get_program(p, c, options, program)?
+    let _ = must("setting file permissions", "/bin/chmod", ["755", program.clone()], "")?
+    sign_file(program, c, options.signer, work)?
+    let asks = tool_demands(program)?
+    put_in_place(program, to, c.id)?
+    Built { app: to.clone(), asks }
+}
+
+/// Marks the finished file `made` as one for `id`, and moves it to `to`.
+pub fn put_in_place(made: str, to: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let _ = must("marking $to", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
+    std.sys.Fs.rename(made, to) catch { e => fail io_problem("could not put $to in place", e) }
+}
+
+/// The two calls of macOS that Blood has no function for.
+pub extern service Handover {
+    /// Turns this process into the program at `path`. It only returns when that fails.
+    fn execv(path: std.ffi.CStr, @ptr words: [u64]) -> i32 fails { std.os.Errno } = "execv";
+    fn signal(number: i32, does: u64) -> u64 = "signal";
+}
+
+/// Turns bloodseal into the tool, so that it has the terminal, its input and Ctrl-C to itself, and
+/// ends the way it ends anywhere else. Only comes back when it could not start.
+pub fn become_tool(program: str, args: Vec<str>) needs { Handover, std.sys.Fs } fails { Problem } {
+    // Links lead to a place that may be gone when the tool looks up its own path.
+    let path = std.sys.Fs.resolve(program) catch { e => fail io_problem("could not run $program", e) }
+    provide { std.mem.Arena } {
+        let words: Vec<u64> = [c_word(path)?]
+        for word in args { words.push(c_word(word)?) }
+        words.push(0)
+        // Blood ignores the signal for a closed pipe (13), and the tool would too.
+        let _ = Handover.signal(13, 0)
+        let start = std.ffi.CStr.from_str(path) catch { _ => fail Problem { message: "could not run $program" } }
+        let _ = Handover.execv(start, words) catch { e => fail io_problem("could not run $program", std.sys.io_of(e.code, path)) }
+    }
+}
+
+priv fn c_word(word: str) -> u64 needs { std.mem.Arena } fails { Problem } {
+    let made = std.ffi.CStr.from_str(word) catch { _ => fail Problem { message: "a word for the tool has a zero byte in it" } }
+    made.as_ptr()
+}
+
+/// The archive's name. It has no version in it, so that a link to the newest release stays the same.
+pub fn archive_name(c: Config, archs: str) -> str { "${tool_name(c)}-macos-${archs.trim().replace(" ", "-")}.tar.gz" }
+
+/// The license in the tool's folder, or "". Most licenses ask to go along with the program.
+priv fn license_of(p: Project) -> str needs { std.sys.Fs } {
+    for folder in [p.folder.clone(), p.top.clone()] {
+        for name in ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"] {
+            if (try std.sys.Fs.read("$folder/$name")) is .Ok(_) { return "$folder/$name" }
+        }
+    }
+    ""
+}
+
+/// What `bloodseal tar` made.
+pub struct Archived {
+    packed: Packed,
+    /// The Homebrew formula, or "" when the settings aren't enough for one.
+    formula: str,
+}
+
+/// Packs the finished tool at `program` into `out`. It must be able to run on other Macs.
+pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    check_signature(program)?
+    let asks = tool_demands(program)?
+    if outside_fault(asks, c) is .Some(fault) { fail fault }
+    if minimum_fault(asks, c) is .Some(fault) { fail fault }
+    let archs = join(archs_of(program)?, " ")
+    let name = archive_name(c, archs)
+    let formula = if c.homepage.is_empty() || cask_fault(c) is .Some(_) { "" } else { "$out/${formula_name(c)}.rb" }
+    check_ours("$out/$name", c.id)?
+    check_ours("$out/$name.sha256", c.id)?
+    if !formula.is_empty() { check_ours(formula, c.id)? }
+    let work = make_work_folder(out)?
+    let result = try {
+        let inside = "$work/files"
+        std.sys.Fs.make_dir_all(inside) catch { e => fail io_problem("could not make a folder for the archive", e) }
+        let entries: Vec<str> = [tool_name(c)]
+        copy_plain(tool_name(c), program, "$inside/${tool_name(c)}")?
+        let license = license_of(p)
+        if !license.is_empty() {
+            let called = std.path.file_name(license) ?? ""
+            copy_plain(called, license, "$inside/$called")?
+            let _ = must("setting file permissions", "/bin/chmod", ["644", "$inside/$called"], "")?
+            entries.push(called)
+        }
+        // Nothing about this Mac or whoever uses it goes along: no owner, no marks.
+        let args: Vec<str> = ["COPYFILE_DISABLE=1", "/usr/bin/tar", "--format", "ustar", "--no-xattrs", "--no-mac-metadata", "--no-acls", "--no-fflags", "--uid", "0", "--gid", "0", "--uname", "", "--gname", "", "-czf", "$work/$name", "-C", inside, "--"]
+        for e in entries { args.push(e.clone()) }
+        let _ = must("making $name", "/usr/bin/env", args, "")?
+        let packed = put_with_sum(c, work, name, out)?
+        if !formula.is_empty() { put_marked(formula_text(c, archs, sum_of(packed.path)?), "$work/formula.rb", formula, c.id)? }
+        packed
+    }
+    remove_work(work)?
+    match move result {
+        .Ok(packed) => Archived { packed, formula },
+        .Err(e) => fail e,
+    }
+}
+
+/// Homebrew keeps formula names in lowercase.
+pub fn formula_name(c: Config) -> str { in_lowercase(tool_name(c)) }
+
+/// The Ruby class Homebrew looks for in the formula called `name`, or "" when Ruby has no such class.
+pub fn formula_class(name: str) -> str {
+    let out = ""
+    let capital = true
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        if b == 45 || b == 46 || b == 95 {
+            // One at the end, or two in a row, stay in Homebrew's name for the class.
+            if capital || i + 1 == name.len() { return "" }
+            capital = true
+            continue
+        }
+        if i == 0 && b >= 48 && b <= 57 { return "" }
+        if b == 43 { out.push("x") }
+        else { out.push_byte((if capital && b >= 97 { b - 32 } else { b }) & 127) }
+        capital = false
+    }
+    out
+}
+
+/// The formula for the archive whose SHA-256 is `sum`.
+pub fn formula_text(c: Config, archs: str, sum: str) -> str {
+    let folder = download_folder(c).replace("{version}", c.version)
+    let least = homebrew_macos(c.min_macos) ?? ""
+    let out = "class ${formula_class(formula_name(c))} < Formula\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n"
+    out.push("  url \"$folder/${archive_name(c, archs)}\"\n  version \"${c.version}\"\n  sha256 \"$sum\"\n\n")
+    if archs.trim() == "arm64" { out.push("  depends_on arch: :arm64\n") }
+    else if archs.trim() == "x86_64" { out.push("  depends_on arch: :x86_64\n") }
+    out.push(if least.is_empty() { "  depends_on :macos\n" } else { "  depends_on macos: :$least\n" })
+    out.push("\n  def install\n    bin.install \"${tool_name(c)}\"\n  end\n\n")
+    out.push("  test do\n    assert_path_exists bin/\"${tool_name(c)}\"\n  end\nend\n")
+    out
+}
+
+/// Where a tool is about to go.
+pub struct ToolPlace {
+    folder: str,
+    /// Whether the terminal looks in that folder.
+    on_path: bool,
+    /// Whether this tool is there already.
+    replaces: bool,
+}
+
+/// Looks for a folder on the `PATH` where the tool can go without a password. `to` is the one the
+/// person named, or "". Nothing is made or changed.
+pub fn find_tool_place(c: Config, to: str) -> ToolPlace needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let name = tool_name(c)
+    let searched: Vec<str> = []
+    for entry in (std.sys.Env.var("PATH") ?? "").split(":") { if entry.starts_with("/") { searched.push(std.path.normalize(entry)) } }
+    if !to.is_empty() {
+        let folder = whole_path(from_home(to))?
+        check_folder(folder, "tools", "~/.local/bin")?
+        let place = "$folder/$name"
+        if is_seen(place)? && !is_marked(place, c.id)? { fail Problem { message: "$place is in the way: it is another program", fix: "name another folder with --to, or another name with command = \"...\" in $CONFIG_FILE" } }
+        return ToolPlace { on_path: is_searched(folder, searched)?, replaces: is_seen(place)?, folder }
+    }
+    let places = command_folders()
+    let best = ""
+    // The terminal takes the first program of that name on the PATH, so that one decides.
+    for folder in searched {
+        let place = "$folder/$name"
+        if is_folder(place)? { continue }
+        if is_seen(place)? {
+            if is_marked(place, c.id)? {
+                if !is_writable(folder)? { fail Problem { message: "$place is an earlier version, and you can't change $folder", fix: "delete it with: sudo rm ${shell_word(place)}" } }
+                return ToolPlace { folder: folder.clone(), on_path: true, replaces: true }
+            }
+            if can_run(place)? { fail Problem { message: "$place is another program, so $name would get in its way", fix: "choose another name with command = \"...\" in $CONFIG_FILE, or name a folder with --to" } }
+            continue
+        }
+        if best.is_empty() && places.contains(folder) && is_writable(folder)? { best = folder.clone() }
+    }
+    if !best.is_empty() { return ToolPlace { folder: best, on_path: true, replaces: false } }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { fail Problem { message: "don't know where to put $name", fix: "name a folder with --to" } }
+    find_tool_place(c, "$home/.local/bin")?
+}
+
+/// Whether the terminal looks for programs in `folder`, whichever way its path is written.
+priv fn is_searched(folder: str, searched: Vec<str>) -> bool needs { std.sys.Process } fails { Problem } {
+    for s in searched { if s == folder || ask("/bin/test", [s.clone(), "-ef", folder.clone()], "")?.ok { return true } }
+    false
+}
+
+/// Copies the finished tool at `built` to `place`. Answers where it is now.
+pub fn install_tool(c: Config, built: str, place: ToolPlace) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let to = "${place.folder}/${tool_name(c)}"
+    if to == built { fail Problem { message: "$to is where the tool was built", fix: "name another folder with --to" } }
+    std.sys.Fs.make_dir_all(place.folder) catch { e => fail io_problem("could not make the folder for the tool", e) }
+    let work = make_work_folder(place.folder)?
+    let result = try {
+        let copy = "$work/${tool_name(c)}"
+        copy_plain(tool_name(c), built, copy)?
+        check_signature(copy)?
+        put_in_place(copy, to, c.id)?
+    }
+    remove_work(work)?
+    if move result is .Err(e) { fail e }
+    to
+}
+
+/// How to have the terminal look in `folder`.
+pub fn path_advice(folder: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let short = if !home.is_empty() && folder.starts_with("$home/") { "$$HOME${std.text.strip_prefix(folder, home) ?? ""}" } else { folder.clone() }
+    let line = "export PATH=\"$short:$$PATH\""
+    "The terminal doesn't look in $folder yet. Run this, then open a new terminal: echo ${shell_word(line)} >> ~/.zprofile"
+}

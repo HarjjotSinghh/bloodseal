@@ -12,7 +12,7 @@ pub struct Extra {
 pub const MADE_FROM: str = "BloodsealMadeFrom"
 
 /// The settings that belong above the first table.
-priv const SETTINGS: str = " name id version build icon mac_icon_shape min_macos entry category copyright sign_with menu_bar_only resources url_schemes build_flags before_build homepage about downloads "
+priv const SETTINGS: str = " name id kind version build icon mac_icon_shape min_macos entry category copyright sign_with menu_bar_only bundle_libraries open_help command resources url_schemes build_flags before_build homepage about downloads "
 
 /// In TOML everything after `[info]` is part of it, so a setting written there would go unheard.
 pub fn refuse_misplaced(table: str, key: str) fails { Problem } {

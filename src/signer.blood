@@ -140,6 +140,6 @@ pub fn signer_fault(app: str, s: Signer) -> str needs { std.sys.Process } fails 
     if same { return "" }
     let is_by = if has.is_empty() { "has no signer" } else { "is signed by $has" }
     let wants = if s.is_ad_hoc() { "no signer" } else { s.name.clone() }
-    if has == s.name { return "the built app is signed by another certificate called $has" }
-    "the built app $is_by, and you asked for $wants"
+    if has == s.name { return "the last build is signed by another certificate called $has" }
+    "the last build $is_by, and you asked for $wants"
 }

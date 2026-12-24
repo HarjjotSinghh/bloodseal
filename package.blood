@@ -3,7 +3,9 @@ Package {
     name: "bloodseal"
     src: "src"
     entry: "bloodseal.main"
-    version: "0.17.0"
+    version: "0.18.0"
     toolchain: "0.0.22"
+    // How bloodseal run hands the terminal to a command-line tool.
+    ffi: Ffi { symbols: ["execv", "signal"] }
     deps: [Dep { name: "toml", source: .Blood, caps: [] }]
 }

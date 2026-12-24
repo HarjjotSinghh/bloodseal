@@ -53,24 +53,24 @@ pub fn add_command(bundle: str, c: Config) needs { std.sys.Fs, std.sys.Process }
 pub fn shell_word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
 
 /// Folders people keep commands in. The others on the PATH belong to macOS or to other tools.
-priv fn command_folders() -> Vec<str> needs { std.sys.Env } {
+pub fn command_folders() -> Vec<str> needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? ""
     if home.starts_with("/") { ["/usr/local/bin", "$home/.local/bin", "$home/bin"] } else { ["/usr/local/bin"] }
 }
 
-priv fn is_writable(folder: str) -> bool needs { std.sys.Process } fails { Problem } {
+pub fn is_writable(folder: str) -> bool needs { std.sys.Process } fails { Problem } {
     ask("/bin/test", ["-d", folder.clone(), "-a", "-w", folder.clone()], "")?.ok
 }
 
-priv fn is_folder(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-d", path.clone()], "")?.ok }
+pub fn is_folder(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-d", path.clone()], "")?.ok }
 
 /// Whether a shell can start what is at `path`. It passes over a file it can't run and a link to nowhere.
-priv fn can_run(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+pub fn can_run(path: str) -> bool needs { std.sys.Process } fails { Problem } {
     ask("/bin/test", ["-f", path.clone(), "-a", "-x", path.clone()], "")?.ok
 }
 
 /// Whether there is something at `path`. A folder that can't be opened has nothing in it, as for a shell.
-priv fn is_seen(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-e", path.clone()], "")?.ok }
+pub fn is_seen(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-e", path.clone()], "")?.ok }
 
 /// Where the link `path` leads in the end, or "" when it isn't one.
 priv fn end_of_link(path: str) -> str needs { std.sys.Process } fails { Problem } {
