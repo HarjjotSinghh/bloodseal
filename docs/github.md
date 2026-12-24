@@ -8,7 +8,7 @@ Run this in your app's folder:
 bloodseal github
 ```
 
-It writes `.github/workflows/release.yml` at the top of your repository. Commit and push that file. From then on, each tag such as `v1.0.0` makes a release with the `.dmg` and its checksum. For a small app the file looks like this:
+It needs the app's own `id` in `bloodseal.toml`, not the `com.example` one that `bloodseal init` may have filled in. It writes `.github/workflows/release.yml` at the top of your repository. Commit and push that file. From then on, each tag such as `v1.0.0` makes a release with the `.dmg` and its checksum. For a small app the file looks like this:
 
 ```yaml
 name: Release
