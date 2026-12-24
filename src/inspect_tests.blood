@@ -8,6 +8,14 @@ test "paths that lead out of an archive" {
     assert !leads_out("Lamp.app/x", "Versions/A") && leads_out("x", "..") && leads_out("x", "/Applications")
 }
 
+test "the room an archive needs" {
+    assert unpacked_size("-rw-r--r--  0 501    0     3000 Dec 24 21:58 a 7 b\ndrwxr-xr-x  0 501    0        0 Dec 24 21:58 d/\n-rw-r--r--  0 0 0 12 Dec 24  2025 c\n") == 3012
+    assert unpacked_size("") == 0
+    let most = "-rw-r--r--  0 0 0 9223372036854775807 Dec 24  2025 c\n"
+    assert unpacked_size("$most$most$most") == 9_223_372_036_854_775_807
+    assert room_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000 400 600 40% /System/Volumes/Data\n") == 614_400
+}
+
 test "the app to look at" {
     assert outermost(["/d/a/Deep.app", "/d/Zoo.app", "/d/Lamp.app"]) == "/d/Lamp.app"
     assert outermost(["/d/only"]) == "/d/only"
@@ -53,17 +61,36 @@ test "whose signature it is, and the first open" {
     assert told_signature(own, "app").text.contains("Lamp Signing, a certificate that isn't from Apple")
     assert (first_open(own, false, "") ?? told_signature(own, "app")).text.starts_with("macOS blocks the first open")
 
+    // Macs with Intel, and Rosetta, run code without a signature.
+    let old = Signature { trust: .Unsigned, needed: false }
+    assert told_signature(old, "app").level == .Note
+    assert (first_open(old, false, "") ?? told_signature(old, "app")).text.starts_with("macOS blocks the first open")
+
+    // Finder has a message for apps alone.
+    let changed = Signature { trust: .Nobody, fault: "changed" }
+    assert told_signature(changed, "app").text.ends_with("so macOS says the app is damaged: changed")
+    assert told_signature(changed, "tool").text.ends_with("so macOS may refuse to run the tool: changed")
+
     // Nothing opens these, so there is no way round to tell.
     for s in [Signature { trust: .Unsigned }, Signature { trust: .Nobody, fault: "changed" }] {
         assert told_signature(s, "app").level == .Bad && first_open(s, false, "") is .None
     }
 }
 
+test "a file as an argument" {
+    let names: Vec<(str, str)> = [("count", "count"), ("g++-15.2_x", "g++-15.2_x"), ("my tool", "'my tool'"), ("-x", "./-x"), ("$$(id)", "'$$(id)'"), ("it's", r#"'it'\''s'"#), ("å", "'å'")]
+    for (name, typed) in names { assert as_argument(name) == typed }
+}
+
 test "a checksum file that doesn't fit" {
     let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     for text in ["$sum  Lamp.dmg\n", "$sum *Lamp.dmg", "$sum", "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF  Lamp.dmg\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }
+    let other = sum.replace("0123", "3210")
+    for text in ["SHA256 (Lamp.dmg) = $sum\n", "$other  Lamp.zip\n$sum  Lamp.dmg\n", "$sum  Lamp.dmg\n$other  Lamp.zip\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }
+    assert sum_fault("$sum  Lamp.zip\n$other  Lamp.dmg\n", "Lamp.dmg", sum).starts_with("doesn't fit")
+    assert sum_fault("$other  Old.dmg\n", "Lamp.dmg", sum) == "is about Old.dmg, not Lamp.dmg"
     assert sum_fault("$sum  Old.dmg\n", "Lamp.dmg", sum) == "is about Old.dmg, not Lamp.dmg"
-    assert sum_fault("$sum  Lamp.dmg", "Lamp.dmg", sum.replace("0123", "3210")).starts_with("doesn't fit")
+    assert sum_fault("$sum  Lamp.dmg", "Lamp.dmg", other).starts_with("doesn't fit")
     assert sum_fault("", "Lamp.dmg", sum) == "has no checksum in it"
 }
 

@@ -32,7 +32,8 @@ pub struct Load {
     optional: bool,
 }
 
-priv fn is_from_macos(path: str) -> bool { path.starts_with("/usr/lib/") || path.starts_with("/System/Library/") }
+/// `/System/iOSSupport` has what iPad apps on the Mac load.
+priv fn is_from_macos(path: str) -> bool { path.starts_with("/usr/lib/") || path.starts_with("/System/Library/") || path.starts_with("/System/iOSSupport/") }
 
 /// The part of `text` between the bytes `from` and `to`.
 priv fn part(text: str, from: u64, to: u64) -> str { std.text.from_utf8_lossy(std.bytes.of_str(text).view_of()[from..to]) }

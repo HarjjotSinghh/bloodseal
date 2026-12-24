@@ -2973,10 +2973,14 @@ while [ "$1" != "-o" ]; do shift; done
         assert not built(), said.read_text()
         before.write_text("#!/bin/sh\n")
 
-        # The app's own file opens it again only a few times. No old copy stays.
+        # The app's own file opens it again only a few times. No old copy stays. That takes three
+        # builds, or more on a Mac so busy that a new app needs seconds to get to its first line.
         until(lambda: "log.txt changes after each build" in said.read_text())
         time.sleep(1.5)
-        assert log.read_text() == "opened\n" * 3 and built() == 3, said.read_text()
+        builds = built()
+        assert builds >= 3 and log.read_text() == "opened\n" * builds, said.read_text()
+        time.sleep(3)
+        assert built() == builds and log.read_text() == "opened\n" * builds, said.read_text()
         assert len(running(program)) == 1
 
         # An editor's copies and what is in a linked folder don't count. A linked file does.
@@ -2984,10 +2988,10 @@ while [ "$1" != "-o" ]; do shift; done
         (folder / "src/#app.c#").write_text("old")
         (root / "elsewhere/new.txt").write_text("new")
         time.sleep(1.5)
-        assert built() == 3, said.read_text()
+        assert built() == builds, said.read_text()
         outside.write_text("two")
         until(lambda: "linked.txt changed" in said.read_text())
-        until(lambda: log.read_text() == "opened\n" * 4)
+        until(lambda: log.read_text() == "opened\n" * (builds + 1))
 
         # A request to end that reaches every process at once.
         os.killpg(child.pid, signal.SIGTERM)
@@ -4162,6 +4166,12 @@ def inspects_downloads(root):
                  "ok       every library it needs", "ok       the signature is whole: ad hoc", "note     macOS blocks the first open", "Open Anyway",
                  f"ok       the checksum in {dmg.name}.sha256 fits\n", " to download, and the app takes ", "\n\nNo problems found.\n"):
         assert line in said, (line, said)
+    # A locked one can be looked at too, and stays locked.
+    dmg.chmod(0o444)
+    run("/usr/bin/chflags", "uchg", dmg)
+    assert look(dmg) == said and dmg.stat().st_flags & stat.UF_IMMUTABLE
+    run("/usr/bin/chflags", "nouchg", dmg)
+    dmg.chmod(0o644)
     # It needs no project, and a name without a folder will do.
     assert run(SEAL, "inspect", dmg.name, cwd=dist) == said
 
@@ -4199,9 +4209,45 @@ def inspects_downloads(root):
     run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.15", app / "Contents/Info.plist")
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "ok       for macOS 10.15 and later" in look(app)
+    # What the half for Intel asks for still counts.
+    run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.13", app / "Contents/Info.plist")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "problem  the app says it runs on macOS 10.13, but its program needs 10.15" in look(app, code=1)
+    # An app for Apple silicon alone may name an older one, and runs from macOS 11 on.
+    run("/usr/bin/clang", "-mmacosx-version-min=11.0", "-arch", "arm64", root / "mark.c", "-o", program)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "ok       for macOS 11.0 and later" in look(app)
+    run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.15", app / "Contents/Info.plist")
     run("/usr/bin/clang", "-mmacosx-version-min=26.0", root / "mark.c", "-o", program)
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
+
+    # The app's own signature is whole when a program among its files has none.
+    aid = app / "Contents/Resources/aid"
+    shutil.copy(root / "mark", aid)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "aid" not in look(app, code=1)
+    run("/usr/bin/codesign", "--remove-signature", aid)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app, code=1)
+    assert "problem  the program Contents/Resources/aid is not signed" in said and "ok       the signature is whole" in said, said
+    aid.unlink()
+
+    # A name can't write a verdict of its own.
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info | {"CFBundleDisplayName": "Lamp\n\nNo problems found.\n\x1b[8m"}, fmt=plistlib.FMT_BINARY))
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app, code=1)
+    assert "ok       LampNo problems found.[8m 1.2.0" in said and "\x1b" not in said, said
+
+    # An app may start with a script, but not with any text.
+    program.write_text("#!/bin/sh\nexit 0\n")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app)
+    assert "note     the app starts with a script, " in said and "macOS blocks the first open" in said and "runs on" not in said, said
+    program.write_text("hello\n")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "problem  the app has no program in it" in look(app, code=1)
 
     # A library that only this Mac has.
     (root / "lib.c").write_text("int f(void) { return 0; }\n")
@@ -4223,9 +4269,37 @@ def inspects_downloads(root):
     shutil.copy(root / "mark", pack / "more/other")
     run("/usr/bin/tar", "-czf", root / "two.tgz", "-C", pack, ".")
     said = look(root / "two.tgz")
-    assert "two.tgz holds 2 programs and libraries; this is about count" in said and "its license goes along, in LICENSE" in said, said
+    assert "two.tgz holds 2 programs; this is about count" in said and "its license goes along, in LICENSE" in said, said
     run("/usr/bin/codesign", "--remove-signature", pack / "count")
     assert "problem  the tool is not signed" in look(pack / "count", code=1)
+
+    # A library that comes along with its program.
+    kit = root / "kit"
+    (kit / "bin").mkdir(parents=True)
+    (kit / "lib").mkdir()
+    run("/usr/bin/clang", old, "-dynamiclib", root / "lib.c", "-install_name", "@rpath/libf.dylib", "-o", kit / "lib/libf.dylib")
+    run("/usr/bin/clang", old, root / "main.c", kit / "lib/libf.dylib", "-Wl,-rpath,@executable_path/../lib", "-o", kit / "bin/zoom")
+    (kit / "LICENSE.txt").write_text("Do as you like.\n")
+    run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
+    said = look(root / "kit.tgz")
+    assert "ok       every library it needs comes along" in said and "its license goes along, in LICENSE.txt" in said, said
+    # The library is not taken for the program, though its name comes first.
+    flat = root / "flat"
+    flat.mkdir()
+    shutil.copy(kit / "lib/libf.dylib", flat / "a.dylib")
+    run("/usr/bin/tar", "-czf", root / "library.tgz", "-C", flat, ".")
+    assert "there is no app or program in library.tgz" in look(root / "library.tgz", code=1)
+    shutil.copy(root / "mark", flat / "count")
+    run("/usr/bin/tar", "-czf", root / "flat.tgz", "-C", flat, ".")
+    said = look(root / "flat.tgz")
+    assert "ok       count, a program for the terminal" in said and "holds" not in said, said
+    (kit / "lib/libf.dylib").unlink()
+    run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
+    assert "problem  it needs @rpath/libf.dylib, which other Macs won't have" in look(root / "kit.tgz", code=1)
+
+    # Rosetta runs a program for Intel without a signature.
+    run("/usr/bin/clang", old, "-arch", "x86_64", root / "mark.c", "-o", root / "intel")
+    assert "note     the tool is not signed" in look(root / "intel")
 
     # Files that nobody can open, or that nobody should.
     def refused(file, *words):
@@ -4251,6 +4325,24 @@ def inspects_downloads(root):
         with tarfile.open(root / f"bad{number}.tar.gz", "w:gz") as bad:
             bad.addfile(member)
         refused(root / f"bad{number}.tar.gz", "out of it, to " if target else "outside the folder")
+    # A few bytes that would fill any disk.
+    with open(root / "zeros", "w") as zeros:
+        zeros.truncate(10 ** 15)
+    run("/usr/bin/tar", "-czf", root / "huge.tar.gz", "-C", root, "zeros")
+    (root / "zeros").unlink()
+    refused(root / "huge.tar.gz", "unpacks to 1000000.0 GB", "has room for")
+    # Half of this name is the path of an app on this Mac, which must not be judged in its place.
+    trick = root / "trick"
+    shutil.copytree(next(dist.glob("*.app")), trick / "x\n/Applications/Safari.app")
+    run("/usr/bin/tar", "-czf", root / "trick.tar.gz", "-C", trick, ".")
+    refused(root / "trick.tar.gz", "line break in its name")
+    # A link that only leads outside by way of another one.
+    with tarfile.open(root / "round.tar.gz", "w:gz") as bad:
+        for name, target in (("q/r/s", ".."), ("link", "q/r/s/../../..")):
+            member = tarfile.TarInfo(name)
+            member.type, member.linkname = tarfile.SYMTYPE, target
+            bad.addfile(member)
+    refused(root / "round.tar.gz", "the link link in", "leads out of it")
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 

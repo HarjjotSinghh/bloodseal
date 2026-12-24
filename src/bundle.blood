@@ -222,10 +222,15 @@ pub fn is_program(path: str) -> bool needs { std.sys.Process } fails { Problem }
 /// strictest of them counts.
 pub fn program_minimum(vtool: str) -> str {
     let least = ""
+    let named = "minos "
     for line in vtool.split("\n") {
         let words = line.trim()
-        if !words.starts_with("minos ") { continue }
-        let found = (std.text.strip_prefix(words, "minos ") ?? "").trim()
+        // Programs for a macOS before 10.14 say it under a command of its own, and call it "version".
+        if words.starts_with("cmd ") { named = if words == "cmd LC_VERSION_MIN_MACOSX" { "version " } else { "minos " } }
+        // For an iPad app on the Mac, and in what a library has for those, the number is one of iOS.
+        if words.starts_with("platform ") && words != "platform MACOS" && words != "platform 1" { named = "" }
+        if named.is_empty() || !words.starts_with(named) { continue }
+        let found = (std.text.strip_prefix(words, named) ?? "").trim()
         if least.is_empty() || is_newer(found, least) { least = found }
     }
     least
