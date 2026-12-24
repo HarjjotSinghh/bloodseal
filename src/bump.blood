@@ -2,9 +2,8 @@
 namespace bloodseal
 
 /// Prints the lines of an app's own Blood files, below its folder `$1`, that have the text `$2`.
-/// Leaves out what `$1/package.blood` says, and folders that hold what others or a build made.
-/// macOS's grep holds `./src` against the pattern too, so that must not be a hidden folder.
-priv const MENTIONS: str = r#"cd "$1" && /usr/bin/grep -rnF --include='*.blood' --exclude-dir='.[!/]*' --exclude-dir=out --exclude-dir=dist --exclude-dir=node_modules -e "$2" . | /usr/bin/grep -v '^\./package\.blood:'"#
+/// Leaves out what `$1/package.blood` says, what a build made, hidden folders and other packages.
+priv const MENTIONS: str = r#"cd "$1" && /usr/bin/find . \( -name '.?*' -o -name node_modules -o -path ./out -o -path ./dist -o -path ./package.blood \) -prune -o -type d ! -path . -exec /bin/test -e '{}/package.blood' \; -prune -o -type f -name '*.blood' -exec /usr/bin/grep -nHF -e "$2" {} +"#
 
 /// The version that `step` leads to from `now`: "major", "minor", "patch" or a version.
 pub fn next_version(now: str, step: str) -> str fails { Problem } {
@@ -58,6 +57,13 @@ pub fn next_build(build: str, now: str, next: str) -> str {
 pub fn is_version_constant(line: str, version: str) -> bool {
     let start = line.trim()
     start == "const VERSION: str = \"$version\"" || start == "pub const VERSION: str = \"$version\"" || start == "priv const VERSION: str = \"$version\""
+}
+
+/// Whether `file` is in the folder `src` or one below it. Both start from the package's folder.
+pub fn is_below(file: str, src: str) -> bool {
+    let bare = src.strip_prefix("./") ?? src
+    let folder = bare.strip_suffix("/") ?? bare
+    folder == "." || folder.is_empty() || file.starts_with("$folder/")
 }
 
 priv struct Change {
@@ -128,11 +134,15 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
         let parts = std.text.splitn(line, ":", 3)
         if parts.len() < 3 { continue }
         let file = parts[0][2..].clone()
-        if !is_version_constant(parts[2], now) { notes.push("$file:${parts[1]} still has \"$now\""); continue }
+        // A script or an example elsewhere may have a version of its own.
+        if !is_version_constant(parts[2], now) || !is_below(file, m.src) { notes.push("$file:${parts[1]} still has \"$now\""); continue }
         let code = "${p.folder}/$file"
         let text = read_text(code)?
         for one in changes { if one.path == code { text = one.text.clone() } }
-        put_in(mut changes, code, text.replace("const VERSION: str = \"$now\"", "const VERSION: str = \"$next\""))
+        let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+        let at = (std.text.parse_u64(parts[1]) ?? 0) - 1
+        lines[at] = lines[at].replace("\"$now\"", "\"$next\"")
+        put_in(mut changes, code, join(lines, "\n"))
     }
     let title = ""
     let log = changelog_of(p)?
