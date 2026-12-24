@@ -47,6 +47,9 @@ pub fn document_of(v: toml.Value) -> Document fails { Problem } {
     }
     if !d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has both types and own_type", fix: "use own_type for files only your app makes, and types for files others make too" } }
     if d.extensions.is_empty() { fail Problem { message: "$CONFIG_FILE: \"${d.name}\" has an own_type, but no extensions", fix: "add extensions = [\"lamp\"], so that macOS can tell which files are of that type" } }
+    for x in d.extensions {
+        if x.contains(".") { fail Problem { message: "$CONFIG_FILE: \"$x\" can't go with an own_type, because macOS looks only at what follows the last dot", fix: "use one word, such as extensions = [\"lamp\"]" } }
+    }
     if !is_type(d.own_type) { fail Problem { message: "$CONFIG_FILE: \"${d.own_type}\" can't be the name of a type", fix: "use the app's id and a word, such as own_type = \"com.yourname.myapp.file\"" } }
     if is_reserved(d.own_type) { fail Problem { message: "$CONFIG_FILE: ${d.own_type} is one of Apple's names", fix: "to open such files use types = [\"${d.own_type}\"]; an own_type starts with the app's id" } }
     for t in d.based_on {
@@ -70,17 +73,23 @@ priv fn is_type(s: str) -> bool {
 }
 
 /// Whether only macOS may declare a type called `s`. It ignores anyone else's.
-pub fn is_reserved(s: str) -> bool {
+priv fn is_reserved(s: str) -> bool {
     let small = in_lowercase(s)
     small.starts_with("public.") || small.starts_with("com.apple.") || small.starts_with("dyn.")
 }
 
-/// Stops when two blocks declare the same type, or `[info]` declares types as well.
+/// Stops when two blocks declare the same type or types for the same files, or `[info]` declares types as well.
 pub fn check_documents(c: Config) fails { Problem } {
     let names: std.Set<str> = std.Set.new<str>()
+    let taken: Vec<str> = []
     for d in c.documents {
         if d.own_type.is_empty() { continue }
         if !names.insert(in_lowercase(d.own_type)) { fail Problem { message: "$CONFIG_FILE: two documents have the own_type ${d.own_type}", fix: "put all its extensions in one block, or give each a name of its own" } }
+        let extensions = [in_lowercase(x) for x in d.extensions]
+        for x in extensions {
+            if taken.contains(x) { fail Problem { message: "$CONFIG_FILE: two documents have an own_type for .$x files", fix: "keep $x in one of them; macOS would go by the first alone" } }
+        }
+        for x in extensions { taken.push(x.clone()) }
         if has_key(c.info, "UTExportedTypeDeclarations") { fail Problem { message: "$CONFIG_FILE: own_type and UTExportedTypeDeclarations under [info] both declare types", fix: "keep one of the two" } }
     }
 }
@@ -131,8 +140,10 @@ pub fn push_own_types(mut out: str, c: Config) {
         out.push("    <dict>\n")
         push_text(mut out, "UTTypeIdentifier", d.own_type)
         push_text(mut out, "UTTypeDescription", d.name)
-        // Without a type to stand on, Finder and open panels wouldn't count these as files.
-        push_list(mut out, "UTTypeConformsTo", if d.based_on.is_empty() { ["public.data"] } else { d.based_on.clone() })
+        // macOS ignores a type that doesn't lead to public.data, and public.content is one that doesn't.
+        let based_on = d.based_on.clone()
+        if ![in_lowercase(t) for t in based_on].contains("public.data") { based_on.push("public.data") }
+        push_list(mut out, "UTTypeConformsTo", based_on)
         if !d.icon.is_empty() { push_text(mut out, "UTTypeIconFile", document_icon_name(c, d.icon)) }
         out.push("    <key>UTTypeTagSpecification</key>\n    <dict>\n")
         push_list(mut out, "public.filename-extension", d.extensions)
