@@ -3254,6 +3254,20 @@ puts JSON.generate(SEEN)
     assert cask.read_text() == "mine"
 
 
+def spoiling_action(root):
+    """A copy of the action whose bloodseal finds each packed file changed since its checksum was made."""
+    here = Path(SEAL).parent.parent
+    copy = root / "action"
+    (copy / "out").mkdir(parents=True)
+    shutil.copytree(here / "scripts", copy / "scripts")
+    (copy / "out/bloodseal").write_text(f"""#!/bin/sh
+if [ "$1" = inspect ]; then echo "$(printf '%064d' 0)  $(basename "$2")" >"$2.sha256"; fi
+exec '{here}/out/bloodseal' "$@"
+""")
+    (copy / "out/bloodseal").chmod(0o755)
+    return copy / "scripts/action.sh"
+
+
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
@@ -3272,7 +3286,8 @@ def github_action(root):
     def works(cask="", changes="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
-        assert "No problems found" in said
+        # Once from doctor, once from inspect.
+        assert said.count("No problems found") == 2, said
         if changes:
             made, = temp.glob("changes.*")
             assert made.read_text() == changes, made.read_text()
@@ -3316,6 +3331,19 @@ def github_action(root):
     assert "::warning" in works()
     (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
     works(changes="- Costs $HOME and `nothing`.\n")
+    for made in temp.iterdir():
+        made.unlink()
+
+    # A problem in the finished file stops the job before a later step hears of the file.
+    script = spoiling_action(root)
+    outputs.write_text("")
+    stops(f"problem with {dmg.name}; the lines above say which. To publish it anyway, set inspect: false")
+    stops("problem  tiny-tool-1.2.0-arm64.dmg.sha256 doesn't fit", INSPECT="true")
+    # A slip in the setting doesn't switch it off.
+    stops("set inspect: false", INSPECT="no")
+    assert outputs.read_text() == ""
+    said = run(script, env={**env, "INSPECT": "false"})
+    assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
 
 
 def release_workflow(root):
@@ -3902,7 +3930,8 @@ def tool_on_github(root):
     env = {**ENV, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(outputs), "APP_FOLDER": str(folder),
            "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": "", "CASK": "true"}
     here = Path(SEAL).parent.parent
-    run(here / "scripts/action.sh", env=env)
+    said = run(here / "scripts/action.sh", env=env)
+    assert "count, a program for the terminal" in said, said
     dist = folder / "dist"
     packed = dist / "count-macos-arm64.tar.gz"
     assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nchanges=\nversion=1.2.0\n", outputs.read_text()
@@ -3914,6 +3943,9 @@ def tool_on_github(root):
     run(here / "scripts/action.sh", env=env)
     assert "\nformula=\n" in outputs.read_text(), outputs.read_text()
     settings.write_text(enough)
+    outputs.unlink()
+    said = run(spoiling_action(root), env=env, code=1)
+    assert f"::error title=bloodseal::people on other Macs would have a problem with {packed.name}" in said and not outputs.exists(), said
     said = run(SEAL, "github", folder)
     path = top / ".github/workflows/release.yml"
     assert "git tag v1.2.0" in said and stat.S_IMODE(path.stat().st_mode) == 0o644
