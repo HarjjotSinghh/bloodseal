@@ -94,6 +94,9 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
     if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) { note(mut all, "the settings are not enough for a Homebrew cask: ${fault.message}", fault.fix) }
+    if own_script(p, c) is .Some(script) {
+        if !is_there(script)? { let e = no_script(script); bad(mut all, e.message, e.fix) }
+    }
     for r in c.resources {
         let found = try own_file(p, "resource \"$r\"", r)
         if found is .Err(e) { bad(mut all, e.message, e.fix) }

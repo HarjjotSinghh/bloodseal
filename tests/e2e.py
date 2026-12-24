@@ -601,6 +601,52 @@ while [ "$1" != "-o" ]; do shift; done
     assert "--release" in asked and "--opt=z --lto=full cpu= for=15.0" in asked, asked
 
 
+def before_build(root):
+    """A script that must run before the app can be compiled."""
+    folder = project(root, 'before_build = ["../get it.sh", "two words", "*"]\nresources = ["made"]\n')
+    fake = root / "blood"
+    fake.write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
+[ -e made/note ] || {{ echo "error: pkg/abi: is not a directory inside the checkout" >&2; exit 1; }}
+while [ "$1" != "-o" ]; do shift; done
+/bin/cp "{ready_program()}" "$2"
+""")
+    fake.chmod(0o755)
+    env = {**ENV, "BLOOD": str(fake)}
+    script = root / "get it.sh"
+    app = folder / "dist/Tiny Tool.app"
+
+    assert "get it.sh, which does not exist" in run(SEAL, "build", folder, code=1, env=env)
+    assert "get it.sh, which does not exist" in run(SEAL, "doctor", folder, code=1, env=env)
+
+    script.write_text("#!/bin/sh\necho it broke >&2\nexit 3\n")
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "Permission denied" in said and "did not work" in said, said
+    script.chmod(0o755)
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "it broke" in said and "../get it.sh two words *, which before_build runs, did not work" in said, said
+    assert not app.exists() and not leftovers(folder / "dist")
+
+    script.write_text('#!/bin/sh\nmkdir -p made; echo "$PWD|$#|$1|$2|$BLOOD|$MACOSX_DEPLOYMENT_TARGET" >>made/note\n')
+    run(SEAL, "dmg", folder, env=env)
+    note = f"{folder}|2|two words|*|{fake}|15.0\n"
+    assert (app / "Contents/Resources/made/note").read_text() == note, (app / "Contents/Resources/made/note").read_text()
+    # A finished program needs nothing built.
+    run(SEAL, "build", "--binary", ready_program(), folder, env=env)
+    run(SEAL, "dmg", "--no-build", folder, env=env)
+    assert (folder / "made/note").read_text() == note
+
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text().replace('"../get it.sh"', '"/usr/bin/true"'))
+    assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1, env=env)
+    run(SEAL, "build", folder, env=env)
+
+    shutil.rmtree(folder / "made")
+    settings.write_text(settings.read_text().split("before_build")[0])
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert 'before_build = ["./setup.sh"]' in said, said
+
+
 def icons(root):
     for label, icon, expect in [("wide", (512, 256), "make it square"), ("small", (64, 64), "at least 128")]:
         folder = project(root / label, icon=icon)
@@ -1481,7 +1527,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

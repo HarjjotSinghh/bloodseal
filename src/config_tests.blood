@@ -98,6 +98,7 @@ test "links, documents and extra keys" {
     let c = parse_config("${SMALL}url_schemes = [\"lamp\", \"x-lamp+2\"]\nsign_with = \"mine\"\nbuild_flags = [\"--opt=z\", \"--lto=full\"]\n[[documents]]\nname = \"Scene\"\nextensions = [\"lamp\"]\nedits = true\ndefault = true\n[[documents]]\nname = \"Text\"\ntypes = [\"public.plain-text\"]\n[info]\nLSAppNapIsDisabled = true\nCount = 3\n[info.LSEnvironment]\nMODE = \"a<b\"\n[entitlements]\n\"com.apple.security.cs.allow-jit\" = true\n", "1.0")?
     assert c.sign_with == "mine"
     assert c.build_flags.len() == 2
+    assert c.before_build.is_empty()
     assert c.documents.len() == 2
     assert c.documents[0].default_app
     assert !c.documents[1].edits
@@ -117,6 +118,8 @@ test "mistakes in links, documents and extra keys are named" {
     assert refusal("${SMALL}url_schemes = \"lamp\"").contains("must be a list")
     assert refusal("${SMALL}build_flags = [\"-o\", \"/tmp/x\"]").contains("can't go in build_flags")
     assert refusal("${SMALL}build_flags = [\"--target=wasm\"]").contains("can't go in build_flags")
+    assert refusal("${SMALL}before_build = \"./setup.sh\"").contains("must be a list")
+    assert refusal("${SMALL}before_build = [\" \"]").contains("names no program")
     assert refusal("$SMALL[[documents]]\nname = \"A\"").contains("fits no files")
     assert refusal("$SMALL[[documents]]\nextensions = [\"a\"]").contains("has no name")
     assert refusal("$SMALL[[documents]]\nname = \"A\"\nextensions = [\".a\"]").contains("not a file extension")
