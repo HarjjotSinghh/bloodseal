@@ -68,9 +68,10 @@ This raises the version for the next release, here from 1.2.0 to 1.3.0. Say `maj
 
 - in `bloodseal.toml`, when it is set there, along with a `build` that is a whole number;
 - in `package.blood`;
-- in code in your package's `src` folder that says `const VERSION: str = "1.2.0"`.
+- in code in your package's `src` folder that says `const VERSION: str = "1.2.0"`;
+- in your app's `README.md` and the `.md` files in its `docs` folder, where they name your own repository on GitHub with the version, such as `you/lamp@v1.2.0`. bloodseal takes the repository from the git remote `origin`.
 
-An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version. It gets today's date when the headings below it have dates, and follows the way they are written if that is a common one. When several apps in a workspace share one changelog, the first of them that you raise gets everything under "Unreleased". If other lines of your code still have the old version in quotes, you get to see where. If a file can't be saved, none of them changes. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
+An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version. It gets today's date when the headings below it have dates, and follows the way they are written if that is a common one. When several apps in a workspace share one changelog, the first of them that you raise gets everything under "Unreleased". If other lines of your code still have the old version in quotes, you get to see where. The same goes for lines in those pages that name your repository and the old version in another way, such as a link to a download. If a file can't be saved, none of them changes. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
 
 ## Release notes
 
