@@ -80,8 +80,12 @@ test "a file as an argument" {
 test "a checksum file that doesn't fit" {
     let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     for text in ["$sum  Lamp.dmg\n", "$sum *Lamp.dmg", "$sum", "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF  Lamp.dmg\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }
+    let other = sum.replace("0123", "3210")
+    for text in ["SHA256 (Lamp.dmg) = $sum\n", "$other  Lamp.zip\n$sum  Lamp.dmg\n", "$sum  Lamp.dmg\n$other  Lamp.zip\n"] { assert sum_fault(text, "Lamp.dmg", sum).is_empty() }
+    assert sum_fault("$sum  Lamp.zip\n$other  Lamp.dmg\n", "Lamp.dmg", sum).starts_with("doesn't fit")
+    assert sum_fault("$other  Old.dmg\n", "Lamp.dmg", sum) == "is about Old.dmg, not Lamp.dmg"
     assert sum_fault("$sum  Old.dmg\n", "Lamp.dmg", sum) == "is about Old.dmg, not Lamp.dmg"
-    assert sum_fault("$sum  Lamp.dmg", "Lamp.dmg", sum.replace("0123", "3210")).starts_with("doesn't fit")
+    assert sum_fault("$sum  Lamp.dmg", "Lamp.dmg", other).starts_with("doesn't fit")
     assert sum_fault("", "Lamp.dmg", sum) == "has no checksum in it"
 }
 

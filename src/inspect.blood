@@ -458,15 +458,29 @@ priv fn look_at_sum(mut all: Vec<Finding>, path: str) needs { std.sys.Fs, std.sy
 
 /// What is wrong with the checksum file `text` for the file `name`, whose checksum is `sum`, or "".
 pub fn sum_fault(text: str, name: str, sum: str) -> str {
-    let line = text.trim().split("\n")[0].trim()
+    let written = ""
+    let named = ""
+    for line in text.trim().split("\n") {
+        let (found, about) = sum_in(line.trim())
+        // It may have lines about other files too.
+        if written.is_empty() || about == name { written = found; named = about }
+    }
+    if written.len() != 64 { return "has no checksum in it" }
+    if !named.is_empty() && named != name { return "is about $named, not $name" }
+    if in_lowercase(written) == sum { "" } else { "doesn't fit: the file has changed since" }
+}
+
+/// The checksum in a line of a checksum file, and the file it is about, or "".
+priv fn sum_in(line: str) -> (str, str) {
+    // What shasum --tag writes.
+    if line.starts_with("SHA256 (") {
+        let parts = (line.strip_prefix("SHA256 (") ?? "").split(") = ")
+        if parts.len() == 2 { return (parts[1].clone(), parts[0].clone()) }
+    }
     let words = std.text.splitn(line, " ", 2)
-    if words[0].len() != 64 { return "has no checksum in it" }
-    if in_lowercase(words[0]) != sum { return "doesn't fit: the file has changed since" }
-    if words.len() < 2 { return "" }
+    let about = if words.len() < 2 { "" } else { words[1].trim() }
     // An asterisk marks a file that was read byte by byte.
-    let about = words[1].trim()
-    let named = about.strip_prefix("*") ?? about
-    if named == name { "" } else { "is about $named, not $name" }
+    (words[0].clone(), (about.strip_prefix("*") ?? about).clone())
 }
 
 priv fn look_at_size(mut all: Vec<Finding>, path: str, found: Subject) needs { std.sys.Process } fails { Problem } {
