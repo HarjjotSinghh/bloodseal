@@ -1297,7 +1297,7 @@ int main(int count, char **words) {
     # Nowhere to put a link: the line it prints makes one.
     said = install("/usr/bin", "/bin", own)
     line = said.split("run: ")[1].strip()
-    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -s "), said
+    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -s ") and "add /usr/local/bin to your PATH and run: " in said, said
     by_hand = root / "by hand"
     run("/bin/sh", "-c", line.split("&& sudo ")[1].replace("/usr/local/bin/tiny", f"'{by_hand}'"))
     assert run(by_hand, "a b", "$x", "", code=3) == "com.test.tiny|a b|$x|"
@@ -1320,6 +1320,16 @@ int main(int count, char **words) {
     assert run("short/tiny", cwd=root, env={**ENV, "CDPATH": f"{root}:/"}, code=3) == "com.test.tiny"
     assert run(f"apps/{name}.app/Contents/Resources/bin/tiny", cwd=root, env={**ENV, "CDPATH": f"{root}:/"}, code=3) == "com.test.tiny"
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+    # A shell passes over a folder of that name, and one it can't open. A link to the link is fine too.
+    (other / "tiny").mkdir()
+    shut = root / "shut"
+    shut.mkdir(mode=0)
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install(shut, other, own)
+    (other / "tiny").rmdir()
+    (other / "tiny").symlink_to("again")
+    assert f"Type tiny in the terminal to start it (linked in {other})" in install(other, own)
+    (other / "tiny").unlink()
 
     # Someone else's command stays, wherever on the PATH it is.
     (other / "tiny").write_text("mine")
@@ -1372,7 +1382,12 @@ int main(int count, char **words) {
     said = install("/usr/bin", own)
     assert f"Took away {own}/tiny:" in said and f"Type tiny2 in the terminal to start it (linked in {own})" in said, said
     assert os.listdir(own) == ["tiny2"]
+    # Even when the folder is a link itself.
+    own.rename(root / "my commands")
+    own.symlink_to(root / "my commands")
     settings.write_text(plain)
+    assert f"Took away {own}/tiny2:" in install("/usr/bin", own)
+    assert os.listdir(own) == ["tiny"]
 
     # A `bin` among the resources shares its folder, unless a file has the command's name.
     (folder / "bin").mkdir()
@@ -1382,6 +1397,9 @@ int main(int count, char **words) {
     assert sorted(os.listdir(script.parent)) == ["helper.txt", "tiny"]
     (folder / "bin/Tiny").write_text("x")
     assert "already has a file called tiny" in install("/usr/bin", code=1)
+    shutil.rmtree(folder / "bin")
+    (folder / "bin").write_text("x")
+    assert 'the resource "bin" is a file' in install("/usr/bin", code=1)
     settings.write_text(settings.read_text().replace('"tiny"', '"ti ny"'))
     assert "can't be a command" in install("/usr/bin", code=1)
 
@@ -1478,6 +1496,73 @@ int main(void) { return zlibVersion() && one() && !gone ? 0 : 1; }
     build(tight)
     (root / "many").rename(root / "away")
     run(app / "Contents/MacOS/tiny-tool")
+
+
+def unusual_libraries(root):
+    """One library under two names, one per processor, and folders of this Mac in every place they can be."""
+    folder = project(root, "bundle_libraries = true\n")
+    app = folder / "dist/Tiny Tool.app"
+    program, copies = app / "Contents/MacOS/tiny-tool", app / "Contents/Frameworks"
+    old, libs = "-mmacosx-version-min=14.0", root / "libs"
+    (libs / "opt").mkdir(parents=True)
+
+    def library(name, arch="arm64", *more, code=None, at=None):
+        source = root / f"{name}.c"
+        source.write_text(code or f"int {name}(void) {{ return 1; }}\n")
+        run("clang", old, "-arch", arch, "-dynamiclib", source, "-install_name", at or f"@rpath/lib{name}.dylib", *more, "-o", libs / f"lib{name}.dylib")
+        return libs / f"lib{name}.dylib"
+
+    def linked(name, arch, code, *more):
+        (root / f"{name}.c").write_text(code)
+        run("clang", old, "-arch", arch, root / f"{name}.c", *more, "-o", root / name)
+        return root / name
+
+    def ready(binary):
+        said = run(SEAL, "build", "--binary", binary, folder)
+        assert "warning" not in said, said
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        run(SEAL, "doctor", folder)
+        libs.rename(root / "away")
+        run(program)
+        (root / "away").rename(libs)
+        for file in [program, *(copies.iterdir() if copies.exists() else [])]:
+            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+
+    # Two names for one file. macOS refuses a program that names the same library twice.
+    one = library("one", at=libs / "libone.dylib")
+    (root / "opt.c").write_text("int opt(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "opt.c", "-install_name", libs / "opt/libone.dylib", "-o", root / "stub.dylib")
+    main = "int one(void); int opt(void) __attribute__((weak_import)); int main(void) { return one() == 1 && !opt ? 0 : 1; }\n"
+    twice = linked("twice", "arm64", main, one, root / "stub.dylib")
+    (libs / "opt/libone.dylib").symlink_to("../libone.dylib")
+    run(twice)
+    ready(twice)
+    assert [p.name for p in copies.iterdir()] == ["libone.dylib"]
+
+    # Each processor's part with its own library, which loads another one, and its own folder.
+    parts = []
+    for arch, name in (("arm64", "arm"), ("x86_64", "intel")):
+        deep = library(f"deep{name}", arch)
+        more = library(name, arch, deep, f"-Wl,-rpath,{libs}", code=f"int deep{name}(void); int {name}(void) {{ return deep{name}(); }}\n")
+        (root / f"only {name}").mkdir()
+        parts.append(linked(f"part{name}", arch, f"int {name}(void); int main(void) {{ return {name}() == 1 ? 0 : 1; }}\n", more, f"-Wl,-rpath,{libs}", f"-Wl,-rpath,{root}/only {name}"))
+    run("/usr/bin/lipo", "-create", *parts, "-output", root / "parts")
+    ready(root / "parts")
+    assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
+    assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
+
+    # A library that is missing, and may be, leaves nothing to copy.
+    gone = library("gone")
+    maybe = linked("maybe", "arm64", "extern int gone(void) __attribute__((weak_import)); int main(void) { return gone ? 1 : 0; }\n", f"-Wl,-weak_library,{gone}", f"-Wl,-rpath,{libs}")
+    gone.unlink()
+    ready(maybe)
+    assert not copies.exists()
+
+    # No room in the program for even one longer name.
+    short = library("s", at="s")
+    (folder / "s").write_bytes(short.read_bytes())
+    tight = linked("tight", "arm64", "int s(void); int main(void) { return s() == 1 ? 0 : 1; }\n", short, "-Wl,-headerpad,0")
+    assert "-headerpad_max_install_names" in run(SEAL, "build", "--binary", tight, folder, code=1)
 
 
 def first_run(root):
@@ -1864,7 +1949,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, library_search, terminal_command, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
