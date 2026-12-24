@@ -18,6 +18,7 @@ priv fn signs() -> Vec<(str, str)> {
         ("contacts", "CNContactStore"),
         ("location", "CLLocationManager"),
         ("microphone", "AVAudioRecorder"),
+        ("microphone", "AVAudioEngine inputNode"),
         ("microphone", "AVCaptureDevice AVMediaTypeAudio"),
         ("microphone", "AVCaptureDevice soun"),
         ("microphone", "AudioQueueNewInput"),
@@ -46,29 +47,40 @@ pub fn uses_of(names: Vec<str>) -> Vec<Use> {
     all
 }
 
-/// Which of the names in `$2`, separated by `|`, end a text in the program `$1`. What is in front may
-/// be anything: `_OBJC_CLASS_$_` for a class it links to, or whatever came before in the file.
-priv const NAMES: str = r#"
-LC_ALL=C /usr/bin/tr '\0' '\n' < "$1" | LC_ALL=C /usr/bin/grep -aoE "($2)$" | /usr/bin/sort -u
-"#
+priv fn is_name_byte(b: u8) -> bool { is_letter_or_digit(b) || b == 95 || b == 36 }
+
+/// Whether `name` is a whole text in the program `bytes`: by itself, or as the linker writes it, such
+/// as `_OBJC_CLASS_$_NSAppleScript`. The first text of a part of the file follows any byte.
+pub fn has_name(bytes: [u8], name: str) -> bool {
+    let looked_for = std.bytes.of_str("$name\0")
+    let from: u64 = 0
+    while from < bytes.len {
+        let at = std.bytes.find(bytes, from, bytes.len, looked_for.view_of())
+        if at == bytes.len { return false }
+        let start = at
+        while start > 0 && at - start < 32 && is_name_byte(bytes[start - 1]) { start = start - 1 }
+        let front = bytes[start..at]
+        // Four letters turn up by chance, so for those the text before has to end there too.
+        if front.len == 0 && (name.len() > 4 || at == 0 || bytes[at - 1] == 0) { return true }
+        if std.bytes.eq(front, b"_") || std.bytes.eq(front, b"_OBJC_CLASS_$_") { return true }
+        from = at + 1
+    }
+    false
+}
 
 /// What to say about permissions that the program in `app` can ask for and has no text for. This is
 /// only advice: a package may bring code that the app never runs.
-pub fn permission_fault(app: str, c: Config) -> Option<Problem> needs { std.sys.Process } {
-    let looked: Vec<str> = []
+pub fn permission_fault(app: str, c: Config) -> Option<Problem> needs { std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Fs.read("$app/Contents/MacOS/${program_name(c)}") catch { std.sys.IoError { .. } => return .None }
+    let found: Vec<str> = []
     for (_, sign) in signs() {
-        for name in sign.split(" ") {
-            // The end of "provide" is no sign of a camera.
-            let whole = if name.len() == 4 { "^$name" } else { name.clone() }
-            if !looked.contains(whole) { looked.push(whole) }
-        }
+        for name in sign.split(" ") { if !found.contains(name.clone()) && has_name(program.view_of(), name) { found.push(name.clone()) } }
     }
-    let found = ask("/bin/sh", ["-c", NAMES.clone(), "bloodseal", "$app/Contents/MacOS/${program_name(c)}", join(looked, "|")], "") catch { Problem { .. } => return .None }
     let given = ask("/usr/bin/plutil", ["-convert", "json", "-o", "-", "$app/Contents/Info.plist"], "") catch { Problem { .. } => return .None }
     if !given.ok { return .None }
     let missing: Vec<str> = []
     let because: Vec<str> = []
-    for u in uses_of([line.clone() for line in found.out.split("\n") if !line.is_empty()]) {
+    for u in uses_of(found) {
         for (short, key) in permission_keys() {
             if short == u.permission && !given.out.contains("\"$key\"") {
                 missing.push(short.clone())

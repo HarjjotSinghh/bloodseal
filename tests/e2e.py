@@ -775,6 +775,38 @@ def drawn_icon(root):
     text = (fresh / "bloodseal.toml").read_text()
     assert 'icon = "icon.png"' in text and "mac_icon_shape = true" in text, text
 
+    # A picture that init would find comes first.
+    found = project(root / "found", icon=None)
+    (found / "bloodseal.toml").unlink()
+    (found / "assets").mkdir()
+    png(found / "assets/icon.png", 1024, 1024)
+    assert "already has a picture, assets/icon.png" in run(SEAL, "icon", found, code=1)
+    assert not (found / "icon.png").exists()
+
+    # A name is never code, whatever it starts with.
+    dash = project(root / "dash", icon=None)
+    (dash / "bloodseal.toml").write_text('name = "-e Lamp"\nid = "com.test.dash"\n')
+    assert "with E on it" in run(SEAL, "icon", dash)
+
+    # Settings that are a link stay one. Closed ones stay as they are, with no picture beside them.
+    linked = project(root / "linked", icon=None)
+    settings, target = linked / "bloodseal.toml", root / "shared.toml"
+    settings.rename(target)
+    settings.symlink_to(target)
+    target.chmod(0o444)
+    before = target.read_text()
+    assert "may not write bloodseal.toml" in run(SEAL, "icon", linked, code=1)
+    assert target.read_text() == before and not (linked / "icon.png").exists()
+    target.chmod(0o640)
+    run(SEAL, "icon", linked)
+    assert settings.is_symlink() and 'icon = "icon.png"\nmac_icon_shape = true\n' in target.read_text()
+    assert target.stat().st_mode & 0o777 == 0o640
+
+    # Settings that name the picture before it exists get the shape it needs.
+    named = project(root / "named", 'icon = "icon.png"\n', icon=None)
+    run(SEAL, "icon", named)
+    assert 'icon = "icon.png"\nmac_icon_shape = true\n' in (named / "bloodseal.toml").read_text()
+
     # init's own hint makes room for the icon.
     late = project(root / "late", icon=None)
     (late / "bloodseal.toml").unlink()
@@ -1889,6 +1921,53 @@ int main(int n, char **said) {
             report.unlink()
 
 
+def copies_ending_together(root):
+    """`run` tells its own copy's ending from another copy's, and from an app with a longer id."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Pair", app_id="com.test.pair")
+    (root / "pair.c").write_text("""#include <stdlib.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    while (n > 2 && access(said[2], F_OK)) usleep(1000);
+    return n > 1 ? atoi(said[1]) : 0;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "pair.c", "-o", root / "pair")
+    run(SEAL, "build", "--binary", root / "pair", folder)
+
+    def opened(*words, within=()):
+        return subprocess.Popen([*within, SEAL, "run", "--no-build", folder, "--", *map(str, words)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=ENV)
+
+    def ended(child):
+        said = child.communicate(timeout=60)[0]
+        return child.returncode, said
+    go = root / "go"
+    good, bad, worse = opened(0, go), opened(3, go), opened(4, go)
+    time.sleep(3)
+    go.touch()
+    assert ended(good) == (0, "")
+    for child, code in ((bad, 3), (worse, 4)):
+        status, said = ended(child)
+        assert status == 1 and f"exit code {code}" in said, said
+    # Gone before anyone could look up its number: it may be unclear then, but never the other's.
+    long_id = root / "long"
+    long_id.mkdir()
+    other = project(long_id, "menu_bar_only = true\n", name="Tiny Pair Two", app_id="com.test.pair.2")
+    run(SEAL, "build", "--binary", root / "pair", other)
+    good, bad = opened(0), opened(3)
+    longer = subprocess.Popen([SEAL, "run", "--no-build", other, "--", "5"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=ENV)
+    status, said = ended(good)
+    assert status == 0 and (not said or "several copies of Tiny Pair ended at once" in said), said
+    status, said = ended(bad)
+    assert "exit code 3" in said if status else "several copies" in said, said
+    status, said = ended(longer)
+    assert status == 1 and "Tiny Pair Two quit with exit code 5" in said, said
+    # An account that may not read the log gets told so. macOS doesn't connect the output of an app
+    # opened from a sandbox, and nothing keeps waiting for it.
+    closed = ("/usr/bin/sandbox-exec", "-p", '(version 1)(allow default)(deny process-exec (literal "/usr/bin/log"))')
+    status, said = ended(opened(3, within=closed))
+    assert status == 0 and said.startswith("bloodseal: only an administrator may read the macOS log"), said
+
+
 def missing_permissions(root):
     """A program that can ask for a permission needs a text for it."""
     folder = project(root)
@@ -1897,7 +1976,7 @@ def missing_permissions(root):
 #include <stdio.h>
 int main(int n, char **said) {
     if (n > 5) { AudioQueueRef q; AudioQueueNewInput(0, 0, 0, 0, 0, 0, &q); return objc_getClass("CNContactStore") != objc_getClass("AVCaptureDevice"); }
-    if (n > 6) { puts("we provide"); puts("a sound"); }
+    if (n > 6) { puts("we provide"); puts("a sound"); puts("MyNSAppleScript"); }
     return 0;
 }
 ''')
@@ -2154,7 +2233,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

@@ -34,7 +34,7 @@ pub fn first_config(s: Start) -> str {
     if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share the app: your domain backwards, then the app's name.\n") }
     out.push("id = ${toml.format_toml_string(s.id)}\n")
     if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
-    if s.icon.is_empty() { out.push("# icon = \"icon.png\"  # square, 1024 by 1024 pixels\n") }
+    if s.icon.is_empty() { out.push("$ICON_HINT\n") }
     else { out.push("icon = ${toml.format_toml_string(s.icon)}\n") }
     if s.square_icon { out.push("# Gives the square picture the rounded shape of other Mac icons.\nmac_icon_shape = true\n") }
     if !s.resources.is_empty() { out.push("# Your code looks for these in the app's Resources folder.\n${resources_line(s.resources)}\n") }
@@ -42,9 +42,12 @@ pub fn first_config(s: Start) -> str {
     out
 }
 
+/// Where the icon goes in settings that have none.
+pub const ICON_HINT: str = "# icon = \"icon.png\"  # square, 1024 by 1024 pixels"
+
 /// The first file that looks like the app's icon and can be one: in the app's folder, then in the
 /// folders above it, up to the workspace's. An `.icns` was made for a Mac, so it comes first.
-priv fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     let places: Vec<str> = ["", "assets/", "icon/", "icons/", "resources/", "brand/", "docs/"]
     let names: Vec<str> = ["AppIcon.icns", "icon.icns", "icon.png", "AppIcon.png", "icon-1024.png"]
     let up = ""

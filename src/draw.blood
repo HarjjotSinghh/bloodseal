@@ -62,24 +62,29 @@ pub fn color_digits(color: str) -> Option<str> {
     .Some(digits)
 }
 
-priv fn is_setting(line: str, key: str) -> bool { line.starts_with(key) && line.contains("=") }
+priv fn is_setting(line: str, key: str) -> bool { line.contains("=") && std.text.splitn(line, "=", 2)[0].trim() == key }
 
 /// The settings in `text` with the drawn icon added: in place of the hint that `init` leaves, or
-/// else below the id.
+/// else below the id. The picture fills its square, so it needs the shape too.
 pub fn with_drawn_icon(text: str) -> str {
     let shaped = false
+    let named = false
     let hinted = false
     for line in text.split("\n") {
         if is_setting(line, "mac_icon_shape") { shaped = true }
-        if is_setting(line, "# icon = ") { hinted = true }
+        if is_setting(line, "icon") { named = true }
+        if line == ICON_HINT { hinted = true }
     }
-    let added = if shaped { "icon = \"$DRAWN_ICON\"" } else { "icon = \"$DRAWN_ICON\"\nmac_icon_shape = true" }
     let done = false
     let lines: Vec<str> = []
     for line in text.split("\n") {
-        if !done && hinted && is_setting(line, "# icon = ") { lines.push(added.clone()); done = true; continue }
-        lines.push(line.clone())
-        if !done && !hinted && is_setting(line, "id") { lines.push(added.clone()); done = true }
+        let here = !done && if named { is_setting(line, "icon") } else if hinted { line == ICON_HINT } else { is_setting(line, "id") }
+        if !here || named || !hinted { lines.push(line.clone()) }
+        if here {
+            if !named { lines.push("icon = \"$DRAWN_ICON\"") }
+            if !shaped { lines.push("mac_icon_shape = true") }
+            done = true
+        }
     }
     join(lines, "\n")
 }
@@ -102,21 +107,35 @@ pub fn draw_icon(p: Project, letters: str, color: str) -> Drawn needs { std.sys.
         let c = load_config(p)?
         name = c.name.clone()
         if !c.icon.is_empty() && c.icon != DRAWN_ICON { fail Problem { message: "$CONFIG_FILE already names the icon ${c.icon}", fix: "to use a drawn one, delete that line and run bloodseal icon again" } }
-        if c.icon.is_empty() {
-            text = with_drawn_icon(read_text(settings)?)
+        let now = read_text(settings)?
+        let then = with_drawn_icon(now)
+        if then != now {
+            text = then
+            if !ask("/bin/test", ["-w", settings.clone()], "")?.ok { fail Problem { message: "you may not write $CONFIG_FILE, which has to name the icon", fix: "chmod u+w $settings" } }
+            // Writing puts a new file in the place it's given, and the settings may be a link to one elsewhere.
+            settings = must("finding $settings", "/bin/realpath", [settings.clone()], "")?.trim().clone()
             // Settings can be written in ways that this can't add to.
             let read = try parse_config(text, p.manifest.version)
-            let fits = if read is .Ok(now) { now.icon == DRAWN_ICON } else { false }
+            let fits = if read is .Ok(changed) { changed.icon == DRAWN_ICON } else { false }
             if !fits { fail Problem { message: "could not add the icon to $CONFIG_FILE", fix: "add icon = \"$DRAWN_ICON\" and mac_icon_shape = true to it, above any [table], and run bloodseal icon again" } }
         }
+    }
+    else {
+        let found = find_icon(p)?
+        if !found.is_empty() && found != DRAWN_ICON { fail Problem { message: "the app already has a picture, $found", fix: "run bloodseal init, which puts it in $CONFIG_FILE" } }
     }
     let digits = if color.is_empty() { color_for(name) } else {
         color_digits(color) ?? fail Problem { message: "$color is not a color bloodseal knows", fix: "write it as six digits, such as --color 2f6fed" }
     }
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "delete it to draw another, or use it as it is" } }
-    let said = must("drawing the icon", "/usr/bin/osascript", ["-l", "JavaScript", "-e", LETTERS, name, letters.clone(), digits, path.clone()], "")?.trim()
+    let said = must("drawing the icon", "/usr/bin/osascript", ["-l", "JavaScript", "-e", LETTERS, "--", name, letters.clone(), digits, path.clone()], "")?.trim()
     if said == "refused" { fail Problem { message: "\"$letters\" can't go on an icon", fix: "use one to three letters or digits" } }
     if !is_there(path)? { fail Problem { message: "could not write $path", fix: "check that you may write in that folder" } }
-    if !text.is_empty() { std.sys.write_text(settings, text) catch { e => fail io_problem("could not write $CONFIG_FILE", e) } }
+    if !text.is_empty() {
+        std.sys.write_text(settings, text) catch { e => {
+            let _: Option<()> = try std.sys.Fs.remove(path)
+            fail io_problem("could not write $CONFIG_FILE", e)
+        } }
+    }
     Drawn { path, letters: said, in_settings: has_settings }
 }

@@ -25,4 +25,9 @@ test "the drawn icon goes into the settings" {
     assert with_drawn_icon(own) == "name = \"A\"\nid = \"b.c\"\n${DRAWN_LINES}\n[permissions]\ncamera = \"x\"\n"
     assert with_drawn_icon("id = \"b.c\"\nmac_icon_shape = false\nname = \"A\"") == "id = \"b.c\"\nicon = \"icon.png\"\nmac_icon_shape = false\nname = \"A\""
     assert with_drawn_icon("name = \"A\"\nid = \"b.c\"").ends_with("mac_icon_shape = true")
+    // Someone's own remark about icons is not init's hint.
+    assert with_drawn_icon("# icon = the old one\nid = \"b.c\"\n") == "# icon = the old one\nid = \"b.c\"\n$DRAWN_LINES"
+    assert with_drawn_icon("id = \"b.c\"\n  icon = \"icon.png\"\nname = \"A\"\n") == "id = \"b.c\"\n  icon = \"icon.png\"\nmac_icon_shape = true\nname = \"A\"\n"
+    let settled = "id = \"b.c\"\nicon = \"icon.png\"\nmac_icon_shape = false\n"
+    assert with_drawn_icon(settled) == settled
 }

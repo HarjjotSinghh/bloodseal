@@ -4,21 +4,29 @@
 /// part of the terminal: it asks for the terminal's permissions and not the app's.
 namespace bloodseal
 
-/// `$1` is the app, `$2` the program in it, and the rest are the app's own arguments. `open` brings
+/// `$1` is the app, `$2` the program in it, `$3` a file for the number of the app's process, and the
+/// rest are the app's own arguments. `open` brings
 /// the output back through two pipes, and stays until the app has quit. It has no way to stop the
 /// app, so on Ctrl-C the script looks for the process that runs this very file and writes to these
 /// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy; with
 /// several, the script says so and leaves them all open. The search is by file, because macOS may
 /// spell the path of a running program differently. After Ctrl-C the script ends with 130.
 priv const LAUNCH: str = r#"
-app="$1"; program="$2"; shift 2
+app="$1"; program="$2"; number="$3"; shift 3
 running() { /usr/sbin/lsof -t -w -a -d txt -- "$program" 2>/dev/null; }
 before=" $(running | /usr/bin/tr '\n' ' ')"
 mine=""
+# The copy that writes to these pipes.
+sure() {
+    for pid in $(running); do
+        case "$(/usr/sbin/lsof -w -a -p "$pid" -d 1,2 -Fn 2>/dev/null)" in *"/${pipes##*/}/"*) echo "$pid"; return ;; esac
+    done
+}
 find_mine() {
+    mine="$(sure)"
+    if [ -n "$mine" ]; then return; fi
     new=""; count=0
     for pid in $(running); do
-        case "$(/usr/sbin/lsof -w -a -p "$pid" -d 1,2 -Fn 2>/dev/null)" in *"/${pipes##*/}/"*) mine="$pid"; return ;; esac
         case "$before" in *" $pid "*) ;; *) new="$pid"; count=$((count + 1)) ;; esac
     done
     if [ $count -eq 1 ]; then mine="$new"; fi
@@ -32,6 +40,15 @@ trap 'stopping=1; stop TERM' INT TERM HUP
 /bin/cat "$pipes/err" >&2 & err=$!
 if [ $# -gt 0 ]; then set -- --args "$@"; fi
 /usr/bin/open -n -W --stdout "$pipes/out" --stderr "$pipes/err" "$app" "$@" 2>"$pipes/open" & opened=$!
+# The number tells this copy's ending from another's. An app that quits at once may be gone too soon.
+(
+    tries=0; found=""
+    while [ -z "$found" ] && [ $tries -lt 20 ] && kill -0 $opened 2>/dev/null; do
+        found="$(sure)"; tries=$((tries + 1))
+        if [ -z "$found" ]; then /bin/sleep 0.02; fi
+    done
+    printf '%s' "$found" >"$number"
+) & finder=$!
 code=0
 while kill -0 $opened 2>/dev/null; do
     if [ $stopping -eq 0 ]; then wait $opened; code=$?; continue; fi
@@ -51,12 +68,15 @@ if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
 if [ $code -ne 0 ] && [ $stopping -eq 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
 # The rest of the output. Something the app started may keep the pipes open long after it: then the
 # readers stay for its output, and the terminal is free again, as after any other command.
+# A reader whose pipe the app never opened gets its end here.
+: <>"$pipes/out" <>"$pipes/err"
 tries=0
 while kill -0 $out 2>/dev/null || kill -0 $err 2>/dev/null; do
     if [ $tries -ge 20 ]; then echo "bloodseal: the app has quit, but something it started is still running" >&2; break; fi
     tries=$((tries + 1))
     /bin/sleep 0.05
 done
+while kill -0 $finder 2>/dev/null; do wait $finder; done
 /bin/rm -r "$pipes"
 if [ $stopping -gt 0 ]; then code=130; fi
 exit $code
@@ -64,13 +84,19 @@ exit $code
 
 /// Opens `app` with `args`, and answers once it has quit. An app that crashed or quit with an error
 /// is a `Problem`, but one that ended because of Ctrl-C isn't.
-pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
-    let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}"]
+pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let number = ask("/usr/bin/mktemp", ["-t", "bloodseal"], "")?.out.trim().clone()
+    let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}", number.clone()]
     for a in args { all.push(a.clone()) }
     let before = before_a_crash(c)?
     let code = show_code("/bin/sh", all, "")?
-    if crash_of(c, before, code == 0)? is .Some(crash) { fail crash }
+    let pid: Option<str> = try std.sys.Fs.read_text(number)
+    std.sys.Fs.remove(number) catch { e => fail io_problem("could not tidy up", e) }
+    let ended = crash_of(c, before, code == 0, (pid ?? "").trim())?
+    if ended.problem is .Some(problem) { fail problem }
     if code != 0 && code != 130 { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
+    // The app's own output is on the other one.
+    if !ended.note.is_empty() { std.sys.Stdio.eprintln("bloodseal: ${ended.note}") }
 }
 
 /// What `bloodseal run` was given: the app's folder, and what comes after `--`, for the app itself.
