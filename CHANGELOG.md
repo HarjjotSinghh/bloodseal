@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- A GitHub Action that installs Blood and bloodseal, builds the `.dmg` and checks it. It can sign with a certificate from your repository's secrets. See [docs/github.md](docs/github.md).
+
 ## 0.2.0
 
 Signing with a certificate, and more of what an app can say about itself.

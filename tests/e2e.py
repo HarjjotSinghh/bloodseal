@@ -516,7 +516,48 @@ def odd_names(root):
     assert (folder / "dist/Löwe & Söhne $HOME.app/Contents/Info.plist").exists()
 
 
-CASES = [compiles_and_runs, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+def github_action(root):
+    """Runs the action's script as GitHub would, in a pretend home folder."""
+    signers(root / "maker", "Apple Development: tiny")
+    folder = project(root)
+    home, temp, outputs = root / "home", root / "temp", root / "outputs"
+    (home / "Library/Preferences").mkdir(parents=True)
+    temp.mkdir()
+    env = {**ENV, "HOME": str(home), "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(outputs), "APP_FOLDER": str(folder),
+           "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": ""}
+    script = Path(SEAL).parent.parent / "scripts/action.sh"
+    app, dmg = folder / "dist/Tiny Tool.app", folder / "dist/tiny-tool-1.2.0-arm64.dmg"
+
+    def works(**more):
+        outputs.write_text("")
+        said = run(script, env={**env, **more})
+        assert "No problems found" in said
+        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\n", outputs.read_text()
+        assert dmg.exists() and Path(f"{dmg}.sha256").exists()
+        return said
+
+    def stops(expect, **more):
+        said = run(script, env={**env, **more}, code=1)
+        assert "::error" in said and expect in said, said
+        assert not list(temp.iterdir()), "it left something behind"
+    works()
+    assert "adhoc" in signature(app)
+    certificate = subprocess.run(["/usr/bin/base64", "-i", root / "maker/certificate.p12"], capture_output=True, text=True, check=True).stdout
+    keychains = run("/usr/bin/security", "list-keychains", "-d", "user", env=env)
+    said = works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test")
+    assert "Authority=Apple Development: tiny" in signature(app)
+    assert certificate.strip() not in said
+    assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
+    assert not list(temp.iterdir()), "it left something behind"
+    works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test", SIGN="-")
+    assert "adhoc" in signature(app)
+    stops("certificate-password", CERTIFICATE=certificate, CERTIFICATE_PASSWORD="wrong")
+    stops("not base64", CERTIFICATE="!")
+    stops("no package.blood", APP_FOLDER=str(root))
+    assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
+
+
+CASES = [compiles_and_runs, github_action, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 

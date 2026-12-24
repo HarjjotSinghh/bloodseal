@@ -8,7 +8,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,3 +39,25 @@ jobs:
           open "$RUNNER_TEMP/signed/Lamp.app"
           sleep 5
           pgrep -f "$RUNNER_TEMP/signed/Lamp.app/Contents/MacOS/lamp"
+      - name: Make the certificate for the action
+        id: certificate
+        run: |
+          scripts/test-certificate.sh "$RUNNER_TEMP/maker" "Apple Development: bloodseal action"
+          echo "p12=$(base64 -i "$RUNNER_TEMP/maker/certificate.p12")" >> "$GITHUB_OUTPUT"
+          rm -rf example/dist
+      # Installs Blood by itself, because .tools is not on the PATH.
+      - name: Package the example with the action
+        id: action
+        uses: ./
+        with:
+          folder: example
+          certificate: ${{ steps.certificate.outputs.p12 }}
+          certificate-password: test
+      - name: Check what the action made
+        env:
+          DMG: ${{ steps.action.outputs.dmg }}
+          CHECKSUM: ${{ steps.action.outputs.checksum }}
+          APP: ${{ steps.action.outputs.app }}
+        run: |
+          (cd "$(dirname "$DMG")" && shasum -a 256 -c "$CHECKSUM")
+          codesign -d -vv "$APP" 2>&1 | grep "Authority=Apple Development: bloodseal action"

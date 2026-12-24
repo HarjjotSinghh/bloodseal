@@ -58,6 +58,17 @@ note     not built yet
 
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program you already compiled, pass `--binary path/to/program`.
 
+## On GitHub
+
+This repository is also a GitHub Action, so you can make the `.dmg` for a release without your own Mac:
+
+```yaml
+- id: seal
+  uses: HarjjotSinghh/bloodseal@v0.3.0
+```
+
+[docs/github.md](docs/github.md) has a complete workflow that makes a release from a tag, and shows how to sign there.
+
 ## Signing
 
 By default the signature is ad hoc: the app runs, but the signature names nobody, and macOS forgets the permissions people gave the app each time you build a new version.

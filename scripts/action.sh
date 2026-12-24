@@ -1,0 +1,83 @@
+#!/bin/bash
+# What the GitHub Action does: gets bloodseal and Blood, packs the app, and checks the result.
+# It takes its settings from the environment; action.yml describes them.
+set -euo pipefail
+
+stop() { echo "::error title=bloodseal::$1"; exit 1; }
+
+here="$(cd "$(dirname "$0")/.." && pwd -P)"
+[ "$(uname -sm)" = "Darwin arm64" ] || stop "this needs an Apple silicon Mac; set runs-on: macos-15"
+[ -f "$APP_FOLDER/package.blood" ] || stop "there is no package.blood in the folder $APP_FOLDER"
+work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bloodseal.XXXXXX")"
+keychain=""
+before=()
+
+clean_up() {
+    if [ -n "$keychain" ]; then
+        security list-keychains -d user -s ${before[@]+"${before[@]}"} || true
+        security delete-keychain "$keychain" || true
+    fi
+    rm -rf "$work"
+}
+trap clean_up EXIT
+
+# usage: fetch URL FILE SHA256
+fetch() {
+    curl -fsSL --retry 5 --retry-connrefused -o "$2" "$1" || stop "could not download $1"
+    [ "$(shasum -a 256 "$2" | cut -d ' ' -f 1)" = "$3" ] || stop "$1 does not match its checksum"
+}
+
+# bloodseal: the release this copy of the action belongs to. Its own tests build one first.
+seal="$here/out/bloodseal"
+if [ ! -x "$seal" ]; then
+    version="$(sed -nE 's/^ *version: "([^"]+)".*/\1/p' "$here/package.blood")"
+    from="https://github.com/HarjjotSinghh/bloodseal/releases/download/v$version/bloodseal-macos-arm64.tar.gz"
+    sum="$(curl -fsSL --retry 5 --retry-connrefused "$from.sha256" | cut -d ' ' -f 1)" || stop "bloodseal $version has no release; use a version tag, such as bloodseal@v0.3.0"
+    fetch "$from" "$work/bloodseal.tar.gz" "$sum"
+    tar -xzf "$work/bloodseal.tar.gz" -C "$work"
+    seal="$work/bloodseal"
+fi
+
+# Blood: what an earlier step installed, or the release the app asks for.
+if [ -z "${BLOOD:-}" ]; then
+    if [ -z "$BLOOD_VERSION" ] && command -v blood >/dev/null; then
+        BLOOD="$(command -v blood)"
+    else
+        version="${BLOOD_VERSION:-$(sed -nE 's/^ *toolchain: "([^"]+)".*/\1/p' "$APP_FOLDER/package.blood")}"
+        version="${version#v}"
+        [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || stop "package.blood names no Blood release; set the input called blood, such as blood: 0.0.22"
+        archive="blood-$version-macos-arm64.tar.gz"
+        from="https://github.com/anomalyco/blood/releases/download/v$version"
+        sum="$(curl -fsSL --retry 5 --retry-connrefused "$from/SHA256SUMS.txt" | awk -v f="$archive" '$2 == f || $2 == "*" f {print $1}')" || stop "could not find Blood $version"
+        fetch "$from/$archive" "$work/blood.tar.gz" "$sum"
+        mkdir "$work/blood"
+        tar -xzf "$work/blood.tar.gz" -C "$work/blood"
+        BLOOD="$work/blood/blood"
+    fi
+fi
+export BLOOD
+
+# The certificate goes into a keychain of its own, which is gone again when this ends.
+if [ -n "$CERTIFICATE" ]; then
+    base64 -D <<<"$CERTIFICATE" >"$work/certificate.p12" || stop "the certificate is not base64; make it with: base64 -i certificate.p12"
+    while IFS= read -r line; do before+=("$line"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
+    keychain="$work/signing.keychain-db"
+    password="$(uuidgen)"
+    security create-keychain -p "$password" "$keychain"
+    security set-keychain-settings "$keychain"
+    security unlock-keychain -p "$password" "$keychain"
+    security import "$work/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null || stop "could not open the certificate; check certificate-password"
+    rm "$work/certificate.p12"
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+    security list-keychains -d user -s "$keychain" ${before[@]+"${before[@]}"}
+    found="$(security find-identity -p codesigning "$keychain" | sed -nE 's/^ +[0-9]+\) ([0-9A-F]{40}) .*/\1/p' | sort -u)"
+    [ -n "$found" ] || stop "the .p12 file has no certificate for signing code together with its private key"
+    if [ -z "$SIGN" ] && [ "$(wc -l <<<"$found")" -eq 1 ]; then SIGN="$found"; fi
+fi
+unset CERTIFICATE CERTIFICATE_PASSWORD
+
+"$seal" dmg ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
+"$seal" doctor "$APP_FOLDER"
+for name in app:Built dmg:Packed checksum:"Checksum in"; do
+    echo "${name%%:*}=$(sed -n "s/^${name#*:} //p" "$work/said")" >>"${GITHUB_OUTPUT:-/dev/stdout}"
+done
