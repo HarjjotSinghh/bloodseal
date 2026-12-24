@@ -30,15 +30,23 @@ pub fn version_in(said: str) -> str {
     ""
 }
 
+/// Why Apple's developer tools can't be used, or `.None` when they can. Without them, several
+/// programs in /usr/bin are stand-ins that only offer to install them.
+pub fn tools_fault() -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    let developer = ask("/usr/bin/xcode-select", ["-p"], "")?
+    if !developer.ok { return .Some(Problem { message: "Apple's command line tools are not installed", fix: "run xcode-select --install" }) }
+    // The folder may be one that was deleted since, or that DEVELOPER_DIR gets wrong.
+    if !ask("/usr/bin/xcrun", ["--find", "lipo"], "")?.ok { return .Some(Problem { message: "Apple's command line tools don't work in ${developer.out.trim()}", fix: "check DEVELOPER_DIR if you set it, or run sudo xcode-select --reset" }) }
+    .None
+}
+
 priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let missing: Vec<str> = []
     let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "otool", "plutil", "security", "shasum", "sips", "vtool", "xattr"]
     for t in tools {
         if !is_there("/usr/bin/$t")? { missing.push(t.clone()) }
     }
-    // Without Apple's developer tools, several of these are stand-ins that only offer to install them.
-    let developer = ask("/usr/bin/xcode-select", ["-p"], "")?
-    if !developer.ok { bad(mut all, "Apple's command line tools are not installed", "run xcode-select --install") }
+    if tools_fault()? is .Some(fault) { bad(mut all, fault.message, fault.fix) }
     else if missing.is_empty() { good(mut all, "the Mac tools are here") }
     else { bad(mut all, "missing Mac tools: ${join(missing, ", ")}", "run xcode-select --install") }
 }

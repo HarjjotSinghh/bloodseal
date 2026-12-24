@@ -641,6 +641,15 @@ def no_compiler(root):
     assert not leftovers(folder / "dist")
 
 
+def broken_tools(root):
+    """Developer tools that are gone are the thing to fix, not the program."""
+    folder = project(root)
+    env = {**ENV, "DEVELOPER_DIR": str(root / "gone")}
+    for args, code in [(("build", "--binary", ready_program()), 1), (("doctor",), 1)]:
+        said = run(SEAL, *args, folder, code=code, env=env)
+        assert "command line tools don't work" in said and "is not a Mac program" not in said, said
+
+
 def not_a_program(root):
     folder = project(root)
     (root / "script").write_text("#!/bin/sh\necho hi\n")
@@ -857,7 +866,7 @@ def github_action(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
-         outside_library, first_run, no_compiler, not_a_program, odd_names]
+         outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

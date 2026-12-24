@@ -230,7 +230,10 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     if options.binary.is_empty() { compile(p, c, program)? }
     else { let _ = std.sys.Fs.copy_file(options.binary, program) catch { e => fail io_problem("could not copy the program", e) } }
     let kind = ask("/usr/bin/lipo", ["-archs", program.clone()], "")?
-    if !kind.ok { fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" } }
+    if !kind.ok {
+        if tools_fault()? is .Some(fault) { fail fault }
+        fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
+    }
 
     let plist = "$bundle/Contents/Info.plist"
     std.sys.write_text(plist, info_plist(c, !c.icon.is_empty(), from)) catch { e => fail io_problem("could not write Info.plist", e) }
