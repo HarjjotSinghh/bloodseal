@@ -131,7 +131,7 @@ bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that do
 
 ## What it won't do
 
-- Upload your app. The only network request is for a timestamp from Apple when you sign with a Developer ID, which sends a fingerprint of the signature. The Blood compiler may download your app's packages when it builds.
+- Upload your app. The only network request is for a timestamp from Apple when you sign with a Developer ID, which sends a fingerprint of the signature. When it builds, the Blood compiler may download your app's packages, and Git the licenses of those packages.
 - Replace an app with another id, or a `.dmg` or `.zip` it didn't make for your app.
 - Leave you without an app when a build or an install fails or is stopped. The last good one stays until the new one takes its place.
 - Pack or install an app whose signature is broken, or that was built before its settings, icon or resources last changed.
