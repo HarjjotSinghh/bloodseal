@@ -10,6 +10,8 @@ namespace bloodseal
 priv const BESIDE: str = r#"
 notes="$1"; shift
 trap '' INT HUP
+# With its errors closed, as after 2>&-, the shell below would end at once, and the last line would wait forever.
+(: >&2) || exec 2>/dev/null
 (
     # The script gets this output. This shell's own words about an ended process go nowhere.
     exec 3>&2 2>/dev/null

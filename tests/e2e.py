@@ -3294,6 +3294,13 @@ int main(int n, char **said) {
         # After a moment, bloodseal follows the process itself.
         said = run(SEAL, "run", "--no-build", folder, "--", "late", code=1)
         assert f"{name} quit with exit code 4" in said and "crash" not in said, said
+        # The same with nowhere to say it.
+        quiet = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 2>&-', "sh", SEAL, "run", "--no-build", folder, "--", "late"], stdout=subprocess.PIPE, start_new_session=True)
+        try:
+            assert (quiet.communicate(timeout=30)[0], quiet.returncode) == (b"it opened\n", 1)
+        finally:
+            if quiet.returncode is None:
+                os.killpg(quiet.pid, signal.SIGKILL)
         # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
         for how in ["", "helper"]:
             said = run(SEAL, "run", "--no-build", folder, "--", how)
