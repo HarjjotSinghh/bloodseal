@@ -78,12 +78,18 @@ pub fn is_reserved(s: str) -> bool {
     small.starts_with("public.") || small.starts_with("com.apple.") || small.starts_with("dyn.")
 }
 
-/// Stops when two blocks declare the same type, or `[info]` declares types as well.
+/// Stops when two blocks declare the same type or types for the same files, or `[info]` declares types as well.
 pub fn check_documents(c: Config) fails { Problem } {
     let names: std.Set<str> = std.Set.new<str>()
+    let taken: Vec<str> = []
     for d in c.documents {
         if d.own_type.is_empty() { continue }
         if !names.insert(in_lowercase(d.own_type)) { fail Problem { message: "$CONFIG_FILE: two documents have the own_type ${d.own_type}", fix: "put all its extensions in one block, or give each a name of its own" } }
+        let extensions = [in_lowercase(x) for x in d.extensions]
+        for x in extensions {
+            if taken.contains(x) { fail Problem { message: "$CONFIG_FILE: two documents have an own_type for .$x files", fix: "keep $x in one of them; macOS would go by the first alone" } }
+        }
+        for x in extensions { taken.push(x.clone()) }
         if has_key(c.info, "UTExportedTypeDeclarations") { fail Problem { message: "$CONFIG_FILE: own_type and UTExportedTypeDeclarations under [info] both declare types", fix: "keep one of the two" } }
     }
 }

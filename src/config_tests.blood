@@ -192,6 +192,7 @@ test "mistakes in an app's own types are named" {
     assert refusal("${scene}own_type = \"com.you.a\"\ntypes = [\"public.json\"]").contains("both types and own_type")
     assert refusal("$SMALL[[documents]]\nname = \"A\"\nown_type = \"com.you.a\"\ntypes = []").contains("fits no files")
     assert refusal("${scene}own_type = \"com.you.a\"\n[[documents]]\nname = \"B\"\nextensions = [\"b\"]\nown_type = \"com.you.A\"").contains("two documents")
+    assert refusal("${scene}own_type = \"com.you.a\"\n[[documents]]\nname = \"B\"\nextensions = [\"b\", \"A\"]\nown_type = \"com.you.b\"").contains("an own_type for .a files")
     assert refusal("${scene}own_type = \"com.you.a\"\n[info]\nUTExportedTypeDeclarations = []").contains("both declare types")
     assert refusal("${scene}icon = \"/a.png\"").contains("path from the app's folder")
 }
