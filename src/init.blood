@@ -23,6 +23,8 @@ pub struct Start {
     square_icon: bool = false,
     /// Written only when `package.blood` has no version to follow.
     version: str,
+    /// What the app's code looks for in its Resources folder.
+    resources: Vec<str> = [],
 }
 
 pub fn first_config(s: Start) -> str {
@@ -35,6 +37,7 @@ pub fn first_config(s: Start) -> str {
     if s.icon.is_empty() { out.push("# icon = \"icon.png\"  # square, 1024 by 1024 pixels\n") }
     else { out.push("icon = ${toml.format_toml_string(s.icon)}\n") }
     if s.square_icon { out.push("# Gives the square picture the rounded shape of other Mac icons.\nmac_icon_shape = true\n") }
+    if !s.resources.is_empty() { out.push("# Your code looks for these in the app's Resources folder.\n${resources_line(s.resources)}\n") }
     out.push("min_macos = \"$DEFAULT_MIN_MACOS\"\n")
     out
 }
@@ -100,6 +103,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str need
         id: if id.is_empty() { "${if owned.is_empty() { PLACEHOLDER_ID } else { owned }}${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,
         icon: picture,
+        resources: left_out(p, wanted(p)?, [])?,
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
         name: called,
     }

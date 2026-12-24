@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- `bloodseal init` reads which files your code looks for in the app's `Resources` folder, such as `"../Resources/fonts"`, finds them in your project and writes the `resources` line. Without that line, such an app is built but can't find its fonts, and may close as soon as it opens.
+- `bloodseal doctor` and every build say when the code looks for a file that the settings leave out.
+
 ## 0.9.0
 
 - `command = "lamp"` lets people start your app from the terminal. `bloodseal install` and the Homebrew cask link the command for them. It starts the program in a way that keeps its id and resources, which a plain link to the program loses. See [docs/config.md](docs/config.md#terminal-command).

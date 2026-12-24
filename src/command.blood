@@ -5,13 +5,16 @@ namespace bloodseal
 /// Where the script is in the app.
 pub const COMMANDS: str = "Contents/Resources/bin"
 
+/// Words that shells keep for themselves, so typing one never starts a program.
+const SHELL_WORDS: str = " alias bg break builtin case cd command continue coproc declare disown do done echo elif else end esac eval exec exit export false fc fg fi for foreach function getopts hash if in jobs kill let local logout noglob popd print printf pushd pwd read readonly rehash repeat return select set setopt shift source suspend test then time times trap true type typeset ulimit umask unalias unset until wait whence where which while "
+
 /// Whether `s` is easy to type and safe as a file name.
 pub fn is_command(s: str) -> bool {
     for i in 0..s.len() {
         let b = std.text.byte(s, i)
         if !(is_letter_or_digit(b) || i > 0 && (b == 43 || b == 45 || b == 46 || b == 95)) { return false }
     }
-    !s.is_empty() && s.len() <= 64
+    !s.is_empty() && s.len() <= 64 && !SHELL_WORDS.contains(" $s ")
 }
 
 /// The script. macOS takes a program that was started through a link for one outside any app, without
@@ -20,7 +23,7 @@ pub fn command_script(c: Config) -> str {
     let lines: Vec<str> = [
         "#!/bin/sh",
         "# Starts the app from the terminal. A link to this file works too.",
-        "me=\"$$0\"",
+        "case \"$$0\" in */*) me=\"$$0\" ;; *) me=\"./$$0\" ;; esac",
         "while [ -L \"$$me\" ]; do",
         "    to=\"$$(/usr/bin/readlink \"$$me\")\"",
         "    case \"$$to\" in",
@@ -28,7 +31,7 @@ pub fn command_script(c: Config) -> str {
         "        *) me=\"$${me%/*}/$$to\" ;;",
         "    esac",
         "done",
-        "here=\"$$(cd \"$${me%/*}/../../MacOS\" && pwd -P)\" || exit 1",
+        "here=\"$$(CDPATH= cd -P -- \"$${me%/*}/../../MacOS\" && pwd -P)\" || exit 1",
         "exec \"$$here/${program_name(c)}\" \"$$@\"",
         "",
     ]
@@ -48,27 +51,83 @@ pub fn add_command(bundle: str, c: Config) needs { std.sys.Fs, std.sys.Process }
 /// `s` as one word for the shell.
 pub fn shell_word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
 
+/// Folders people keep commands in. The others on the PATH belong to macOS or to other tools.
+priv fn command_folders() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.starts_with("/") { ["/usr/local/bin", "$home/.local/bin", "$home/bin"] } else { ["/usr/local/bin"] }
+}
+
+priv fn is_writable(folder: str) -> bool needs { std.sys.Process } fails { Problem } {
+    ask("/bin/test", ["-d", folder.clone(), "-a", "-w", folder.clone()], "")?.ok
+}
+
+/// Where the link `path` leads, or "" when it isn't one.
+priv fn end_of_link(path: str) -> str needs { std.sys.Process } fails { Problem } {
+    let end = ask("/usr/bin/readlink", [path.clone()], "")?.out.trim()
+    if end.is_empty() || end.starts_with("/") { end } else { std.path.normalize("${folder_of(path)}/$end") }
+}
+
+/// The app whose command is at `script`, when it is this one, another copy of it or an earlier
+/// version. One that is gone is known by its name.
+priv fn our_app(c: Config, script: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let app = script.strip_suffix("/$COMMANDS/${c.command}") ?? ""
+    if app.is_empty() { return "" }
+    let ours = if is_there(app)? { (bundle_id(app)? ?? "") == c.id } else { app.ends_with("/${c.name}.app") }
+    if ours { app } else { "" }
+}
+
 /// Makes the command of the app at `app` work in the terminal, when there is a folder for that which
 /// needs no password. Gives what to tell the person.
 pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let script = "$app/$COMMANDS/${c.command}"
-    let ours = "/${c.name}.app/$COMMANDS/${c.command}"
-    let home = std.sys.Env.var("HOME") ?? ""
-    // Folders people keep commands in. The others on the PATH belong to macOS or to other tools.
-    let places: Vec<str> = ["/usr/local/bin"]
-    if home.starts_with("/") { places.push("$home/.local/bin"); places.push("$home/bin") }
+    let places = command_folders()
     let best = ""
+    // The terminal takes the first command of that name on the PATH, so that one decides.
     for entry in (std.sys.Env.var("PATH") ?? "").split(":") {
         if !entry.starts_with("/") { continue }
         let folder = std.path.normalize(entry)
         let link = "$folder/${c.command}"
-        let leads = ask("/usr/bin/readlink", [link.clone()], "")?.out.trim()
-        if !leads.ends_with(ours) && (!leads.is_empty() || is_there(link)?) {
-            return "note: $link is another command, so typing ${c.command} won't start the app"
+        let end = end_of_link(link)?
+        if end.is_empty() && !is_there(link)? {
+            if best.is_empty() && places.contains(folder) && is_writable(folder)? { best = folder }
+            continue
         }
-        if best.is_empty() && places.contains(folder) && ask("/bin/test", ["-d", folder.clone(), "-a", "-w", folder.clone()], "")?.ok { best = folder.clone() }
+        if end == script { return "Type ${c.command} in the terminal to start it (linked in $folder)" }
+        let other = our_app(c, end)?
+        if other.is_empty() { return "note: $link is another command, so typing ${c.command} won't start the app" }
+        if !places.contains(folder) { return "note: typing ${c.command} starts $other, where $link leads" }
+        // An old link further down does no harm once there is a new one before it.
+        if best.is_empty() {
+            if !is_writable(folder)? { return "To start it by typing ${c.command}, run: sudo ln -sfh ${shell_word(script)} ${shell_word(link)}" }
+            best = folder
+        }
+        break
     }
-    if best.is_empty() { return "To start it by typing ${c.command}, run: sudo mkdir -p /usr/local/bin && sudo ln -sfh ${shell_word(script)} /usr/local/bin/${c.command}" }
+    if best.is_empty() {
+        let link = "/usr/local/bin/${c.command}"
+        let end = end_of_link(link)?
+        if end == script { return "To start it by typing ${c.command}, add /usr/local/bin to your PATH" }
+        let old = !our_app(c, end)?.is_empty()
+        if !old && (!end.is_empty() || is_there(link)?) { return "note: $link is another command, so typing ${c.command} won't start the app" }
+        return "To start it by typing ${c.command}, run: sudo mkdir -p /usr/local/bin && sudo ln ${if old { "-sfh" } else { "-s" }} ${shell_word(script)} $link"
+    }
     let _ = must("linking the command", "/bin/ln", ["-sfh", script, "$best/${c.command}"], "")?
     "Type ${c.command} in the terminal to start it (linked in $best)"
+}
+
+/// Takes away the links to commands that an earlier version of the app at `app` had and this one
+/// doesn't. Gives what to tell the person.
+pub fn drop_old_links(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let pattern = "$app/$COMMANDS/"
+    for special in ["\\", "*", "?", "[", "]"] { pattern = pattern.replace(special, "\\$special") }
+    let args = command_folders()
+    for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*"] { args.push(a.clone()) }
+    let said: Vec<str> = []
+    // It complains about folders that aren't there, which is fine.
+    for link in ask("/usr/bin/find", args, "")?.out.split("\n") {
+        if link.is_empty() || is_there(end_of_link(link)?)? { continue }
+        if (try std.sys.Fs.remove(link)) is .Ok(_) { said.push("Took away $link: the app no longer has that command") }
+        else { said.push("note: $link leads to a command the app no longer has") }
+    }
+    said
 }

@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.9.0"
+pub const VERSION: str = "0.10.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -72,11 +72,15 @@ pub enum Cli {
     },
 }
 
-priv fn tell_built(b: Built, c: Config, by: Signer) needs { std.sys.Stdio } {
+priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     say("Built ${b.app}")
     if !by.is_ad_hoc() { say("Signed by ${by.name}") }
     if outside_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
     if minimum_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
+    if wanted_fault(p, c)? is .Some(fault) {
+        say("note: ${fault.message}")
+        say("  fix: ${fault.fix}")
+    }
 }
 
 /// The words after the first `--` on the command line.
@@ -112,7 +116,7 @@ priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let c = load_config(p)?
     let signer = find_signer(m.sign, c)?
     let app = "${out_folder(p, "")?}/${c.name}.app"
-    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, c, signer) }
+    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, p, c, signer)? }
     Made { project: p, config: c, signer, app }
 }
 
@@ -135,14 +139,14 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let p = open_project(folder ?? ".")?
             let path = write_first_config(p, name, id, icon)?
             say("Wrote $path")
-            say("Next: check the name, id and icon in it, then run bloodseal build")
+            say("Next: check the name, id, icon and resources in it, then run bloodseal build")
             0
         }
         .Build { out, binary, sign, folder } => {
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             let signer = find_signer(sign, c)?
-            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, c, signer)
+            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, p, c, signer)?
             0
         }
         .Run { binary, sign, no_build, words } => {
@@ -156,7 +160,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             }
             else {
                 let signer = find_signer(sign, c)?
-                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, c, signer)
+                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, p, c, signer)?
             }
             launch(app, c, asked.args)?
             0
@@ -171,6 +175,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
             let done = install_app(made.project, made.config, made.app, to, made.signer)?
             say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })
+            for line in drop_old_links(done.app)? { say(line) }
             if !made.config.command.is_empty() { say(link_command(made.config, done.app)?) }
             0
         }
