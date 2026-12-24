@@ -2749,6 +2749,9 @@ def github_action(root):
     stops("not base64", CERTIFICATE="!")
     stops("no package.blood", APP_FOLDER=str(root))
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
+    # GitHub refuses a text this long.
+    (folder / "CHANGELOG.md").write_text("## 1.2.0\n\n" + "é" * 100001 + "\n")
+    assert "::warning" in works()
     (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
     works(changes="- Costs $HOME and `nothing`.\n")
 
@@ -2840,6 +2843,21 @@ def changelog(root):
     own.write_text("# News\n\nWe fixed things.\n")
     run(SEAL, "notes", folder, code=1)
     assert note not in run(SEAL, "doctor", folder), "a file without versions is no fault"
+    own.unlink()
+    own.symlink_to("nowhere.md")
+    assert run(SEAL, "notes", folder) == "### Added\n\n- More.\n", "a link to nowhere doesn't hide the shared file"
+    own.unlink()
+    own.symlink_to("/dev/zero")
+    assert "could not read" in run(SEAL, "notes", folder, code=1)
+    assert "could not read" in run(SEAL, "doctor", folder)
+    own.unlink()
+    os.mkfifo(own)
+    assert "could not read" in run(SEAL, "notes", folder, code=1)
+    own.unlink()
+    # The top of a workspace counts as well.
+    (top / ".git").rmdir()
+    (top / "workspace.blood").write_text('Workspace {\n    members: ["apps/*"]\n}\n')
+    assert run(SEAL, "notes", folder) == "### Added\n\n- More.\n"
     own.write_bytes(b"## 1.2.0\n\n- Caf\xe9.\n")
     assert "not UTF-8" in run(SEAL, "notes", folder, code=1)
     assert "not UTF-8" in run(SEAL, "doctor", folder), "an unreadable changelog doesn't stop a release"
@@ -3102,7 +3120,7 @@ def tool_on_github(root):
     seal, release = json.loads(run(*to_json, path))["jobs"]["mac"]["steps"][1:]
     assert seal["with"] == {"folder": "tiny app"}
     used = {k: v.split(".outputs.")[1].split(" ")[0] for k, v in release["env"].items() if "steps.seal" in v}
-    assert used == {"VERSION": "version", "ARCHIVE": "archive", "CHECKSUM": "checksum", "FORMULA": "formula"}
+    assert used == {"VERSION": "version", "ARCHIVE": "archive", "CHECKSUM": "checksum", "FORMULA": "formula", "CHANGES": "changes"}
     assert set(used.values()) <= set(json.loads(run(*to_json, here / "action.yml"))["outputs"])
     (root / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
     (root / "gh").chmod(0o755)
