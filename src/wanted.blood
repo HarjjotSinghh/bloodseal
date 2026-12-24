@@ -11,34 +11,70 @@ pub struct Wanted {
 
 /// Adds what the source file `text` looks for.
 pub fn read_wanted(mut all: Wanted, text: str) {
-    for line in text.split("\n") {
-        if line.trim().starts_with("//") { continue }
-        if line.contains("/Resources\"") { all.others = true }
+    for whole in text.split("\n") {
+        let line = without_comment(whole)
+        if (try line.split_once("/Resources\"")) is .Ok(cut) { if in_the_app(cut.before) { all.others = true } }
+        let before = ""
         let first = true
-        for part in line.split("/Resources/") {
-            if first { first = false; continue }
-            let end: u64 = 0
-            while end < part.len() && is_plain(std.text.byte(part, end)) { end = end + 1 }
-            let stop = if end < part.len() { std.text.byte(part, end) } else { 0 }
-            // Only a name that ends where the text or a folder does is a whole one.
-            if end == 0 || !(stop == 34 || stop == 47) { all.others = true; continue }
-            let name = part[0..end].clone()
-            // The app's own icon is always there.
-            if in_lowercase(name) != "appicon.icns" && !all.names.contains(name) { all.names.push(name) }
+        for part in line.split("Resources/") {
+            let ours = !first && in_the_app(before) && (before.ends_with("/") || before.ends_with("\""))
+            if !first { before.push("Resources/") }
+            first = false
+            before.push(part)
+            if ours { read_name(mut all, part) }
         }
     }
+}
+
+/// Adds the name that `text`, which follows `Resources/`, starts with.
+priv fn read_name(mut all: Wanted, text: str) {
+    let start: u64 = 0
+    while text[start..text.len()].starts_with("./") { start = start + 2 }
+    let end = start
+    while end < text.len() && is_plain(std.text.byte(text, end)) { end = end + 1 }
+    let stop = if end < text.len() { std.text.byte(text, end) } else { 0 }
+    // Only a name that ends where the text or a folder does is a whole one.
+    if end == start || !(stop == 34 || stop == 47) { all.others = true; return }
+    let name = text[start..end].clone()
+    // `Resources/..` leads out again, and the app's own icon is always there.
+    if name == "." || name == ".." || in_lowercase(name) == "appicon.icns" || all.names.contains(name) { return }
+    all.names.push(name)
+}
+
+/// The line up to a comment. Two slashes in a text, as in an address, don't start one.
+priv fn without_comment(line: str) -> str {
+    let quotes: u64 = 0
+    let last: u8 = 0
+    for i in 0..line.len() {
+        let b = std.text.byte(line, i)
+        if b == 34 && last != 92 { quotes = quotes + 1 }
+        last = b
+        if b == 47 && quotes % 2 == 0 && line[i..line.len()].starts_with("//") { return line[0..i].clone() }
+    }
+    line.clone()
+}
+
+/// Whether a path in the code can lead into the app, by what comes `before` its `Resources`. A
+/// framework has a folder of that name too, and so does a path to somewhere else on the Mac.
+priv fn in_the_app(before: str) -> bool {
+    let start = before
+    for part in before.split("\"") { start = part }
+    if start.contains(".framework/") { return false }
+    !start.starts_with("/") || start == "/" || start.starts_with("/..") || start.starts_with("/Contents")
 }
 
 priv fn is_plain(b: u8) -> bool { is_letter_or_digit(b) || b == 32 || b == 43 || b == 45 || b == 46 || b == 95 }
 
 /// What the app's own code looks for. The code of a package inside its folder isn't the app's, and
 /// tests don't run in an app.
-pub fn wanted(p: Project) -> Wanted needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn wanted(p: Project) -> Wanted needs { std.sys.Fs, std.sys.Process } {
     let args: Vec<str> = [p.folder.clone(), "-mindepth", "1", "-type", "d", "(", "-name", ".*", "-o", "-name", "dist", "-o", "-name", "out", "-o", "-name", "node_modules", ")", "-prune", "-o", "-type", "f", "-name", "*.blood", "!", "-name", "*_tests.blood", "-print"]
     let files: Vec<str> = []
     let others: Vec<str> = []
-    // A folder that can't be opened is no reason to stop, so whatever `find` could list counts.
-    for path in ask("/usr/bin/find", args, "")?.out.split("\n") {
+    // This is only advice. A folder that can't be opened is no reason to stop, so whatever `find`
+    // could list counts.
+    let looked = ask("/usr/bin/find", args, "") catch { Problem { .. } => return Wanted { names: [] } }
+    for path in looked.out.split("\n") {
         if path.is_empty() { continue }
         let folder = path.strip_suffix("/package.blood") ?? ""
         if folder.is_empty() { files.push(path.clone()) } else if folder != p.folder { others.push("$folder/") }
@@ -57,12 +93,13 @@ pub fn wanted(p: Project) -> Wanted needs { std.sys.Fs, std.sys.Process } fails 
 
 /// Where `name` is in the app's folder or the ones above it, up to the workspace's, as a path for
 /// the settings. "" when it is in none of the places where apps keep such things.
-priv fn resource_called(p: Project, name: str) -> str needs { std.sys.Fs } fails { Problem } {
+priv fn resource_called(p: Project, name: str) -> str needs { std.sys.Fs } {
     let up = ""
     for _ in 0..32 {
         for place in ["", "assets/", "resources/", "Resources/"] {
             let path = "$up$place$name"
-            if is_there("${p.folder}/$path")? && (try own_file(p, path, path)) is .Ok(_) { return path }
+            // One that holds the folder apps are built in can't go into the app.
+            if (try own_file(p, path, path)) is .Ok(real) { if !"${p.folder}/dist/".starts_with("$real/") { return path } }
         }
         if std.path.normalize("${p.folder}/$up") == p.top { break }
         up.push("../")
@@ -70,15 +107,25 @@ priv fn resource_called(p: Project, name: str) -> str needs { std.sys.Fs } fails
     ""
 }
 
+/// What the code looks for and the settings leave out.
+pub struct LeftOut {
+    /// The ones the project has, as paths for the settings.
+    here: Vec<str>,
+    /// The names of the others.
+    gone: Vec<str>,
+}
+
 /// The files and folders that the code looks for and `have`, the resources in the settings, leaves out.
-pub fn left_out(p: Project, all: Wanted, have: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+pub fn left_out(p: Project, all: Wanted, have: Vec<str>) -> LeftOut needs { std.sys.Fs } {
     let there: Vec<str> = []
     for r in have { there.push(in_lowercase(std.path.file_name(std.path.normalize("${p.folder}/$r")) ?? "")) }
-    let missing: Vec<str> = []
+    let missing = LeftOut { here: [], gone: [] }
     for name in all.names {
+        // Capitals don't tell two files in an app apart.
         if there.contains(in_lowercase(name)) { continue }
-        let path = resource_called(p, name)?
-        if !path.is_empty() { missing.push(path) }
+        there.push(in_lowercase(name))
+        let path = resource_called(p, name)
+        if path.is_empty() { missing.gone.push(name.clone()) } else { missing.here.push(path) }
     }
     missing
 }
@@ -86,15 +133,19 @@ pub fn left_out(p: Project, all: Wanted, have: Vec<str>) -> Vec<str> needs { std
 /// Resources as the settings have them: `resources = ["assets/fonts"]`.
 pub fn resources_line(paths: Vec<str>) -> str { "resources = [${join([toml.format_toml_string(path) for path in paths], ", ")}]" }
 
-/// What to say about files the code looks for that won't be in the app.
-pub fn wanted_fault(p: Project, c: Config) -> Option<Problem> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let all = wanted(p)?
-    let missing = left_out(p, all, c.resources)?
-    if !missing.is_empty() {
+/// What to say about files the code looks for that won't be in the app. It is only advice, so
+/// nothing that goes wrong here stops a build.
+pub fn wanted_fault(p: Project, c: Config) -> Option<Problem> needs { std.sys.Fs, std.sys.Process } {
+    let all = wanted(p)
+    let missing = left_out(p, all, c.resources)
+    if !missing.here.is_empty() {
         let whole = c.resources.clone()
-        for path in missing { whole.push(path.clone()) }
-        let them = if missing.len() == 1 { "it" } else { "them" }
-        return .Some(Problem { message: "the code looks for ${join(missing, ", ")} in the app's Resources folder, and the settings don't put $them there", fix: "set ${resources_line(whole)} in $CONFIG_FILE" })
+        for path in missing.here { whole.push(path.clone()) }
+        let them = if missing.here.len() == 1 { "it" } else { "them" }
+        return .Some(Problem { message: "the code looks for ${join(missing.here, ", ")} in the app's Resources folder, and the settings don't put $them there", fix: "set ${resources_line(whole)} in $CONFIG_FILE" })
+    }
+    if !missing.gone.is_empty() {
+        return .Some(Problem { message: "the code looks for ${join(missing.gone, ", ")} in the app's Resources folder, but neither the settings nor the project's usual folders have that", fix: "add the path to resources in $CONFIG_FILE, unless the app works without it" })
     }
     if all.others && c.resources.is_empty() { return .Some(Problem { message: "the code looks in the app's Resources folder, and the settings put nothing there", fix: "if it needs files from there, name them in $CONFIG_FILE: ${resources_line(["assets"])}" }) }
     .None
