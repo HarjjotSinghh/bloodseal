@@ -5,15 +5,20 @@ namespace bloodseal
 /// Starts the script in `$2` and up beside bloodseal, with the same output. `$1` is a folder for
 /// two notes: the number of the script's process and, once the app has quit, how the script ended.
 /// Ctrl-C and a closed terminal reach every process here. Only bloodseal answers them, by stopping
-/// the script itself.
+/// the script itself. A request to end that reaches the whole group does stop the script, so the
+/// shell around it stays to write the second note.
 priv const BESIDE: str = r#"
 notes="$1"; shift
 trap '' INT HUP
 (
-    /bin/sh "$@" & child=$!
+    # The script gets this output. This shell's own words about an ended process go nowhere.
+    exec 3>&2 2>/dev/null
+    trap : TERM
+    /bin/sh "$@" 2>&3 3>&- & child=$!
     echo $child >"$notes/pid"
-    wait $child
-    echo $? >"$notes/code"
+    wait $child; code=$?
+    while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
+    echo $code >"$notes/code"
 ) &
 while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
 "#
@@ -21,9 +26,9 @@ while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
 /// Asks the script with the notes in `$1` to stop the app, and waits until it has.
 priv const STOP: str = r#"
 trap '' INT HUP
-kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
+[ -s "$1/code" ] || kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
 tries=0
-while [ ! -s "$1/code" ] && [ $tries -lt 100 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done
+while [ ! -s "$1/code" ] && [ $tries -lt 150 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done
 [ -s "$1/code" ]
 "#
 
