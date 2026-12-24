@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- `bundle_libraries = true` copies frameworks too, such as SDL3's. Before, the build stopped at a program that links to one. Only the version your program uses goes into the app, without the headers. See [docs/config.md](docs/config.md#libraries).
+
 ## 0.14.0
 
 - `bloodseal icon` draws an icon for an app that has none: the first letter of its name on a color, or your own `--letters` and `--color`. It saves the picture as `icon.png` and names it in `bloodseal.toml`. It never replaces a picture you have.

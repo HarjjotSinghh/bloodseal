@@ -114,9 +114,19 @@ priv fn needed_on(load: Load, archs: Vec<str>) -> Vec<str> { if load.archs.is_em
 pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let all = Demands { outside: [], unfit: "", min_macos: "", because_of: "" }
     let program_home = "$app/Contents/MacOS"
-    let files: Vec<Loader> = [Loader { file: program.clone(), home: program_home.clone(), folders: [] }]
+    let files: Vec<Loader> = [Loader { file: program.clone(), home: program_home.clone(), folders: [], own: "" }]
     if is_there("$app/$LIBRARIES")? {
-        for e in std.sys.Fs.list("$app/$LIBRARIES") catch { e => fail io_problem("could not look in the app", e) } { files.push(Loader { file: "$app/$LIBRARIES/${e.name}", home: "$app/$LIBRARIES", folders: [] }) }
+        for e in std.sys.Fs.list("$app/$LIBRARIES") catch { e => fail io_problem("could not look in the app", e) } {
+            let home = "$app/$LIBRARIES"
+            let name = e.name.clone()
+            if e.name.ends_with(".framework") {
+                home = "$home/${e.name}"
+                if is_there("$home/Versions/Current")? { home = "$home/Versions/Current" }
+                name = std.text.strip_suffix(e.name, ".framework") ?? name
+                if !is_there("$home/$name")? { continue }
+            }
+            files.push(Loader { file: "$home/$name", home, folders: [], own: "" })
+        }
     }
     let folders: Vec<str> = []
     for f in files { for searched in searched_by(f.file)? { folders.push(filled_in("$searched/", f.home, program_home, "")) } }
@@ -187,12 +197,57 @@ struct Loader {
     home: str,
     /// Where the files that led to it look for libraries. macOS looks there for its libraries too.
     folders: Vec<str>,
+    /// The name a copy has for itself, or "" for a program.
+    own: str,
 }
 
 struct Copied {
+    /// Where it is in `LIBRARIES`: `libz.dylib`, or `SDL3.framework/Versions/A/SDL3`.
     name: str,
     /// Where the library was.
     from: str,
+}
+
+/// The framework that the file at `path` is in, or "". For one inside another it is the outer one,
+/// because that is what gets copied.
+pub fn framework_of(path: str) -> str {
+    let end = std.text.find(path, ".framework/") ?? return ""
+    part(path, 0, end + 10)
+}
+
+/// The part of the framework `whole` that an app needs for `file`: the version `file` is in, or all of
+/// a framework without versions.
+pub fn version_of(whole: str, file: str) -> str {
+    let words = (std.text.strip_prefix(file, "$whole/") ?? "").split("/")
+    if words.len() > 2 && words[0] == "Versions" { "$whole/Versions/${words[1]}" } else { whole.clone() }
+}
+
+/// What only someone who compiles against a framework needs. Xcode leaves these out of an app too.
+const FOR_COMPILING: str = " Headers PrivateHeaders Modules "
+
+/// Copies the framework `whole` into the folder `to`, with only the version `used` of it.
+priv fn copy_framework(whole: str, used: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let name = std.path.file_name(whole) ?? whole
+    let copy = "$to/$name"
+    let inside = "$copy${std.text.strip_prefix(used, whole) ?? ""}"
+    std.sys.Fs.make_dir_all(inside) catch { e => fail io_problem("could not make the app", e) }
+    let parts = std.sys.Fs.list(used) catch { e => fail io_problem("could not look in $whole", e) }
+    for e in parts {
+        if FOR_COMPILING.contains(" ${e.name} ") { continue }
+        let _ = must("copying $name", "/bin/cp", ["-RX", "$used/${e.name}", "$inside/${e.name}"], "")?
+    }
+    if used != whole {
+        // The links outside the versions, such as SDL3 to Versions/Current/SDL3. codesign takes nothing
+        // but links there.
+        let _ = must("copying $name", "/bin/ln", ["-s", std.path.file_name(used) ?? "", "$copy/Versions/Current"], "")?
+        for e in parts {
+            let link = "$whole/${e.name}"
+            if FOR_COMPILING.contains(" ${e.name} ") || !ask("/bin/test", ["-L", link], "")?.ok { continue }
+            let _ = must("copying $name", "/bin/ln", ["-s", "Versions/Current/${e.name}", "$copy/${e.name}"], "")?
+        }
+    }
+    let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX", copy.clone()], "")?
+    refuse_links_out(copy, name, "take it out of the framework, or link the library into the program")?
 }
 
 /// Whether `folder`, where a file looks for libraries, is one of this Mac's own. With it, the app could
@@ -248,7 +303,9 @@ priv fn point(file: str, changes: Vec<str>, add: bool) needs { std.sys.Fs, std.s
 pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let to = "$app/$LIBRARIES"
     let copied: Vec<Copied> = []
-    let loaders: Vec<Loader> = [Loader { file: program.clone(), home: program_home.clone(), folders: [] }]
+    // The parts of frameworks that were copied.
+    let taken: Vec<str> = []
+    let loaders: Vec<Loader> = [Loader { file: program.clone(), home: program_home.clone(), folders: [], own: "" }]
     let archs = archs_of(program)?
     let next: u64 = 0
     while next < loaders.len() {
@@ -257,14 +314,14 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) 
         let searched = searched_by(file)?
         let folders = [filled_in("$f/", home, program_home, folder) for f in searched]
         for f in loaders[next].folders { folders.push(f.clone()) }
+        let own = loaders[next].own.clone()
         let is_program = next == 0
         next = next + 1
         let runs_on = shared(archs, archs_of(file)?)
         let names: Vec<str> = []
         let given: Vec<str> = []
         for load in loaded_by(file)? {
-            // The name a copy has for itself.
-            if !is_program && load.path == "$BY_SEARCH${std.path.file_name(file) ?? ""}" { continue }
+            if load.path == own { continue }
             let on = needed_on(load, runs_on)
             if on.is_empty() { continue }
             let found = find_library(load, on, places_of(load.path, folders, home, program_home, folder))?
@@ -273,14 +330,24 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) 
             let name = ""
             for c in copied { if c.from == from { name = c.name.clone() } }
             if name.is_empty() {
-                name = std.path.file_name(load.path) catch { std.NotFound => fail Problem { message: "the app needs ${load.path}, which is not a library" } }
-                for c in copied { if in_lowercase(c.name) == in_lowercase(name) { fail Problem { message: "the app needs two libraries called $name: ${c.from} and $from", fix: "link one of them into the program" } } }
-                std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make the app", e) }
+                let whole = framework_of(from)
+                let used = version_of(whole, from)
+                // One with an ordinary name can be in a framework too, as Python's is. It goes alone, unless
+                // the framework is in the app already.
+                let in_framework = !whole.is_empty() && (load.path.contains(".framework/") || taken.contains(used))
+                name = if in_framework { "${std.path.file_name(whole) ?? ""}${std.text.strip_prefix(from, whole) ?? ""}" }
+                    else { std.path.file_name(load.path) catch { std.NotFound => fail Problem { message: "the app needs ${load.path}, which is not a library" } } }
                 let copy = "$to/$name"
-                copy_plain("the library $name", from, copy)?
+                if !taken.contains(used) || !in_framework {
+                    // Two versions of one framework share its name.
+                    let first = name.split("/")[0]
+                    for c in copied { if in_lowercase(c.name.split("/")[0]) == in_lowercase(first) { fail Problem { message: "the app needs two libraries called $first: ${c.from} and $from", fix: "link one of them into the program" } } }
+                    std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make the app", e) }
+                    if in_framework { copy_framework(whole, used, to)?; taken.push(used) } else { copy_plain("the library $name", from, copy)? }
+                }
                 let _ = must("setting file permissions", "/bin/chmod", ["755", copy.clone()], "")?
                 rename(copy, ["-id", "$BY_SEARCH$name"])?
-                loaders.push(Loader { file: copy, home: folder_of(from), folders: folders.clone() })
+                loaders.push(Loader { file: copy, home: folder_of(from), folders: folders.clone(), own: "$BY_SEARCH$name" })
                 copied.push(Copied { name: name.clone(), from: from.clone() })
             }
             // macOS refuses a file that names one library twice, as one may that knew it by two names.
@@ -291,7 +358,12 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) 
         }
         point(file, names, is_program && !names.is_empty())?
     }
-    [c.name.clone() for c in copied]
+    let names: Vec<str> = []
+    for c in copied {
+        let name = c.name.split("/")[0]
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    names
 }
 
 /// The first file in `places` that is the library `wanted` for all of the processors `archs`, the way
@@ -301,7 +373,6 @@ priv fn find_library(wanted: Load, archs: Vec<str>, places: Vec<str>) -> Option<
     for place in places {
         if macos_has(place)? { return .None }
         if !is_there(place)? { continue }
-        if wanted.path.contains(".framework/") { fail Problem { message: "the app needs ${wanted.path}, and bloodseal can only copy .dylib libraries", fix: "link it into the program, or leave out bundle_libraries" } }
         let file = std.sys.Fs.resolve(place) catch { e => fail io_problem("could not open a library", e) }
         let missing = lacking(archs, archs_of(file)?)
         if missing.is_empty() { return .Some(file) }

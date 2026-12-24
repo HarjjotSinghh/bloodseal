@@ -67,7 +67,7 @@ A program that links to a library from Homebrew, or to one you built yourself, w
 bundle_libraries = true
 ```
 
-bloodseal looks at what the program links to and copies each `.dylib` that isn't part of macOS into `Contents/Frameworks`, together with the libraries those link to. The program in the app then loads the copies, and everything gets the app's signature. The originals stay as they are.
+bloodseal looks at what the program links to and copies each library that isn't part of macOS into `Contents/Frameworks`, together with the libraries those link to. The program in the app then loads the copies, and everything gets the app's signature. The originals stay as they are.
 
 Some things to know:
 
@@ -77,7 +77,7 @@ Some things to know:
 - `--no-build` packs the copies from the last build. After you change a library, build again.
 - The library's license may ask you to include its text or offer its source. `resources` can carry the text.
 
-Frameworks, the folders whose names end in `.framework`, aren't copied.
+Frameworks, the folders whose names end in `.framework`, are copied too, such as SDL3's. The app gets the version your program links to, without the headers. bloodseal signs the programs inside a framework, but doesn't check what they need. Homebrew's Python can't be copied this way, because parts of it are links to other folders on your Mac.
 
 ## Terminal command
 

@@ -35,10 +35,16 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
         let shown = std.text.strip_prefix(dead[0], "$to/") ?? dead[0].clone()
         fail Problem { message: "the link $shown in the resources leads nowhere", fix: "remove it, or put what it leads to in the resources too" }
     }
-    for link in lines_in(find([to.clone(), "-type", "l"], "")?) {
-        let shown = std.text.strip_prefix(link, "$to/") ?? link
-        let leads = std.sys.Fs.resolve(link) catch { e => fail io_problem("could not follow the link $shown", e) }
-        if !leads.starts_with("$to/") { fail Problem { message: "the link $shown in the resources leads out of the app, to $leads", fix: "use a copy of the file, or a relative link to something in the resources" } }
+    refuse_links_out(to, "the resources", "use a copy of the file, or a relative link to something in the resources")?
+}
+
+/// Stops at a link in `folder`, which `what` names, that leads out of it. Other Macs won't have the rest.
+pub fn refuse_links_out(folder: str, what: str, fix: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let home = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not look in $what", e) }
+    for link in lines_in(find([folder.clone(), "-type", "l"], "")?) {
+        let shown = std.text.strip_prefix(link, "$folder/") ?? link
+        let leads = std.sys.Fs.resolve(link) catch { e => fail io_problem("could not follow the link $shown in $what", e) }
+        if !leads.starts_with("$home/") { fail Problem { message: "the link $shown in $what leads out of the app, to $leads", fix: fix.clone() } }
     }
 }
 

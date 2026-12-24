@@ -112,3 +112,11 @@ test "the way from one folder to a file in another" {
     assert path_from("/a/app", "/a/app2/icon.png") == "../app2/icon.png"
     assert path_from("/a/b/c", "/icon.png") == "../../../icon.png"
 }
+
+test "the framework a library is in, and the version of it" {
+    let versioned = "/x/Out.framework/Versions/B/Frameworks/In.framework/Versions/A/In"
+    assert framework_of(versioned) == "/x/Out.framework"
+    assert version_of("/x/Out.framework", versioned) == "/x/Out.framework/Versions/B"
+    assert version_of("/x/Flat.framework", "/x/Flat.framework/Flat") == "/x/Flat.framework"
+    assert framework_of("/x/libz.dylib") == ""
+}

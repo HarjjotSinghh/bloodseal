@@ -1367,6 +1367,76 @@ def bundled_libraries(root):
     assert not (app / "Contents/Frameworks").exists()
 
 
+def bundled_frameworks(root):
+    """Frameworks are copied whole, with only the version in use and nothing that is for compiling."""
+    folder = project(root, "bundle_libraries = true\n")
+    app, old, away = folder / "dist/Tiny Tool.app", "-mmacosx-version-min=14.0", root / "frame works"
+    copies = app / "Contents/Frameworks"
+    (root / "part.c").write_text("int part(void) { return 3; }\n")
+    (root / "one.c").write_text("int part(void); int one(void) { return part(); }\n")
+    (root / "flat.c").write_text("int flat(void) { return 4; }\n")
+    (root / "main.c").write_text("int one(void); int flat(void); int main(void) { return one() + flat() == 7 ? 0 : 1; }\n")
+
+    def framework(name, version, *code):
+        home = away / f"{name}.framework"
+        inside = home / "Versions" / version if version else home
+        for part in ("Headers", "Modules", "Resources", "Helpers") if version else ("Headers",):
+            (inside / part).mkdir(parents=True)
+        (inside / "Headers/x.h").write_text("int x;\n")
+        run("clang", old, "-dynamiclib", *code, "-install_name", f"@rpath/{(inside / name).relative_to(away)}", "-o", inside / name)
+        details = {"CFBundleIdentifier": f"org.example.{name}", "CFBundleExecutable": name, "CFBundlePackageType": "FMWK", "CFBundleVersion": "1"}
+        ((inside / "Resources" if version else inside) / "Info.plist").write_bytes(plistlib.dumps(details))
+        if version:
+            shutil.copy(ready_program(), inside / "Helpers/helper")
+            current = home / "Versions/Current"
+            current.unlink(missing_ok=True)
+            current.symlink_to(version)
+            for part in (name, "Headers", "Modules", "Resources"):
+                if not (home / part).is_symlink():
+                    (home / part).symlink_to(f"Versions/Current/{part}")
+        return inside
+
+    def build(code=0):
+        return run(SEAL, "build", "--binary", linked, folder, code=code)
+
+    # A part of the framework that its main library loads.
+    sub = away / "One.framework/Versions/B/libpart.dylib"
+    sub.parent.mkdir(parents=True)
+    run("clang", old, "-dynamiclib", root / "part.c", "-install_name", "@loader_path/libpart.dylib", "-o", sub)
+    one = framework("One", "B", root / "one.c", sub)
+    flat = framework("Flat", "", root / "flat.c")
+    # Another version, which is the current one here but not the one the program was linked to.
+    framework("One", "C", root / "flat.c")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", one / "One", flat / "Flat", f"-Wl,-rpath,{away}", "-o", linked)
+    assert "other Macs won't have" in run(SEAL, "dmg", "--binary", linked, project(root / "without"), code=1)
+    said = build()
+    assert "One.framework" in said and "Flat.framework" in said and "warning" not in said, said
+    assert sorted(p.name for p in copies.iterdir()) == ["Flat.framework", "One.framework"]
+    assert sorted(p.name for p in (copies / "One.framework/Versions").iterdir()) == ["B", "Current"]
+    assert sorted(p.name for p in (copies / "One.framework").iterdir()) == ["One", "Resources", "Versions"]
+    assert not list(copies.rglob("Headers")) and not list(copies.rglob("Modules"))
+    assert "every library it needs is in the app" in run(SEAL, "doctor", folder)
+    # Without the originals, as on another Mac.
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
+    run(SEAL, "dmg", "--no-build", folder)
+    assert "which is not on this Mac" in build(code=1)
+    (root / "gone").rename(away)
+    # A certificate signs the framework and the programs in it.
+    home = signers(root / "home", "Tester")
+    run(SEAL, "build", "--sign", "Tester", "--binary", linked, folder, env=home)
+    for part in ("One.framework", "One.framework/Versions/B/Helpers/helper", "One.framework/Versions/B/libpart.dylib", "Flat.framework"):
+        assert "Authority=Tester" in signature(copies / part), part
+    run(app / "Contents/MacOS/tiny-tool")
+    # A framework for a newer macOS than the app promises.
+    run("clang", "-mmacosx-version-min=15.4", "-dynamiclib", root / "flat.c", "-install_name", "@rpath/Flat.framework/Flat", "-o", flat / "Flat")
+    assert "the library Flat needs macOS 15.4" in build()
+    # A link to something other Macs won't have.
+    (one / "Resources/data").symlink_to(root / "main.c")
+    assert "the link Versions/B/Resources/data in One.framework leads out of the app" in build(code=1)
+
+
 def terminal_command(root):
     """`command` starts the app's program from the terminal, and the program still knows which app it is in."""
     name = "Ann's $HOME Tool"
@@ -2235,7 +2305,7 @@ def release_workflow(root):
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
