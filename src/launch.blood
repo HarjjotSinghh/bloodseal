@@ -105,15 +105,37 @@ pub fn launch_args(app: str, c: Config, args: Vec<str>, notes: str, behind: bool
     all
 }
 
-/// Opens `app` with `args`, and answers once it has quit. An app that crashed or quit with an error
-/// is a `Problem`, but one that ended because of Ctrl-C isn't.
-pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
-    let before = before_a_crash(c)?
-    let code = show_code("/bin/sh", launch_args(app, c, args, notes, false), "")?
-    let pid: Option<str> = try std.sys.Fs.read_text("$notes/number")
-    std.sys.Fs.remove_tree(notes) catch { e => fail io_problem("could not tidy up", e) }
-    check_ending(app, c, before, code, (pid ?? "").trim())?
+/// How often to look whether the app has quit, in nanoseconds.
+priv const LOOK: u64 = 50_000_000
+
+/// Opens `app` with `args`, and answers bloodseal's exit code once it has quit. An app that crashed
+/// or quit with an error is a `Problem`. Ctrl-C, a closed terminal and a request to end stop the app
+/// first, even when they reach only bloodseal.
+pub fn launch(app: str, c: Config, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    let copy: Option<Running> = .None
+    let ended = try until_quit(app, c, args, signals, mut copy)
+    // Still open when someone asked for its end, or after an error.
+    let left = try quit(mut copy)
+    let closed = try std.sys.Signals.close(move signals)
+    let code = ended?
+    left?
+    if closed is .Err(e) { fail io_problem("could not stop listening for Ctrl-C", e) }
+    code
+}
+
+/// Opens `app` and waits. A copy that is still open at the end is in `copy`.
+priv fn until_quit(app: str, c: Config, args: Vec<str>, signals: std.sys.SignalWatcher, mut copy: Option<Running>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+    let opened = open_beside(app, c, args, false)?
+    copy = .Some(opened.clone())
+    loop {
+        // What a shell says of a program that ended this way.
+        if asked_to_stop(signals, LOOK)? is .Some(how) { return if how is .Int { 130 } else if how is .Term { 143 } else { 129 } }
+        if !is_there("${opened.notes}/code")? { continue }
+        copy = .None
+        look_at_ending(opened)?
+        return 0
+    }
 }
 
 /// Says how `app` ended, after the script above ended with `code`.

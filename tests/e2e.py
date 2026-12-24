@@ -2737,7 +2737,7 @@ int main(int n, char **said) {
 """)
     run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "talks.c", "-o", root / "talks")
     env = {**ENV, "TINY_MODE": "a b"}
-    program = folder / "dist/Tiny $HOME [a+b] ü.app/Contents/MacOS/tiny-home-a-b"
+    program = folder / "dist/Tiny $HOME [a+b] ü.app/Contents/MacOS/tiny-home-a-b-u"
     assert "does not exist" in run(SEAL, "run", "--no-build", folder, code=1)
     done = subprocess.run([SEAL, "run", "--binary", root / "talks", folder, "--", "--on now"], capture_output=True, text=True, env=env, timeout=60)
     assert done.returncode == 0, done
@@ -2766,6 +2766,10 @@ int main(int n, char **said) {
     stop(*before)
     stop(*after)
     stop(*start("deaf"))
+    # A request to end that reaches only bloodseal, as from a script or another program.
+    child, pid = start("wait")
+    os.kill(child.pid, signal.SIGTERM)
+    assert child.wait(20) == 143 and pid not in running(program)
 
     # Nothing left waiting when macOS can't open it.
     program.unlink()

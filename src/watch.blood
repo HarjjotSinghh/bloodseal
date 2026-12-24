@@ -56,7 +56,7 @@ priv const PATIENCE: i64 = 15
 priv const AT_ONCE: u64 = 3_000_000_000
 
 /// An open copy of the app.
-priv struct Running {
+pub struct Running {
     config: Config,
     app: str,
     /// The folder with the notes of the script above.
@@ -221,12 +221,16 @@ pub fn others(mut own: Own, names: Vec<str>, quick: bool) -> Vec<str> {
 
 /// Whether someone asked bloodseal to stop, now or in the next `wait` nanoseconds.
 priv fn stopped(signals: std.sys.SignalWatcher, wait: u64) -> bool needs { std.sys.Signals } fails { Problem } {
-    let got = std.sys.Signals.wait(signals, .Some(wait)) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
-    got is .Some(_)
+    asked_to_stop(signals, wait)? is .Some(_)
+}
+
+/// How someone asked for that, if they did.
+pub fn asked_to_stop(signals: std.sys.SignalWatcher, wait: u64) -> Option<std.sys.Signal> needs { std.sys.Signals } fails { Problem } {
+    std.sys.Signals.wait(signals, .Some(wait)) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
 }
 
 /// Opens `app` and doesn't wait for its end. `behind` leaves the keyboard with the program in front.
-priv fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Running needs { std.sys.Process } fails { Problem } {
+pub fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Running needs { std.sys.Process } fails { Problem } {
     let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
     let before = before_a_crash(c)?
     let all: Vec<str> = ["-c", BESIDE.clone(), "bloodseal", notes.clone()]
@@ -236,7 +240,7 @@ priv fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Runnin
 }
 
 /// Stops the open copy, if there is one.
-priv fn quit(mut app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn quit(mut app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let .Some(copy) = app.clone() else { return }
     app = .None
     if !ask("/bin/sh", ["-c", STOP.clone(), "bloodseal", copy.notes.clone()], "")?.ok {
@@ -257,12 +261,17 @@ priv fn has_ended(mut app: Option<Running>) -> bool needs { std.sys.Fs, std.sys.
 
 /// Whether the copy that has just quit did so without an error. Says so when it didn't.
 priv fn ended_well(copy: Running) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let ended = try look_at_ending(copy)
+    if ended is .Err(e) { std.sys.Stdio.eprintln("bloodseal: ${e.text()}") }
+    ended is .Ok(_)
+}
+
+/// Reads and removes the notes about the copy that has just quit. An end with an error is a `Problem`.
+pub fn look_at_ending(copy: Running) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let code = std.text.parse_u64(read_text("${copy.notes}/code")?.trim()) ?? 0
     let number: Option<str> = try std.sys.Fs.read_text("${copy.notes}/number")
     std.sys.Fs.remove_tree(copy.notes) catch { e => fail io_problem("could not tidy up", e) }
-    let ended = try check_ending(copy.app, copy.config, copy.before, code.to_i32(), (number ?? "").trim())
-    if ended is .Err(e) { std.sys.Stdio.eprintln("bloodseal: ${e.text()}") }
-    ended is .Ok(_)
+    check_ending(copy.app, copy.config, copy.before, code.to_i32(), (number ?? "").trim())?
 }
 
 /// The app's files, the workspace's too, each with the time of its last change.

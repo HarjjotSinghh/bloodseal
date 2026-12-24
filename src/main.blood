@@ -275,7 +275,6 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             }
             if c.tool { become_tool(app, asked.args)? }
             launch(app, c, asked.args)?
-            0
         }
         .Dmg { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Dmg)?,
         .Zip { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Zip)?,
