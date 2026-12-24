@@ -192,13 +192,15 @@ pub fn leads_out(from: str, path: str) -> bool {
 /// The app in the folder `within`, or the program when there is no app.
 priv fn pick(mut all: Vec<Finding>, name: str, within: str, ticket: bool) -> Subject needs { std.sys.Process } fails { Problem } {
     // A disk has folders nobody may open, and then find says it failed.
-    let listed = ask("/usr/bin/find", [within.clone(), "-type", "d", "-name", "*.app", "-prune", "-print"], "")?.out
+    let listed = ask("/usr/bin/find", [within.clone(), "-type", "d", "-iname", "*.app", "-prune", "-print"], "")?.out
     let apps = [line.clone() for line in listed.split("\n") if !line.is_empty()]
     let is_app = !apps.is_empty()
-    let choices = if is_app { apps } else { programs_in(ask("/usr/bin/find", [within.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?.out) }
+    let choices = apps
+    // A library can't be started, so it isn't what the archive is about.
+    if !is_app { for file in programs_in(ask("/usr/bin/find", [within.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?.out) { if is_program(file)? { choices.push(file.clone()) } } }
     if choices.is_empty() { fail Problem { message: "there is no app or program in $name", fix: "put one in it and pack it again" } }
     let path = outermost(choices)
-    if choices.len() > 1 { note(mut all, "$name holds ${choices.len()} ${if is_app { "apps" } else { "programs and libraries" }}; this is about ${std.path.file_name(path) ?? path}", "") }
+    if choices.len() > 1 { note(mut all, "$name holds ${choices.len()} ${if is_app { "apps" } else { "programs" }}; this is about ${std.path.file_name(path) ?? path}", "") }
     Subject { path, is_app, within: within.clone(), ticket }
 }
 

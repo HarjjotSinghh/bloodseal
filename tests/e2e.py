@@ -4188,7 +4188,7 @@ def inspects_downloads(root):
     shutil.copy(root / "mark", pack / "more/other")
     run("/usr/bin/tar", "-czf", root / "two.tgz", "-C", pack, ".")
     said = look(root / "two.tgz")
-    assert "two.tgz holds 2 programs and libraries; this is about count" in said and "its license goes along, in LICENSE" in said, said
+    assert "two.tgz holds 2 programs; this is about count" in said and "its license goes along, in LICENSE" in said, said
     run("/usr/bin/codesign", "--remove-signature", pack / "count")
     assert "problem  the tool is not signed" in look(pack / "count", code=1)
 
@@ -4200,6 +4200,16 @@ def inspects_downloads(root):
     run("/usr/bin/clang", old, root / "main.c", kit / "lib/libf.dylib", "-Wl,-rpath,@executable_path/../lib", "-o", kit / "bin/zoom")
     run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
     assert "ok       every library it needs comes along" in look(root / "kit.tgz")
+    # The library is not taken for the program, though its name comes first.
+    flat = root / "flat"
+    flat.mkdir()
+    shutil.copy(kit / "lib/libf.dylib", flat / "a.dylib")
+    run("/usr/bin/tar", "-czf", root / "library.tgz", "-C", flat, ".")
+    assert "there is no app or program in library.tgz" in look(root / "library.tgz", code=1)
+    shutil.copy(root / "mark", flat / "count")
+    run("/usr/bin/tar", "-czf", root / "flat.tgz", "-C", flat, ".")
+    said = look(root / "flat.tgz")
+    assert "ok       count, a program for the terminal" in said and "holds" not in said, said
     (kit / "lib/libf.dylib").unlink()
     run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
     assert "problem  it needs @rpath/libf.dylib, which other Macs won't have" in look(root / "kit.tgz", code=1)
