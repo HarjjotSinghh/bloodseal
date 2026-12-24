@@ -19,6 +19,8 @@ pub struct Demands {
     min_macos: str,
     /// The library that asks for that macOS, or "" when it is the program itself.
     because_of: str,
+    /// The program and the libraries in the app that it loads.
+    reached: Vec<str>,
 }
 
 /// A library that a program or another library loads.
@@ -74,12 +76,13 @@ pub fn search_folders(otool: str) -> Vec<str> {
     out
 }
 
+// Everywhere `-m`, or otool takes "tool (1)" for the part 1 of an archive called "tool ".
 pub fn loaded_by(file: str) -> Vec<Load> needs { std.sys.Process } fails { Problem } {
-    outside_libraries(must("reading the program's libraries", "/usr/bin/otool", ["-L", file.clone()], "")?)
+    outside_libraries(must("reading the program's libraries", "/usr/bin/otool", ["-m", "-L", file.clone()], "")?)
 }
 
 priv fn searched_by(file: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
-    search_folders(must("reading the program's libraries", "/usr/bin/otool", ["-l", file.clone()], "")?)
+    search_folders(must("reading the program's libraries", "/usr/bin/otool", ["-m", "-l", file.clone()], "")?)
 }
 
 /// The processors a program or library is for, such as "arm64".
@@ -110,31 +113,29 @@ priv fn shared(these: Vec<str>, those: Vec<str>) -> Vec<str> { [a.clone() for a 
 /// more of them than the program is, and what it needs there is no matter.
 priv fn needed_on(load: Load, archs: Vec<str>) -> Vec<str> { if load.archs.is_empty() { archs.clone() } else { shared(load.archs, archs) } }
 
-/// What `program`, the main one of `app`, and the libraries next to it ask for.
+/// The file at `place` when it is one in the app at `whole`, or "". Both `..` and links can lead out of it.
+pub fn in_app(whole: str, place: str) -> str needs { std.sys.Fs } fails { Problem } {
+    if !is_there(place)? { return "" }
+    let file = std.sys.Fs.resolve(place) catch { e => fail io_problem("could not look in the app", e) }
+    if file.starts_with("$whole/") { file } else { "" }
+}
+
+/// What `program`, the main one of `app`, asks for, with every library in the app that it loads.
 pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let all = Demands { outside: [], unfit: "", min_macos: "", because_of: "" }
-    let program_home = "$app/Contents/MacOS"
-    // Each with the folder it is in.
-    let files: Vec<(str, str)> = [(program.clone(), program_home.clone())]
-    if is_there("$app/$LIBRARIES")? {
-        for e in std.sys.Fs.list("$app/$LIBRARIES") catch { e => fail io_problem("could not look in the app", e) } {
-            let home = "$app/$LIBRARIES"
-            let name = e.name.clone()
-            if e.name.ends_with(".framework") {
-                home = "$home/${e.name}"
-                if is_there("$home/Versions/Current")? { home = "$home/Versions/Current" }
-                name = std.text.strip_suffix(e.name, ".framework") ?? name
-                if !is_there("$home/$name")? { continue }
-            }
-            files.push(("$home/$name", home))
-        }
-    }
-    let folders: Vec<str> = []
-    for (file, home) in files { for searched in searched_by(file)? { folders.push(filled_in("$searched/", home, program_home, "")) } }
-    // Libraries that only a program among the resources loads: it knows the way.
-    if files.len() > 1 { folders.push("$app/$LIBRARIES/") }
+    let all = Demands { outside: [], unfit: "", min_macos: "", because_of: "", reached: [] }
+    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }
+    let program_home = "$whole/Contents/MacOS"
+    all.reached.push("$program_home/${std.path.file_name(program) ?? ""}")
     let archs = archs_of(program)?
-    for (file, home) in files {
+    // Where any of them looks. macOS lets a library look where the files that led to it do.
+    let folders: Vec<str> = []
+    let next: u64 = 0
+    while next < all.reached.len() {
+        let file = all.reached[next].clone()
+        let because_of = if next == 0 { "" } else { std.path.file_name(file) ?? "" }
+        next = next + 1
+        let home = folder_of(file)
+        for searched in searched_by(file)? { folders.push(filled_in("$searched/", home, program_home, "")) }
         let runs_on = shared(archs, archs_of(file)?)
         for load in loaded_by(file)? {
             let on = needed_on(load, runs_on)
@@ -142,17 +143,19 @@ pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Pr
             let inside = ""
             let part_of_macos = false
             for place in places_of(load.path, folders, home, program_home, "") {
-                if inside.is_empty() && place.starts_with("$app/") && is_there(place)? { inside = place.clone() }
-                if inside.is_empty() && !part_of_macos { part_of_macos = macos_has(place)? }
+                if !inside.is_empty() || part_of_macos { continue }
+                inside = in_app(whole, place)?
+                if inside.is_empty() { part_of_macos = macos_has(place)? }
             }
             if !inside.is_empty() {
                 let missing = lacking(on, archs_of(inside)?)
                 if !missing.is_empty() && all.unfit.is_empty() { all.unfit = "the program runs on ${join(archs, " and ")}, but the library ${load.path} in the app is not for ${join(missing, " or ")}" }
+                if !all.reached.contains(inside) { all.reached.push(inside) }
             }
             else if !part_of_macos && !load.optional && !all.outside.contains(load.path) { all.outside.push(load.path.clone()) }
         }
         let least = program_minimum(must("reading the program's macOS version", "/usr/bin/vtool", ["-show-build", file.clone()], "")?)
-        if all.min_macos.is_empty() || (!least.is_empty() && is_newer(least, all.min_macos)) { all.min_macos = least; all.because_of = if file == program { "" } else { std.path.file_name(file) ?? "" } }
+        if all.min_macos.is_empty() || (!least.is_empty() && is_newer(least, all.min_macos)) { all.min_macos = least; all.because_of = because_of }
     }
     all
 }
@@ -201,13 +204,15 @@ pub struct Loader {
     homes: Vec<(str, str)>,
     /// Where the files that led to it look for libraries. macOS looks there for its libraries too.
     folders: Vec<str>,
-    /// The name a library has for itself, or "" for a program.
+    /// Whether it is a program to start, not a library.
+    starts: bool,
+    /// The name a library has for itself, or "".
     own: str,
     /// The processors it has to run on.
     archs: Vec<str>,
     /// How it can find the app's own libraries, or "" for one of those: whoever loads it knows.
     rpath: str,
-    /// Whether the app is good without its libraries, as with a program among the resources.
+    /// Whether it is among the resources, or only there for one of those: the app is good without it.
     may_fail: bool,
 }
 
@@ -216,6 +221,8 @@ struct Copied {
     name: str,
     /// Where the library was.
     from: str,
+    /// The processors for which it got what it loads itself.
+    archs: Vec<str>,
 }
 
 /// The framework that the file at `path` is in, or "". For one inside another it is the outer one,
@@ -264,20 +271,20 @@ priv fn copy_framework(whole: str, used: str, to: str) needs { std.sys.Fs, std.s
 /// load the originals here and nothing elsewhere.
 priv fn is_of_this_mac(folder: str) -> bool { !folder.starts_with("@") && !is_from_macos("$folder/") }
 
-/// Changes the names of libraries in `file`.
-priv fn rename(file: str, changes: Vec<str>) needs { std.sys.Process } fails { Problem } {
+/// Changes the names of libraries in `file`, which people know as `name`.
+priv fn rename(file: str, changes: Vec<str>, name: str) needs { std.sys.Process } fails { Problem } {
     let args = changes.clone()
     args.push(file.clone())
     let ran = ask("/usr/bin/install_name_tool", args, "")?
     if ran.ok { return }
-    let name = std.path.file_name(file) ?? file
     if ran.err.contains("do not fit") { fail Problem { message: "$name has no room for the new names of its libraries", fix: "link it again with the linker flag -headerpad_max_install_names" } }
     fail Problem { message: "pointing $name at the app's own libraries failed: ${ran.err.trim()}" }
 }
 
 /// Makes `changes` in `file`, takes away the folders of this Mac where it looks for libraries, and adds
 /// the folder `add`, unless that is "". Each processor's part of the file has its own list of folders.
-priv fn point(file: str, changes: Vec<str>, add: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// People know the file as `name`, and `work` is a folder for its parts.
+priv fn point(file: str, changes: Vec<str>, add: str, name: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let searched = searched_by(file)?
     let foreign = [f.clone() for f in searched if is_of_this_mac(f)]
     if changes.is_empty() && foreign.is_empty() { return }
@@ -285,26 +292,28 @@ priv fn point(file: str, changes: Vec<str>, add: str) needs { std.sys.Fs, std.sy
     if archs.len() < 2 {
         // One that is listed twice has to go twice.
         while !foreign.is_empty() {
-            for f in foreign { rename(file, ["-delete_rpath", f.clone()])? }
+            for f in foreign { rename(file, ["-delete_rpath", f.clone()], name)? }
             foreign = [f.clone() for f in searched_by(file)? if is_of_this_mac(f)]
         }
         let all = changes.clone()
         // A program has little room for longer names, so it gets the folder once and short names.
         if !add.is_empty() && !searched.contains(add) { all.push("-add_rpath"); all.push(add.clone()) }
-        if !all.is_empty() { rename(file, all)? }
+        if !all.is_empty() { rename(file, all, name)? }
         return
     }
     let joined: Vec<str> = ["-create"]
+    let apart = "$work/apart"
+    std.sys.Fs.make_dir_all(apart) catch { e => fail io_problem("could not make a folder to work in", e) }
     for arch in archs {
-        let piece = "$file.$arch"
+        let piece = "$apart/$arch"
         let _ = must("taking the program apart", "/usr/bin/lipo", [file.clone(), "-thin", arch.clone(), "-output", piece.clone()], "")?
-        point(piece, changes, add)?
+        point(piece, changes, add, name, work)?
         joined.push(piece)
     }
     joined.push("-output")
     joined.push(file.clone())
     let _ = must("putting the program together", "/usr/bin/lipo", joined, "")?
-    for arch in archs { std.sys.Fs.remove("$file.$arch") catch { e => fail io_problem("could not tidy up", e) } }
+    std.sys.Fs.remove_tree(apart) catch { e => fail io_problem("could not tidy up", e) }
 }
 
 /// What `bundle_libraries` did.
@@ -315,15 +324,30 @@ pub struct Gathered {
     left: Vec<Problem>,
 }
 
+/// The programs and libraries among the resources, for `bundle_libraries`.
+pub struct Extras {
+    loaders: Vec<Loader>,
+    /// The file names of all programs and libraries there, those in frameworks too.
+    names: Vec<str>,
+    /// Why some of them can't be looked at.
+    left: Vec<Problem>,
+}
+
 struct Gathering {
     app: str,
     /// The app's own folder in the project, where a name without a folder starts.
     folder: str,
+    /// A folder for files that are needed only for a moment.
+    work: str,
     copied: Vec<Copied>,
     /// The parts of frameworks that were copied.
     taken: Vec<str>,
-    /// Everything whose libraries are looked at, in that order.
+    /// Everything whose libraries are looked at, in that order: a program and what it leads to.
     loaders: Vec<Loader>,
+    /// Where the app's own program looks for libraries.
+    program_folders: Vec<str>,
+    /// The copies that its libraries became, as other files can name them.
+    program_names: Vec<str>,
     /// The file names of the programs and libraries among the resources.
     beside: Vec<str>,
 }
@@ -331,26 +355,25 @@ struct Gathering {
 /// Copies the libraries that `program` and `extras` load and macOS doesn't have into `app`, with the
 /// ones they load, and points all of them at the copies. `program_home` is the folder the program was in,
 /// and `folder` the app's own, where a name without a folder starts.
-pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, extras: Vec<Loader>) -> Gathered needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let main = Loader { file: program.clone(), homes: [(program_home.clone(), program_home.clone())], folders: [], own: "", archs: archs_of(program)?, rpath: IN_APP.clone(), may_fail: false }
-    let g = Gathering { app: std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }, folder: folder.clone(), copied: [], taken: [], loaders: [main], beside: [std.path.file_name(e.file) ?? "" for e in extras] }
-    let left: Vec<Problem> = []
-    let next: u64 = 0
+pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, extras: Extras, work: str) -> Gathered needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let archs = archs_of(program)?
+    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }
+    let g = Gathering { app: whole, folder: folder.clone(), work: work.clone(), copied: [], taken: [], loaders: [], program_folders: [], program_names: [], beside: extras.names.clone() }
     // The program's own first: nothing the resources need may get in the way of those.
-    let rest = extras.clone()
-    while next < g.loaders.len() || !rest.is_empty() {
-        if next == g.loaders.len() {
-            for e in rest { g.loaders.push(e.clone()) }
-            rest = []
-            continue
-        }
-        let l = g.loaders[next].clone()
-        next = next + 1
-        let done: Result<(), Problem> = try connect(mut g, l)
+    connect_all(mut g, Loader { file: program.clone(), homes: [(program_home.clone(), program_home.clone())], folders: [], starts: true, own: "", archs: archs.clone(), rpath: IN_APP.clone(), may_fail: false })?
+    g.program_names = ["$BY_SEARCH${c.name}" for c in g.copied]
+    let left = extras.left.clone()
+    for e in extras.loaders {
+        let l = e.clone()
+        // The app starts it, so it runs where the app does. One for Intel Macs alone runs there with Rosetta.
+        let common = shared(archs, l.archs)
+        if !common.is_empty() { l.archs = common }
+        let copied = g.copied.clone()
+        let taken = g.taken.clone()
+        let done: Result<(), Problem> = try connect_all(mut g, l)
         if done is .Err(e) {
-            if !l.may_fail { fail e }
-            let shown = std.text.strip_prefix(l.file, "$app/Contents/Resources/") ?? std.path.file_name(l.file) ?? l.file
-            left.push(Problem { message: "$shown stays as it was: ${e.message}", fix: e.fix.clone() })
+            take_back(mut g, copied, taken)?
+            left.push(Problem { message: "${shown_name(app, l.file)} stays as it was: ${e.message}", fix: e.fix.clone() })
         }
     }
     let names: Vec<str> = []
@@ -361,12 +384,57 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, 
     Gathered { names, left }
 }
 
-/// Copies what `l` loads and points it there. Changes nothing in `l` unless all of it can be copied.
+/// What to call `file` of the app: a resource by its path among them, anything else by its name.
+priv fn shown_name(app: str, file: str) -> str { std.text.strip_prefix(file, "$app/Contents/Resources/") ?? std.path.file_name(file) ?? file }
+
+/// The copy of a program or library among the resources that gets the changes.
+priv fn changed_copy(g: Gathering) -> str { "${g.work}/changed" }
+
+/// Copies all that `first` leads to and points each at the next. One among the resources changes last,
+/// and only when all of that worked.
+priv fn connect_all(mut g: Gathering, first: Loader) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    g.loaders = [first.clone()]
+    let next: u64 = 0
+    while next < g.loaders.len() {
+        let l = g.loaders[next].clone()
+        next = next + 1
+        connect(mut g, l)?
+    }
+    let changed = changed_copy(g)
+    if is_there(changed)? { std.sys.Fs.rename(changed, first.file) catch { e => fail io_problem("could not replace ${first.file}", e) } }
+}
+
+/// Undoes what a `connect_all` that failed did since `copied` and `taken` were all there was.
+priv fn take_back(mut g: Gathering, copied: Vec<Copied>, taken: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let to = "${g.app}/$LIBRARIES"
+    let kept = [c.name.split("/")[0].clone() for c in copied]
+    for i in copied.len()..g.copied.len() {
+        let c = g.copied[i].clone()
+        let first = c.name.split("/")[0]
+        // One more library of a framework that the app uses: as it came.
+        if kept.contains(first) { copy_plain(c.name, c.from, "$to/${c.name}")? }
+        else if is_there("$to/$first")? { std.sys.Fs.remove_tree("$to/$first") catch { e => fail io_problem("could not tidy up", e) } }
+    }
+    if copied.is_empty() && is_there(to)? { std.sys.Fs.remove_tree(to) catch { e => fail io_problem("could not tidy up", e) } }
+    for rest in [changed_copy(g), "${g.work}/apart"] {
+        if is_there(rest)? { std.sys.Fs.remove_tree(rest) catch { e => fail io_problem("could not tidy up", e) } }
+    }
+    g.copied = copied.clone()
+    g.taken = taken.clone()
+}
+
+/// Copies what `l` loads and points it there.
 priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let searched = searched_by(l.file)?
     let folders: Vec<str> = []
     for (home, program_home) in l.homes { for f in searched { folders.push(filled_in("$f/", home, program_home, g.folder)) } }
     for f in l.folders { folders.push(f.clone()) }
+    // The main program, or something among the resources: not a copy in `LIBRARIES`.
+    let is_own = !l.rpath.is_empty()
+    if is_own && !l.may_fail { g.program_folders = folders.clone() }
+    // The app's program may load this one, and macOS then looks where the program does too.
+    let is_plugin = is_own && l.may_fail && !l.starts
+    if is_plugin { for f in g.program_folders { folders.push(f.clone()) } }
     let runs_on = shared(l.archs, archs_of(l.file)?)
     let wanted: Vec<Copied> = []
     for load in loaded_by(l.file)? {
@@ -381,39 +449,47 @@ priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process
         let found: Option<str> = .None
         match move looked {
             .Ok(f) => found = f,
-            // Whoever loads a resource may know the way to the next one.
-            .Err(e) => if !(l.may_fail && load.path.starts_with("@") && g.beside.contains(std.path.file_name(load.path) ?? "")) { fail e },
+            // Whoever loads a library among the resources may know the way to the next one.
+            .Err(e) => if !(is_plugin && load.path.starts_with("@") && g.beside.contains(std.path.file_name(load.path) ?? "")) { fail e },
         }
-        if found is .Some(from) { if !from.starts_with("${g.app}/") { wanted.push(Copied { name: load.path.clone(), from }) } }
+        if found is .Some(from) { if !from.starts_with("${g.app}/") { wanted.push(Copied { name: load.path.clone(), from, archs: on }) } }
     }
-    let is_program = !l.rpath.is_empty()
     // Nothing to change, so its signature can stay too.
-    if l.may_fail && is_program && wanted.is_empty() { return }
+    if l.may_fail && is_own && wanted.is_empty() { return }
     let names: Vec<str> = []
     let given: Vec<str> = []
+    // Whether the app's program can show the way to all of them, with the names as they are.
+    let is_known = is_plugin
     for w in wanted {
         let name = copy_in(mut g, w.name, w.from, l, folders, runs_on)?
         // macOS refuses a file that names one library twice, as one may that knew it by two names.
         let new_name = "$BY_SEARCH$name"
         while given.contains(new_name) { new_name = new_name.replace(BY_SEARCH, "$BY_SEARCH./") }
         given.push(new_name.clone())
+        if new_name != w.name || !g.program_names.contains(new_name) { is_known = false }
         for word in ["-change", w.name.clone(), new_name] { names.push(word.clone()) }
     }
-    let rpath = if names.is_empty() { "" } else { l.rpath.clone() }
-    if !l.may_fail { point(l.file, names, rpath)?; return }
-    let before = "${l.file}.before"
-    copy_plain(l.file, l.file, before)?
-    let done: Result<(), Problem> = try point(l.file, names, rpath)
-    if done is .Err(e) {
-        std.sys.Fs.rename(before, l.file) catch { x => fail io_problem("could not put ${l.file} back", x) }
-        fail e
+    let file = l.file.clone()
+    if l.may_fail && is_own {
+        file = changed_copy(g)
+        copy_plain(l.file, l.file, file)?
     }
-    std.sys.Fs.remove(before) catch { x => fail io_problem("could not tidy up", x) }
+    let done: Result<(), Problem> = try point(file, names, if names.is_empty() { "" } else { l.rpath.clone() }, std.path.file_name(l.file) ?? "", g.work)
+    if done is .Err(e) {
+        if !is_known { fail e }
+        // It would only have learned to find them without the program.
+        std.sys.Fs.remove(file) catch { x => fail io_problem("could not tidy up", x) }
+    }
 }
 
 /// Copies the library at `from`, which `l` calls `path`, unless it is in the app already. Gives its name there.
 priv fn copy_in(mut g: Gathering, path: str, from: str, l: Loader, folders: Vec<str>, archs: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    for c in g.copied { if c.from == from { return c.name.clone() } }
+    for c in g.copied {
+        if c.from != from { continue }
+        let missing = lacking(archs, c.archs)
+        if l.may_fail && !missing.is_empty() { fail Problem { message: "it needs $path on ${join(missing, " and ")}, and the app has it for ${join(c.archs, " and ")}", fix: "use a program for the same processors as the app" } }
+        return c.name.clone()
+    }
     let to = "${g.app}/$LIBRARIES"
     let whole = framework_of(from)
     let used = version_of(whole, from)
@@ -436,11 +512,11 @@ priv fn copy_in(mut g: Gathering, path: str, from: str, l: Loader, folders: Vec<
         }
         if in_framework { g.taken.push(used) }
     }
+    g.copied.push(Copied { name: name.clone(), from: from.clone(), archs: archs.clone() })
     let _ = must("setting file permissions", "/bin/chmod", ["755", copy.clone()], "")?
-    rename(copy, ["-id", own.clone()])?
+    rename(copy, ["-id", own.clone()], name)?
     let program_home = l.homes[l.homes.len() - 1].1.clone()
-    g.loaders.push(Loader { file: copy, homes: [(folder_of(from), program_home)], folders: folders.clone(), own, archs: archs.clone(), rpath: "", may_fail: l.may_fail })
-    g.copied.push(Copied { name: name.clone(), from: from.clone() })
+    g.loaders.push(Loader { file: copy, homes: [(folder_of(from), program_home)], folders: folders.clone(), starts: false, own, archs: archs.clone(), rpath: "", may_fail: l.may_fail })
     name
 }
 

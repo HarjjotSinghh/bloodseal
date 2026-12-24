@@ -7,6 +7,7 @@ Each case gets its own folder and they run side by side. Set BLOOD to the compil
 """
 import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 SEAL = str(Path(sys.argv[1]).resolve())
@@ -71,6 +72,17 @@ READY = []
 def ready_program():
     """A Mac program to package, so that most cases don't wait for the Blood compiler."""
     return READY[0]
+
+
+@contextmanager
+def hidden(path):
+    """Moves `path` away for a moment, as if this were another Mac."""
+    aside = path.with_name(path.name + ".away")
+    path.rename(aside)
+    try:
+        yield
+    finally:
+        aside.rename(path)
 
 
 def leftovers(folder):
@@ -1554,6 +1566,165 @@ def helpers_left_alone(root):
     run(SEAL, "dmg", "--no-build", folder)
 
 
+def helpers_all_or_nothing(root):
+    """A program among the resources gets all it needs, or stays as it was, and never harms anything else."""
+    old = "-mmacosx-version-min=14.0"
+    both = ("-arch", "arm64", "-arch", "x86_64")
+    folder = project(root, 'resources = ["tools"]\nbundle_libraries = true\n')
+    tools, app = folder / "tools", folder / "dist/Tiny Tool.app"
+    tools.mkdir()
+
+    def library(to, code, *more, name=None):
+        to.parent.mkdir(exist_ok=True)
+        (root / "code.c").write_text(code)
+        run("clang", old, "-dynamiclib", root / "code.c", *more, "-install_name", name or to, "-o", to)
+        return to
+
+    def program(to, code, *more):
+        (root / "code.c").write_text(code)
+        run("clang", old, root / "code.c", *more, "-o", to)
+        # The linker signs only the part for Apple's processors. With a whole signature, bloodseal has
+        # no reason to change the file.
+        run("codesign", "--force", "--sign", "-", to)
+        return to
+
+    def build(binary):
+        shutil.rmtree(tools)
+        shutil.copytree(root / "tools", tools)
+        said = run(SEAL, "build", "--binary", binary, folder)
+        run("codesign", "--verify", "--deep", "--strict", app)
+        run(SEAL, "dmg", "--no-build", folder)
+        return said
+
+    def same(name):
+        return (app / "Contents/Resources/tools" / name).read_bytes() == (root / "tools" / name).read_bytes()
+    (root / "tools").mkdir()
+    kept = root / "tools"
+
+    # Files next to a program that have the names bloodseal could have used for its own.
+    one = library(root / "a/libone.dylib", "int one(void) { return 1; }", *both)
+    program(kept / "conv", "int one(void); int main(void) { return one(); }", one, *both)
+    for name in ("conv.arm64", "conv.x86_64", "conv.before"):
+        (kept / name).write_text(name)
+    said = build(ready_program())
+    assert "Copied libone.dylib" in said and "stays" not in said, said
+    assert sorted(os.listdir(app / "Contents/Resources/tools")) == ["conv", "conv.arm64", "conv.before", "conv.x86_64"]
+    assert same("conv.arm64") and same("conv.x86_64") and same("conv.before") and not same("conv")
+    with hidden(one):
+        run(app / "Contents/Resources/tools/conv", code=1)
+
+    # Two libraries of one name, the second a step further on.
+    z1 = library(root / "a/libz9.dylib", "int z(void) { return 1; }")
+    z2 = library(root / "b/libz9.dylib", "int z(void) { return 2; }")
+    x = library(root / "b/libx9.dylib", "int z(void); int x(void) { return z(); }", z2)
+    main = program(root / "main", "int z(void); int main(void) { return z() == 1 ? 0 : 9; }", z1)
+    program(kept / "clash", "int x(void); int main(void) { return x(); }", x)
+    said = build(main)
+    assert "note: tools/clash stays as it was: the app needs two libraries called libz9.dylib" in said, said
+    assert same("clash") and sorted(os.listdir(app / "Contents/Frameworks")) == ["libone.dylib", "libz9.dylib"]
+    run(app / "Contents/Resources/tools/clash", code=2)
+    run(app / "Contents/MacOS/tiny-tool")
+    (kept / "clash").unlink()
+
+    # A library whose own library is gone, first of two that a universal program needs.
+    gone = library(root / "b/libgone.dylib", "int gone(void) { return 1; }", *both)
+    half = library(root / "b/libhalf.dylib", "int gone(void); int half(void) { return gone(); }", gone, *both)
+    program(kept / "broken", "int one(void); int half(void); int main(void) { return one() + half(); }", one, half, *both)
+    gone.unlink()
+    said = build(main)
+    assert "note: tools/broken stays as it was: the app needs " in said and "libgone.dylib, which is not on this Mac" in said, said
+    assert same("broken") and sorted(os.listdir(app / "Contents/Frameworks")) == ["libone.dylib", "libz9.dylib"]
+    assert sorted(os.listdir(app / "Contents/Resources/tools")) == ["broken", "conv", "conv.arm64", "conv.before", "conv.x86_64"]
+    for path in kept.iterdir():
+        path.unlink()
+
+    # Only a program that failed needed anything: no empty folder stays.
+    program(kept / "tool (1)", "int half(void); int main(void) { return half(); }", half)
+    said = build(ready_program())
+    assert "note: tools/tool (1) stays as it was" in said and not (app / "Contents/Frameworks").exists(), said
+    (kept / "tool (1)").unlink()
+
+    # Names that end like the part of an archive, in a folder nobody may write to.
+    odd = library(root / "a/libodd (2)", "int odd(void) { return 5; }")
+    program(kept / "tool (1)", "int odd(void); int main(void) { return odd(); }", odd)
+    kept.chmod(0o555)
+    try:
+        said = build(ready_program())
+    finally:
+        kept.chmod(0o755)
+        tools.chmod(0o755)
+    assert "Copied libodd (2) into the app" in said and "note: " not in said, said
+    with hidden(odd):
+        run(app / "Contents/Resources/tools/tool (1)", code=5)
+    assert "in the resources" not in run(SEAL, "doctor", folder)
+    (kept / "tool (1)").unlink()
+
+    # A library for a newer macOS, which only a resource needs, doesn't hold the .dmg back.
+    new = root / "a/libnew.dylib"
+    (root / "code.c").write_text("int new(void) { return 3; }")
+    run("clang", "-mmacosx-version-min=15.4", "-dynamiclib", root / "code.c", "-install_name", new, "-o", new)
+    (root / "code.c").write_text("int new(void); int main(void) { return new(); }")
+    run("clang", old, "-Wno-everything", root / "code.c", new, "-o", kept / "modern")
+    said = build(ready_program())
+    assert "note: libnew.dylib, copied into the app for the resources, can need macOS 15.4, but the app says 15.0" in said and "warning" not in said, said
+    assert "can need macOS 15.4" in run(SEAL, "doctor", folder)
+
+
+def helpers_notes(root):
+    """Notes about the resources name what is really missing, and only that."""
+    old = "-mmacosx-version-min=14.0"
+    folder = project(root, 'resources = ["tools", "other"]\n')
+    tools, other, app = folder / "tools", folder / "other", folder / "dist/Tiny Tool.app"
+    tools.mkdir()
+    other.mkdir()
+    (root / "q.c").write_text("int q(void) { return 1; }\n")
+    (root / "main.c").write_text("int q(void); int main(void) { return q(); }\n")
+    (root / "plug.c").write_text("int q(void); int plug(void) { return q(); }\n")
+
+    # An unrelated library of the same name doesn't help a program.
+    run("clang", old, "-dynamiclib", root / "q.c", "-install_name", "@rpath/libq.dylib", "-o", other / "libq.dylib")
+    run("clang", old, root / "main.c", other / "libq.dylib", "-Wl,-rpath,@executable_path/lib", "-o", tools / "lost")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: tools/lost in the resources can't run on other Macs, which don't have @rpath/libq.dylib" in said, said
+    config = folder / "bloodseal.toml"
+    config.write_text(config.read_text() + "bundle_libraries = true\n")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: tools/lost stays as it was: the app needs @rpath/libq.dylib, which is not on this Mac" in said, said
+    config.write_text(config.read_text().replace("bundle_libraries = true\n", ""))
+    (tools / "lost").unlink()
+
+    # The way out of the app, to something that is there on this Mac.
+    vendor = folder / "vendor"
+    vendor.mkdir()
+    run("clang", old, "-dynamiclib", root / "q.c", "-install_name", "@loader_path/../../../../../vendor/libv.dylib", "-o", vendor / "libv.dylib")
+    run("clang", old, root / "main.c", vendor / "libv.dylib", "-o", tools / "leaves")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    run(app / "Contents/Resources/tools/leaves", code=1)
+    assert "note: tools/leaves in the resources can't run on other Macs, which don't have @loader_path/../../../../../vendor/libv.dylib" in said, said
+    (tools / "leaves").unlink()
+
+    # What a debugger or a linker wants, for a newer macOS than the app promises.
+    new = "-mmacosx-version-min=15.4"
+    run("clang", new, "-g", "-dynamiclib", root / "q.c", "-o", root / "libd.dylib")
+    shutil.copytree(root / "libd.dylib.dSYM", tools / "libd.dylib.dSYM")
+    run("clang", new, "-c", root / "q.c", "-o", tools / "object")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: " not in said, said
+
+    # A plugin finds its library the way the app's program does, and one in a framework next to it.
+    shared = root / "shared"
+    shared.mkdir()
+    run("clang", old, "-dynamiclib", root / "q.c", "-install_name", "@rpath/libs.dylib", "-o", shared / "libs.dylib")
+    run("clang", old, root / "main.c", shared / "libs.dylib", f"-Wl,-rpath,{shared}", "-o", root / "main")
+    run("clang", old, "-dynamiclib", root / "plug.c", shared / "libs.dylib", "-install_name", "plug.dylib", "-o", tools / "plug.dylib")
+    config.write_text(config.read_text() + "bundle_libraries = true\n")
+    said = run(SEAL, "build", "--binary", root / "main", folder)
+    assert "Copied libs.dylib into the app" in said and "note: " not in said, said
+    assert "@rpath/libs.dylib" in run("otool", "-L", app / "Contents/Resources/tools/plug.dylib")
+    assert "in the resources" not in run(SEAL, "doctor", folder)
+    run(SEAL, "dmg", "--no-build", folder)
+
+
 def terminal_command(root):
     """`command` starts the app's program from the terminal, and the program still knows which app it is in."""
     name = "Ann's $HOME Tool"
@@ -2424,7 +2595,7 @@ def release_workflow(root):
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_left_alone, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

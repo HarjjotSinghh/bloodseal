@@ -76,7 +76,7 @@ Some things to know:
 
 - Homebrew's libraries are built for the macOS you have now. If that is newer than `min_macos`, bloodseal won't pack the app. Raise `min_macos`, or build the library yourself for the older macOS.
 - A library that the program opens while it runs, with `dlopen`, can't be seen from outside. Add it to `resources` and open it from there. Some of Homebrew's do this too: its SDL 2 opens SDL 3.
-- Programs and libraries in `resources` are covered too, such as an `ffmpeg` that your app starts. What they link to goes into the app, and the copies in the app load it from there. When something they need can't be copied, the build says so and leaves that program as it was. Nested apps, frameworks and plugins among the resources bring their own libraries, so bloodseal doesn't look into those.
+- Programs and libraries in `resources` are covered too, such as an `ffmpeg` that your app starts. What they link to goes into the app, and the copies in the app load it from there. When something they need can't be copied, the build says so and leaves that program as it was. A library for a newer macOS than your app promises gets a note when only the resources need it, and stops `dmg` when the app's own program does. Nested apps, frameworks and plugins among the resources bring their own libraries, so bloodseal doesn't look into those.
 - A library has to be for every processor the program is for. The build stops when one isn't.
 - `--no-build` packs the copies from the last build. After you change a library, build again.
 - The library's license may ask you to include its text or offer its source. `resources` can carry the text.
