@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0
+
+- Releases made by the workflow from `bloodseal github` start with what your `CHANGELOG.md` says about the version. It may be in the app's folder, or at the top of the workspace or repository. A workflow file you already have stays as it is; [docs/github.md](docs/github.md#release-notes) shows the two lines to add.
+- `bloodseal notes` prints that part of the changelog, and `bloodseal doctor` tells you when the changelog lists other versions but not this one.
+- The GitHub Action hands back `changes`, the path of a file with the same text.
+
 ## 0.19.0
 
 - This repository now also holds `updates`, a small Blood package for the apps and tools you make. With it, an app can ask GitHub whether there is a newer release and show people a link to its page. It asks once a day at most, sends nothing about the person, and never downloads or installs anything. [docs/updates.md](docs/updates.md) shows how to add it to an app with a window and to a command-line tool.

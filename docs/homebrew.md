@@ -54,7 +54,7 @@ The [GitHub Action](github.md) writes the cask when you ask for it:
 
 ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.19.0
+        uses: HarjjotSinghh/bloodseal@v0.20.0
         with:
           cask: true
 ```
