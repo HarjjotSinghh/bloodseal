@@ -32,7 +32,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
 | `bundle_libraries` | `false` | `true` copies the libraries the program loads into the app, unless they come with macOS. See [below](#libraries). |
-| `open_help` | `true` | Puts a text file in the `.dmg` that says how to open an app Apple hasn't checked. `false` leaves it out. An app signed with a Developer ID never gets it. |
+| `open_help` | `true` | Puts a text file in the `.dmg` that says how to open an app Apple hasn't checked. `false` leaves it out. An app signed with a Developer ID never gets it, because you can have Apple check that one: see [signing.md](signing.md). |
 | `command` | none | What to type in the terminal to start the app, such as `"lamp"`. See [below](#terminal-command). |
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |

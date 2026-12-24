@@ -427,6 +427,49 @@ def programs_in_resources(root):
             run(app / "Contents/MacOS/tiny-tool", inside / "l i b.dylib")
 
 
+def bundles_by_name(root):
+    """A folder that only looks like a bundle is looked into like any other, and a real one gets signed."""
+    folder = project(root, 'resources = ["models.bundle"]\n')
+    old, models, away = "-mmacosx-version-min=14.0", folder / "models.bundle", root / "brew"
+    models.mkdir()
+    away.mkdir()
+    (root / "f.c").write_text("int f(void) { return 7; }\n")
+    (root / "main.c").write_text("int f(void); int main(void) { return f() == 7 ? 0 : 1; }\n")
+    run("clang", old, "-dynamiclib", root / "f.c", "-install_name", away / "libf.dylib", "-o", away / "libf.dylib")
+    run("clang", old, root / "main.c", away / "libf.dylib", "-Wl,-headerpad_max_install_names", "-o", models / "tool")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: models.bundle/tool in the resources can't run on other Macs" in said, said
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + "bundle_libraries = true\n")
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "Copied libf.dylib into the app" in said and "note" not in said, said
+    away.rename(root / "gone")
+    run(folder / "dist/Tiny Tool.app/Contents/Resources/models.bundle/tool")
+
+    # A helper app that starts a script and holds a program.
+    folder = project(root / "second", 'resources = ["Helper.app"]\n')
+    helper = folder / "Helper.app/Contents"
+    for place in ("MacOS", "Resources"):
+        (helper / place).mkdir(parents=True)
+    plist = plistlib.dumps({"CFBundleExecutable": "helper", "CFBundleIdentifier": "com.test.helper", "CFBundlePackageType": "APPL"})
+    (helper / "Info.plist").write_bytes(plist)
+    (helper / "MacOS/helper").write_text("#!/bin/sh\n")
+    (helper / "MacOS/helper").chmod(0o755)
+    shutil.copy(ready_program(), helper / "Resources/tool")
+    built = folder / "dist/Tiny Tool.app"
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    run("/usr/bin/codesign", "--verify", "--strict", built / "Contents/Resources/Helper.app")
+    # macOS wants all of its plug-ins to be bundles, so this one can't be signed.
+    (helper / "PlugIns/x.bundle").mkdir(parents=True)
+    (helper / "PlugIns/x.bundle/words.txt").write_text("words")
+    said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    assert "signing Helper.app failed" in said and "x.bundle" in said and "add the Info.plist that a bundle has" in said, said
+    shutil.rmtree(helper / "PlugIns")
+    (helper / "Info.plist").unlink()
+    said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    assert "signing Helper.app failed" in said and "add the Info.plist" in said, said
+
+
 def action_finds_the_blood_version(root):
     """The action downloads the release the app asks for, however the manifest is laid out."""
     folder = project(root)
@@ -1538,6 +1581,43 @@ def helpers_libraries(root):
     run(SEAL, "dmg", "--no-build", folder)
 
 
+def helpers_same_name(root):
+    """A copied library is the one that gets loaded, even when the app has another with its name."""
+    folder = project(root, 'resources = ["tools", "bin", "lib"]\nbundle_libraries = true\n')
+    old, away = "-mmacosx-version-min=14.0", root / "brew"
+    for place in (away, folder / "tools", folder / "bin", folder / "lib"):
+        place.mkdir()
+    for number, to in ((1, away / "libz9.dylib"), (2, folder / "tools/libother.dylib"), (2, folder / "lib/libz9.dylib")):
+        (root / "z.c").write_text(f"int {'z' if number == 1 else 'other'}(void) {{ return {number}; }}\n" + ("int z(void) { return 9; }\n" if number == 2 else ""))
+        run("clang", old, "-dynamiclib", root / "z.c", "-install_name", to if number == 1 else "@rpath/libz9.dylib", "-o", to)
+    # A link has the name here.
+    (folder / "tools/libz9.dylib").symlink_to("libother.dylib")
+    (root / "deep.c").write_text("int z(void); int deep(void) { return z(); }\n")
+    run("clang", old, "-dynamiclib", root / "deep.c", away / "libz9.dylib", "-install_name", away / "libdeep.dylib", "-Wl,-headerpad_max_install_names", "-o", away / "libdeep.dylib")
+    (root / "main.c").write_text("int z(void); int main(void) { return z() == 1 ? 0 : z(); }\n")
+    (root / "far.c").write_text("int deep(void); int main(void) { return deep() == 1 ? 0 : deep(); }\n")
+    (root / "both.c").write_text("int z(void); int other(void); int main(void) { return z() == 1 && other() == 2 ? 0 : 1; }\n")
+    room = "-Wl,-headerpad_max_install_names"
+    run("clang", old, root / "main.c", away / "libz9.dylib", room, "-Wl,-rpath,@loader_path", "-o", folder / "tools/near")
+    run("clang", old, root / "far.c", away / "libdeep.dylib", room, "-Wl,-rpath,@loader_path", "-o", folder / "tools/far")
+    run("clang", old, root / "both.c", away / "libz9.dylib", folder / "tools/libother.dylib", room, "-Wl,-rpath,@loader_path", "-o", folder / "tools/both")
+    run("clang", old, root / "main.c", away / "libz9.dylib", room, "-Wl,-rpath,@loader_path/../lib", "-o", folder / "bin/ff")
+    run("clang", old, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib", root / "z.c", "-install_name", "@rpath/x.dylib", "-o", folder / "lib/both.dylib")
+    run("clang", old, root / "main.c", away / "libz9.dylib", room, "-Wl,-rpath,@executable_path/../Resources/lib", "-o", root / "ready")
+    for tool in ("near", "far", "both"):
+        run(folder / "tools" / tool)
+    app = folder / "dist/Tiny Tool.app"
+    said = run(SEAL, "build", "--binary", root / "ready", folder)
+    assert "Copied libdeep.dylib, libz9.dylib into the app" in said.replace("libz9.dylib, libdeep.dylib", "libdeep.dylib, libz9.dylib") and "note" not in said, said
+    away.rename(root / "gone")
+    for tool in ("tools/near", "tools/far", "tools/both", "bin/ff"):
+        run(app / "Contents/Resources" / tool)
+        # Its signature still has its own name.
+        assert f"Identifier={Path(tool).name}\n" in signature(app / "Contents/Resources" / tool), signature(app / "Contents/Resources" / tool)
+    run(app / "Contents/MacOS/tiny-tool")
+    assert "No problems found" in run(SEAL, "doctor", folder)
+
+
 def helpers_left_alone(root):
     """Programs among the resources that need nothing from outside the app stay as they are."""
     folder = project(root, 'resources = ["bin", "lib"]\nbundle_libraries = true\n')
@@ -2593,9 +2673,9 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

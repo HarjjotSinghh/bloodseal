@@ -41,7 +41,7 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
 /// Stops at a link in `folder`, which `what` names, that leads out of it. Other Macs won't have the rest.
 pub fn refuse_links_out(folder: str, what: str, fix: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let home = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not look in $what", e) }
-    for link in lines_in(find([folder.clone(), "-type", "l"], "")?) {
+    for link in links_among(folder)? {
         let shown = std.text.strip_prefix(link, "$folder/") ?? link
         let leads = std.sys.Fs.resolve(link) catch { e => fail io_problem("could not follow the link $shown in $what", e) }
         if !leads.starts_with("$home/") { fail Problem { message: "the link $shown in $what leads out of the app, to $leads", fix: fix.clone() } }
@@ -93,24 +93,43 @@ pub fn programs_among(folder: str) -> Vec<str> needs { std.sys.Process } fails {
     programs_in(find([folder.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?)
 }
 
+/// The links in `folder`.
+pub fn links_among(folder: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    lines_in(find([folder.clone(), "-type", "l"], "")?)
+}
+
+/// The folders in `folder` that are bundles. Any folder can be called "models.bundle" or "x.plugin", and
+/// SwiftPM makes such ones that hold only files. Those have no Info.plist, and codesign can't sign them.
+pub fn bundles_among(folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let out: Vec<str> = []
+    for path in lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?) {
+        if (!path.ends_with(".bundle") && !path.ends_with(".plugin")) || has_info(path)? { out.push(path.clone()) }
+    }
+    out
+}
+
+/// Whether the folder at `path` has the Info.plist that makes it a bundle.
+priv fn has_info(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    for place in ["Contents", "Resources", "Versions/Current/Resources", "."] { if is_there("$path/$place/Info.plist")? { return true } }
+    false
+}
+
 /// Signs the programs and libraries among the resources in `folder`. With a certificate, all of
 /// them get the same signer as the app. Without one, a signature that is good is left alone.
-pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Process } fails { Problem } {
+pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let programs = programs_among(folder)?
     if programs.is_empty() { return }
-    let folders = lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?)
+    let folders = bundles_among(folder)?
     for path in signing_order(programs, folders) {
         if by.is_ad_hoc() && ask("/usr/bin/codesign", ["--verify", path.clone()], "")?.ok { continue }
         let args = sign_args(by)
         args.push("--preserve-metadata=identifier,entitlements")
         args.push(path.clone())
-        // A folder can have such a name without being a bundle, like a SwiftPM one that holds only
-        // files. codesign has nothing to sign there, and the programs in it have their signatures.
-        if folders.contains(path) {
-            let ran = ask("/usr/bin/codesign", args.clone(), "")?
-            if ran.ok || ran.err.contains("bundle format unrecognized") { continue }
-        }
-        let _ = must("signing ${std.text.strip_prefix(path, "$folder/") ?? path}", "/usr/bin/codesign", args, "")?
+        let name = std.text.strip_prefix(path, "$folder/") ?? path
+        let ran = ask("/usr/bin/codesign", args, "")?
+        if ran.ok { continue }
+        let is_unfinished = ran.err.contains("bundle format unrecognized") || (folders.contains(path) && !has_info(path)?)
+        fail Problem { message: "signing $name failed: ${ran.err.trim().replace("$folder/", "")}", fix: if is_unfinished { "add the Info.plist that a bundle has, or take that folder out of the app" } else { "" } }
     }
 }
 

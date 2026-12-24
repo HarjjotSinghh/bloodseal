@@ -46,19 +46,22 @@ priv fn look_at(file: str) -> Nature needs { std.sys.Process } fails { Problem }
     nature_of(must("reading a program in the resources", "/usr/bin/otool", ["-m", "-h", "-l", file.clone()], "")?)
 }
 
-/// Whether the file `inner`, a path inside the resources, is not in a bundle of its own. A bundle brings
-/// its libraries along and has rules for finding them.
-pub fn is_loose(inner: str) -> bool {
-    for kind in [".app/", ".framework/", ".xpc/", ".appex/", ".bundle/", ".plugin/"] { if inner.contains(kind) { return false } }
+/// Whether the file at `path` is in none of `bundles`. A bundle brings its libraries along and has rules
+/// for finding them.
+pub fn is_loose(path: str, bundles: Vec<str>) -> bool {
+    for b in bundles { if path.starts_with("$b/") { return false } }
     true
 }
 
 /// The programs and libraries of `app` that lie loose among its resources, each as its path in there.
-priv fn loose_programs(app: str, all: Vec<str>) -> Vec<str> {
+priv fn loose_programs(app: str, all: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let resources = "$app/Contents/Resources"
     let out: Vec<str> = []
+    if !is_there(resources)? { return out }
+    let bundles = bundles_among(resources)?
     for path in all {
-        let inner = std.text.strip_prefix(path, "$app/Contents/Resources/") ?? ""
-        if !inner.is_empty() && is_loose(inner) { out.push(inner) }
+        let inner = std.text.strip_prefix(path, "$resources/") ?? ""
+        if !inner.is_empty() && is_loose(path, bundles) { out.push(inner) }
     }
     out.sort()
     out
@@ -86,8 +89,11 @@ pub fn way_to_libraries(inner: str) -> str {
 pub fn extras_of(p: Project, c: Config, app: str, program_home: str) -> Extras needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let resources = "$app/Contents/Resources"
     let all = programs_among(resources)?
-    let out = Extras { loaders: [], names: [std.path.file_name(path) ?? "" for path in all], left: [] }
-    for inner in loose_programs(app, all) {
+    // A link to a library is as good as the library to whoever looks for that name.
+    let named = all.clone()
+    for link in links_among(resources)? { named.push(link.clone()) }
+    let out = Extras { loaders: [], names: [std.path.file_name(path) ?? "" for path in named], left: [] }
+    for inner in loose_programs(app, all)? {
         let file = "$resources/$inner"
         let looked: Result<Nature, Problem> = try look_at(file)
         let is = match move looked {
@@ -123,7 +129,7 @@ pub fn resource_faults(app: str, c: Config, asks: Demands) -> ResourceFaults nee
     let needs_what: Vec<str> = []
     let newer: Vec<str> = []
     let newest = ""
-    for inner in loose_programs(whole, all) {
+    for inner in loose_programs(whole, all)? {
         let file = "$whole/Contents/Resources/$inner"
         let looked: Result<Nature, Problem> = try look_at(file)
         let is = match move looked { .Ok(nature) => nature, .Err(_) => continue }

@@ -23,7 +23,7 @@ test "what is for this Mac" {
 test "the way from a resource to the libraries" {
     assert way_to_libraries("tool") == "@loader_path/../Frameworks"
     assert way_to_libraries("bin/deep/tool") == "@loader_path/../../../Frameworks"
-    assert is_loose("bin/tool") && !is_loose("Helper.app/Contents/MacOS/helper") && is_loose("my.app")
+    assert is_loose("bin/tool", ["Helper.app"]) && !is_loose("Helper.app/Contents/MacOS/helper", ["Helper.app"]) && is_loose("Helper.apple", ["Helper.app"])
 }
 
 test "long lists are cut" {
