@@ -101,6 +101,16 @@ about = "Switches a lamp on and off"
 
 [docs/homebrew.md](docs/homebrew.md) has the steps.
 
+## When you release a new version
+
+People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
+
+```sh
+blood pkg add github:HarjjotSinghh/bloodseal@v0.19.0 --path updates --caps Clock,Env,Fs,Process
+```
+
+It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.
+
 ## Signing
 
 By default the signature is ad hoc: the app runs, but the signature names nobody, and macOS forgets the permissions people gave the app each time you build a new version.
