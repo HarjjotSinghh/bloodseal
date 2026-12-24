@@ -37,7 +37,7 @@ test "names that can't be read from the code" {
 }
 
 test "code that opens a window" {
-    for line in ["deps: [Dep { name: \"ui\", path: \"../ui\" }]", "Dep { name: \"ui.app\" }", "ui.app.run(lamp)", "@objc_class(\"NSApplication\")", "frameworks: [\"AppKit\"]", "fn init(flags: u32) -> i32 = \"SDL_Init\"", "= \"glfwCreateWindow\"", "libs: [\"SDL3\"]"] { assert names_a_window(line) }
+    for line in ["deps: [Dep { name: \"ui\", path: \"../ui\" }]", "Dep { name: \"ui.app\" }", "ui.app.run(lamp)", "@objc_class(\"NSApplication\")", "frameworks: [\"AppKit\"]", "fn init(flags: u32) -> i32 = \"SDL_Init\"", "= \"glfwCreateWindow\"", "libs: [\"SDL3\"]", "ld_flags: [\"-lSDL3\"]", "open(\"/opt/homebrew/lib/libraylib.dylib\")", "gui.app.run(ui.app.lamp())"] { assert names_a_window(line) }
     // Settings of git, a list of languages, a program that computes on the graphics chip, words in comments.
     for line in ["[color \"ui\"]", "(\"Metal\", \".metal\"), (\"SDL\", \".sdl\")", "frameworks: [\"Metal\"]", "// as in NSWindow", "gui.app.run()", "let NSAppearance = 1"] { assert !names_a_window(line) }
     let long = "raylib"

@@ -123,13 +123,19 @@ pub fn names_a_window(text: str) -> bool {
         let code = without_comment(line)
         // Metal is no sign, because programs also compute with it.
         for sign in ["name: \"ui\"", "name: \"ui.app\"", "ui.app.", "NSApp", "NSApplication", "NSWindow", "NSPanel", "AppKit", "WKWebView", "MTKView", "CAMetalLayer", "SDL_", "SDL2", "SDL3", "glfw", "raylib", "sokol_", "webview_"] {
-            let at = std.text.find(code, sign) catch { std.NotFound => continue }
             // `SDL_Init` starts with its sign. The others are whole words, or `gui.app.` would count.
-            let before = if at == 0 { 32 } else { std.text.byte(code, at - 1) }
-            let end = at + sign.len()
-            let after = if end >= code.len() { 32 } else { std.text.byte(code, end) }
             let is_start = sign.ends_with("_") || sign.ends_with(".") || sign == "glfw"
-            if !is_letter_or_digit(before) && (is_start || !is_letter_or_digit(after)) { return true }
+            let from: u64 = 0
+            for _ in 0..code.len() {
+                let at = std.text.find_from(code, sign, from) catch { std.NotFound => break }
+                let end = at + sign.len()
+                let before = if at == 0 { 32 } else { std.text.byte(code, at - 1) }
+                let after = if end >= code.len() { 32 } else { std.text.byte(code, end) }
+                // As the linker has it, `-lSDL3`, or as its file is called, `libSDL3.dylib`.
+                let is_library = code[0..at].ends_with("\"-l") || code[0..at].ends_with("lib") && after == 46
+                if (is_library || !is_letter_or_digit(before)) && (is_start || !is_letter_or_digit(after)) { return true }
+                from = end
+            }
         }
     }
     false
