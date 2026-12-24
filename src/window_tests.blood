@@ -1,0 +1,135 @@
+namespace bloodseal
+
+priv fn number(file: Vec<u8>, at: u64) -> u64 {
+    let n: u64 = 0
+    for i in at..at + 4 { n = n * 256 + file[i].to_u64() }
+    n
+}
+
+priv fn letters(file: Vec<u8>, at: u64) -> str { std.text.from_utf8_lossy(file.view_of()[at..at + 4]) }
+
+/// The position in the file, and the size, of the block with this number. Every block has to
+/// start at a multiple of its size.
+priv fn block(file: Vec<u8>, index: u64) -> (u64, u64) {
+    let word = number(file, 4 + 2048 + 8 + 4 * index)
+    let size: u64 = 1 << (word % 32)
+    let at = word / 32 * 32
+    assert at % size == 0
+    assert 4 + at + size <= file.len()
+    (4 + at, size)
+}
+
+struct Found {
+    name: Vec<u16>,
+    code: str,
+    kind: str,
+    value: Vec<u8>,
+}
+
+/// Reads the records back by following the file's own numbers.
+priv fn found_in(file: Vec<u8>) -> Vec<Found> {
+    let tree = block(file, 1).0
+    let records = block(file, number(file, tree))
+    let at = records.0
+    assert number(file, at) == 0
+    let count = number(file, at + 4)
+    assert count == number(file, tree + 8)
+    at = at + 8
+    let out: Vec<Found> = []
+    for _ in 0..count {
+        let units = number(file, at)
+        let name: Vec<u16> = []
+        for i in 0..units { name.push((number(file, at + 4 + 2 * i) / 65536).to_u16()) }
+        at = at + 4 + 2 * units
+        let code = letters(file, at)
+        let kind = letters(file, at + 4)
+        at = at + 8
+        let size: u64 = 4
+        if kind == "blob" { size = number(file, at); at = at + 4 }
+        out.push(Found { name, code, kind, value: file.slice(at, at + size) })
+        at = at + size
+    }
+    assert at <= records.0 + records.1
+    out
+}
+
+priv fn long(name: str, code: str) -> Record { Record { name: name.clone(), code: code.clone(), kind: "long", value: [0, 0, 0, 1] } }
+
+test "names in UTF-16" {
+    assert utf16("Aé") == [65, 233]
+    assert utf16("e\u{301}") == [101, 769]
+    assert utf16("\u{1F600} x") == [55357, 56832, 32, 120]
+    assert utf16("\u{FFFF}\u{10000}\u{10FFFF}") == [65535, 55296, 56320, 56319, 57343]
+}
+
+test "the window file reads back, in Finder's order" {
+    let file = finder_file([long("\u{1F600} Fun.app", "Iloc"), long("Lo\u{308}we.app", "Iloc"), long("Applications", "Iloc"), long("applications.app", "Iloc"), long("Zoo.app", "Iloc"), long(".", "vSrn"), long(".", "bwsp"), long(".", "icvp")])?
+    let all = found_in(file)
+    let order = ""
+    for f in all { order.push("${f.name.len()}${f.code} ") }
+    assert order == "1bwsp 1icvp 1vSrn 12Iloc 16Iloc 9Iloc 7Iloc 10Iloc "
+    assert all[3].name == utf16("Applications")
+    assert all[5].name == utf16("Lo\u{308}we.app")
+    assert all[7].name == utf16("\u{1F600} Fun.app")
+    assert all[7].value == [0, 0, 0, 1]
+}
+
+test "values keep their bytes" {
+    let blob: Vec<u8> = [9, 8, 7, 6, 5]
+    let all = found_in(finder_file([Record { name: "b", code: "Iloc", kind: "blob", value: blob.clone() }, Record { name: "a", code: "icvl", kind: "type", value: std.bytes.of_str("icnv") }])?)
+    assert all[0].kind == "type"
+    assert all[0].value == std.bytes.of_str("icnv")
+    assert all[1].value == blob
+}
+
+test "blocks and free space fill the file's address space once" {
+    let file = finder_file([long(".", "vSrn")])?
+    assert number(file, 0) == 1
+    assert letters(file, 4) == "Bud1"
+    assert number(file, 8) == 2048
+    assert number(file, 12) == 2048
+    assert number(file, 16) == 2048
+    assert block(file, 0) == (4 + 2048, 2048)
+    assert block(file, 1) == (4 + 32, 32)
+    assert block(file, 2) == (4 + 4096, 4096)
+    assert file.len() == 4 + 8192
+
+    // The name of the tree and its block, then the free blocks by size.
+    let at: u64 = 4 + 2048 + 8 + 4 * 256
+    assert number(file, at) == 1
+    assert file[at + 4] == 4
+    assert letters(file, at + 5) == "DSDB"
+    assert number(file, at + 9) == 1
+    at = at + 13
+    let space: u64 = 32 + 32 + 2048 + 4096
+    for power in 0..32 {
+        let count = number(file, at)
+        at = at + 4
+        for _ in 0..count {
+            let size: u64 = 1 << power
+            assert number(file, at) % size == 0
+            space = space + size
+            at = at + 4
+        }
+    }
+    assert space == 1 << 31
+    assert at <= 4 + 2048 + 2048
+}
+
+test "a name too long for one block is refused" {
+    let name = ""
+    for _ in 0..2100 { name.push("x") }
+    assert (try finder_file([long(name, "Iloc")])) is .Err(_)
+}
+
+test "long names get bigger icons" {
+    assert window_layout("Lamp.app").icon == 128
+    assert window_layout("A Remarkably Long Application Name For Checking.app").icon == 192
+    assert window_layout("ランプランプランプランプランプ.app").icon == 192
+    // Both icons are inside the window, as far from its left side as from its right.
+    for name in ["Lamp.app", "A Remarkably Long Application Name For Checking.app"] {
+        let l = window_layout(name)
+        assert l.app_x + l.applications_x == l.width
+        assert l.app_x > l.icon / 2
+    }
+}
