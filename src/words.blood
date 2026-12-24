@@ -1,0 +1,61 @@
+/// Words people type: names in plain letters, and what a misspelled one was meant to be.
+namespace bloodseal
+
+/// The plain letters for U+00C0 to U+017F, in the order Unicode has them. A hyphen stands for a
+/// character that is no letter.
+priv const PLAIN: str = "a a a a a a ae c e e e e i i i i d n o o o o o - o u u u u y th ss a a a a a a ae c e e e e i i i i d n o o o o o - o u u u u y th y a a a a a a c c c c c c c c d d d d e e e e e e e e e e g g g g g g g g h h h h i i i i i i i i i i ij ij j j k k k l l l l l l l l l l n n n n n n n n n o o o o o o oe oe r r r r r r s s s s s s s s t t t t t t u u u u u u u u u u u u w w y y y z z z z z z s"
+
+/// `s` with plain letters for the accented ones of most European languages, in lowercase: `Süper` as
+/// `Super`. An accent that is a character of its own, as in names that Finder made, goes away.
+pub fn plain_letters(s: str) -> str {
+    let plain = PLAIN.split(" ")
+    let out = ""
+    let skip = false
+    for i in 0..s.len() {
+        if skip { skip = false; continue }
+        let b = std.text.byte(s, i)
+        let next: u8 = if i + 1 < s.len() { std.text.byte(s, i + 1) } else { 0 }
+        if b >= 0xC3 && b <= 0xC5 {
+            out.push(plain[(b - 0xC3).to_u64() * 64 + (next - 128).to_u64()])
+            skip = true
+        }
+        // Romanian has its s and t with a comma further on.
+        else if b == 0xC8 && next >= 0x98 && next <= 0x9B { out.push(if next < 0x9A { "s" } else { "t" }); skip = true }
+        else if b == 0xCC || (b == 0xCD && next < 0xB0) { skip = true }
+        // The rest stays one byte per byte, as `slug` needs no more than that.
+        else { out.push_byte(if b < 128 { b & 127 } else { 45 }) }
+    }
+    out
+}
+
+/// How many letters to add, drop, change or swap with a neighbour to make `a` into `b`.
+pub fn edits(a: str, b: str) -> u64 {
+    // One row per letter of `a`, and the row before the last for the swaps.
+    let older: Vec<u64> = []
+    let old: Vec<u64> = [j for j in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let row: Vec<u64> = [i + 1]
+        for j in 0..b.len() {
+            let same = std.text.byte(a, i) == std.text.byte(b, j)
+            let best = old[j] + (if same { 0 } else { 1 })
+            if old[j + 1] + 1 < best { best = old[j + 1] + 1 }
+            if row[j] + 1 < best { best = row[j] + 1 }
+            if i > 0 && j > 0 && std.text.byte(a, i) == std.text.byte(b, j - 1) && std.text.byte(a, i - 1) == std.text.byte(b, j) && older[j - 1] + 1 < best { best = older[j - 1] + 1 }
+            row.push(best)
+        }
+        older = old
+        old = row
+    }
+    old[b.len()]
+}
+
+/// The word in `known` that `word` was probably meant to be, or "" when none is close.
+pub fn meant(word: str, known: Vec<str>) -> str {
+    let least: u64 = if word.len() < 3 { 1 } else if word.len() < 5 { 2 } else if word.len() < 7 { 3 } else { 4 }
+    let found = ""
+    for k in known {
+        let n = edits(word, k)
+        if n < least { least = n; found = k.clone() }
+    }
+    found
+}

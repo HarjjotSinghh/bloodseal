@@ -333,14 +333,15 @@ pub fn program_name(c: Config) -> str {
     if name.is_empty() { "app" } else { name }
 }
 
-/// `name` in lowercase letters, digits and hyphens. Empty when nothing in it can be kept.
+/// `name` in lowercase letters, digits and hyphens, without accents. Empty when nothing in it can be kept.
 pub fn slug(name: str) -> str {
     let out = ""
-    for i in 0..name.len() {
-        let b = std.text.byte(name, i)
+    for i in 0..plain.len() {
+        let b = std.text.byte(plain, i)
         if is_letter_or_digit(b) { out.push_byte((if b >= 65 && b <= 90 { b + 32 } else { b }) & 127) }
         else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
     }
     if out.ends_with("-") { out = std.text.strip_suffix(out, "-") ?? "" }
     out
 }
+    let plain = plain_letters(name)

@@ -126,6 +126,11 @@ test "mistakes in links, documents and extra keys are named" {
     assert refusal("$SMALL[[documents]]\nname = \"A\"\ncolour = \"a\"").contains("documents.colour")
     assert refusal("$SMALL[info]\nCFBundleVersion = \"2\"").contains("bloodseal writes CFBundleVersion itself")
     assert refusal("$SMALL[info]\nWhen = 2026-01-01").contains("is a date")
+    assert slug("Süper Äpp") == "super-app"
+    // The same, with each accent as a character of its own.
+    assert slug("Su\u{308}per A\u{308}pp") == "super-app"
+    assert slug("Straße Œuvre Žluťoučký kůň Łódź İstanbul Ștefan ſÿ") == "strasse-oeuvre-zlutoucky-kun-lodz-istanbul-stefan-sy"
+    assert slug("Þór × ðĳ–Ø") == "thor-dij-o"
     assert refusal("$SMALL[info]\nNSCameraUsageDescription = \"x\"").contains("itself")
     assert refusal("$SMALL[info]\nCFBundlePackageType = \"BNDL\"").contains("itself")
     assert refusal("$SMALL[info]\nurl_schemes = [\"lamp\"]").contains("url_schemes is under [info]")
