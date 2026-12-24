@@ -341,6 +341,7 @@ priv fn run(command: Cli) -> u8 needs { Endings, Handover, std.sys.Clock, std.sy
             }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
             if !tap.is_empty() { say("It updates $repository with a key from the secret HOMEBREW_TAP_KEY. To make one: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/homebrew.md#a-key-for-the-tap") }
+            if !c.update_key.is_empty() { say("It signs the update with the secret UPDATE_KEY. To add it: gh secret set UPDATE_KEY < \"${update_key_file(c.id)?}\"") }
             say_builds_in_git(p)?
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
             0

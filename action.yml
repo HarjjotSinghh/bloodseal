@@ -18,6 +18,8 @@ inputs:
   cask:
     description: Set to true to also write a cask, the file Homebrew installs the app from. A command-line tool gets its formula without this.
     default: "false"
+  update-key:
+    description: The private key that bloodseal update-key made, for an app that installs its own updates. Keep it in a secret. An app with an update_key in its settings needs this.
   inspect:
     description: Set to false to go on even when bloodseal inspect finds a problem people on other Macs would have with the .dmg or .tar.gz.
     default: "true"
@@ -43,6 +45,12 @@ outputs:
   formula:
     description: The path of the Homebrew formula, for a command-line tool whose settings have a homepage and an about.
     value: ${{ steps.pack.outputs.formula }}
+  zip:
+    description: The path of the .zip that people's apps download, if you gave an update-key.
+    value: ${{ steps.pack.outputs.zip }}
+  update:
+    description: The path of the signed file about that .zip. The release needs both.
+    value: ${{ steps.pack.outputs.update }}
   version:
     description: The version of the app or tool.
     value: ${{ steps.pack.outputs.version }}
@@ -60,3 +68,4 @@ runs:
         BLOOD_VERSION: ${{ inputs.blood }}
         CASK: ${{ inputs.cask }}
         INSPECT: ${{ inputs.inspect }}
+        UPDATE_KEY: ${{ inputs.update-key }}

@@ -83,6 +83,18 @@ test "a release workflow that updates a tap" {
     assert !none.contains("bloodseal/tap") && !none.contains("HOMEBREW_TAP_KEY")
 }
 
+test "a release workflow for an app that installs its own updates" {
+    let app = Release { folder: ".", blood: "", certificate: false, cask: false, min_macos: "15.0", updates: true }
+    let text = release_workflow(app)
+    let checked = std.text.find(text, "KEY_IS_SET: $${{ secrets.UPDATE_KEY != '' }}\n      - id: seal\n") ?? 0
+    assert checked > 0
+    assert text.contains("          update-key: $${{ secrets.UPDATE_KEY }}\n")
+    assert text.contains("\"$$DMG\" \"$$CHECKSUM\" \"$$ZIP\" \"$$UPDATE\"\n")
+    assert text.contains("          ZIP: $${{ steps.seal.outputs.zip }}\n          UPDATE: $${{ steps.seal.outputs.update }}\n")
+    let none = release_workflow(Release { updates: false, ..app.clone() })
+    assert !none.contains("UPDATE") && !none.contains("ZIP") && !none.contains("KEY_IS_SET")
+}
+
 test "names of taps" {
     assert tap_repository("you/tap")? == "you/homebrew-tap" && tap_repository("you/homebrew-tap")? == "you/homebrew-tap"
     assert tap_repository("Some-One/homebrew-a_b.c")? == "Some-One/homebrew-a_b.c"

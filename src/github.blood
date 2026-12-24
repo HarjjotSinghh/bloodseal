@@ -19,10 +19,19 @@ pub struct Release {
     tool: str = "",
     /// The repository of the Homebrew tap that gets the cask or formula, or "".
     tap: str = "",
+    /// Whether people's apps install the release themselves, which takes a signed update.
+    updates: bool = false,
 }
 
 /// `'` around it, the way YAML wants it. The caller has refused line breaks and GitHub's own `$${{`.
 priv fn yaml_text(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+/// A step that stops the job when the repository has no secret called `name`.
+priv fn needs_secret(name: str) -> str {
+    let step = "      - run: |\n          [ \"$$KEY_IS_SET\" = true ] || { echo \"::error::nothing is released yet: the secret $name is missing. Add it, then run this job again\"; exit 1; }\n"
+    step.push("        env:\n          KEY_IS_SET: $${{ secrets.$name != '' }}\n")
+    step
+}
 
 pub fn release_workflow(r: Release) -> str {
     let settings = ""
@@ -33,6 +42,7 @@ pub fn release_workflow(r: Release) -> str {
         settings.push("          certificate: $${{ secrets.MAC_CERTIFICATE }}\n")
         settings.push("          certificate-password: $${{ secrets.MAC_CERTIFICATE_PASSWORD }}\n")
     }
+    if r.updates { settings.push("          update-key: $${{ secrets.UPDATE_KEY }}\n") }
     let file = if r.tool.is_empty() { "DMG" } else { "ARCHIVE" }
     let out = "# Pushing a tag such as v1.0.0 makes a release with the ${if r.tool.is_empty() { ".dmg" } else { ".tar.gz" }}. $WRITTEN_BY\n"
     out.push("name: Release\non:\n  push:\n    tags: [\"v*\"]\npermissions:\n  contents: write\njobs:\n  mac:\n")
@@ -41,25 +51,25 @@ pub fn release_workflow(r: Release) -> str {
     out.push("    runs-on: $runner\n    steps:\n")
     out.push("      - uses: actions/checkout@v7\n")
     if r.history { out.push("        with:\n          # The build number counts the commits.\n          fetch-depth: 0\n") }
-    if !r.tap.is_empty() {
-        // The same release can't be made twice, so a missing key has to stop the job before there is one.
-        out.push("      - run: |\n          [ \"$$KEY_IS_SET\" = true ] || { echo \"::error::nothing is released yet: the secret HOMEBREW_TAP_KEY is missing. Add it, then run this job again\"; exit 1; }\n")
-        out.push("        env:\n          KEY_IS_SET: $${{ secrets.HOMEBREW_TAP_KEY != '' }}\n")
-    }
+    // The same release can't be made twice, so a missing key has to stop the job before there is one.
+    if r.updates { out.push(needs_secret("UPDATE_KEY")) }
+    if !r.tap.is_empty() { out.push(needs_secret("HOMEBREW_TAP_KEY")) }
     out.push("      - id: seal\n        uses: HarjjotSinghh/bloodseal@v$VERSION\n")
     if !settings.is_empty() { out.push("        with:\n$settings") }
     out.push("      - run: |\n          [ \"$$TAG\" = \"v$$VERSION\" ] || { echo \"::error::the tag is $$TAG, but the ${if r.tool.is_empty() { "app" } else { "tool" }} is version $$VERSION\"; exit 1; }\n")
     // The file Homebrew reads: a cask for an app, and a formula for a tool.
     let brew = if r.tool.is_empty() { "CASK" } else { "FORMULA" }
     let brew_file = if r.cask { " \"$$$brew\"" } else { "" }
+    let update_files = if r.updates { " \"$$ZIP\" \"$$UPDATE\"" } else { "" }
     out.push("          [ -z \"$$CHANGES\" ] || NOTES=\"$$(cat \"$$CHANGES\"; echo; echo \"$$NOTES\")\"\n")
-    out.push("          gh release create \"$$TAG\" --verify-tag --notes \"$$NOTES\" --generate-notes \"$$$file\" \"$$CHECKSUM\"$brew_file\n")
+    out.push("          gh release create \"$$TAG\" --verify-tag --notes \"$$NOTES\" --generate-notes \"$$$file\" \"$$CHECKSUM\"$brew_file$update_files\n")
     out.push("        env:\n          GH_TOKEN: $${{ github.token }}\n          TAG: $${{ github.ref_name }}\n")
     out.push("          VERSION: $${{ steps.seal.outputs.version }}\n")
     out.push("          $file: $${{ steps.seal.outputs.${in_lowercase(file)} }}\n")
     out.push("          CHECKSUM: $${{ steps.seal.outputs.checksum }}\n")
     out.push("          CHANGES: $${{ steps.seal.outputs.changes }}\n")
     if r.cask { out.push("          $brew: $${{ steps.seal.outputs.${in_lowercase(brew)} }}\n") }
+    if r.updates { out.push("          ZIP: $${{ steps.seal.outputs.zip }}\n          UPDATE: $${{ steps.seal.outputs.update }}\n") }
     // GitHub puts these above the notes it writes itself.
     if r.tool.is_empty() {
         out.push("          NOTES: |\n            This app needs an Apple silicon Mac with macOS ${r.min_macos} or later. Open the `.dmg` and drag the app to Applications.\n\n")
@@ -137,6 +147,7 @@ pub fn write_workflow(p: Project, c: Config, tap: str) -> str needs { std.sys.Fs
         history: c.counts_commits,
         tool: if c.tool { tool_name(c) } else { "" },
         tap: tap.clone(),
+        updates: !c.update_key.is_empty(),
     })
     std.sys.Fs.make_dir_all("$top/.github/workflows") catch { e => fail io_problem("could not make the folder for the workflow", e) }
     write_shared(path, text, "could not write the workflow")?

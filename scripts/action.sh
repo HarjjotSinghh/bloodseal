@@ -9,6 +9,15 @@ stop() { echo "::error title=bloodseal::$1"; exit 1; }
 here="$(cd "$(dirname "$0")/.." && pwd -P)"
 [ "$(uname -sm)" = "Darwin arm64" ] || stop "this needs an Apple silicon Mac; set runs-on: macos-15"
 [ -f "$APP_FOLDER/package.blood" ] || stop "there is no package.blood in the folder $APP_FOLDER"
+# usage: setting NAME   What the app's settings say above their first [table], when it is one plain word.
+setting() { sed -nE -e '/^[[:space:]]*\[/q' -e "s/^[[:space:]]*[\"']?$1[\"']?[[:space:]]*=[[:space:]]*[\"']([A-Za-z0-9+/=]+)[\"'].*/\1/p" "$APP_FOLDER/bloodseal.toml" 2>/dev/null || true; }
+# From here on only this script knows the key, and no program it starts, such as before_build.
+update_key="${UPDATE_KEY:-}"
+unset UPDATE_KEY
+# People's apps could never install this version, so nothing gets built or released without the key.
+if [ -n "$(setting update_key)" ] && [ -z "$update_key" ]; then
+    stop "bloodseal.toml has an update_key, but the input update-key is empty. Put the private half in the secret UPDATE_KEY and pass it on, as docs/github.md says"
+fi
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/bloodseal.XXXXXX")"
 keychain=""
 before=()
@@ -97,9 +106,7 @@ if [ -n "$CERTIFICATE" ]; then
 fi
 unset CERTIFICATE CERTIFICATE_PASSWORD
 
-# The settings say whether it is a tool, above their first [table].
-kind="$(sed -nE -e '/^[[:space:]]*\[/q' -e "s/^[[:space:]]*[\"']?kind[\"']?[[:space:]]*=[[:space:]]*[\"']([a-z]+)[\"'].*/\1/p" "$APP_FOLDER/bloodseal.toml" 2>/dev/null || true)"
-if [ "$kind" = tool ]; then pack=tar; else pack=dmg; fi
+if [ "$(setting kind)" = tool ]; then pack=tar; else pack=dmg; fi
 "$seal" $pack ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
 "$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said-doctor"
 # usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
@@ -127,6 +134,13 @@ else
 fi
 : >"$work/said-cask"
 if [ "${CASK:-false}" = true ] && [ $pack = dmg ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; fi
+: >"$work/said-zip"
+if [ -n "$update_key" ]; then
+    # The same app once more, as the .zip that people's apps download, and the signed file about it.
+    # The key's file goes away with $work.
+    (umask 077 && printf '%s\n' "$update_key" >"$work/update.key")
+    "$seal" zip --no-build --update-key "$work/update.key" "$APP_FOLDER" | tee "$work/said-zip"
+fi
 app="$(last Built "$work/said")"
 {
     echo "app=$app"
@@ -140,6 +154,7 @@ app="$(last Built "$work/said")"
     echo "checksum=$(last "Checksum in" "$work/said")"
     echo "changes=$changes"
     if [ $pack = dmg ]; then echo "cask=$(last Wrote "$work/said-cask")"; fi
+    if [ -n "$update_key" ]; then echo "zip=$(last Packed "$work/said-zip")"; echo "update=$(last "Signed update in" "$work/said-zip")"; fi
     # Doctor's line about the settings: the name, the version, the id and the oldest macOS.
     echo "version=$(sed -nE 's/^ok +.* ([0-9]+(\.[0-9]+)*), [A-Za-z0-9.-]+, for macOS [0-9.]+ and later$/\1/p' "$work/said-doctor" | head -n 1)"
 } >>"${GITHUB_OUTPUT:-/dev/stdout}"
