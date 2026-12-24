@@ -96,8 +96,9 @@ priv fn look_at_picture(mut all: Vec<Finding>, p: Project, icon: str) needs { st
     good(mut all, "icon $icon")
 }
 
-/// Answers the name of the type macOS has for each file extension.
-priv const TYPES_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => { const type = T.typeWithFilenameExtension(x); return type.isNil() ? '' : type.identifier.js }).join('\\n') }"
+/// Answers the name of the type that macOS itself has for each file extension, or an empty line.
+/// Types that other apps brought along don't count: not every Mac has those apps.
+priv const TYPES_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => { const type = T.typeWithFilenameExtension(x); if (type.isNil()) return ''; const from = ObjC.castRefToObject($$.UTTypeCopyDeclaringBundleURL(type.identifier)); return !from.isNil() && from.path.js.startsWith('/System/') ? type.identifier.js : '' }).join('\\n') }"
 
 priv fn look_at_documents(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     for icon in document_icons(c) { look_at_picture(mut all, p, icon) }
@@ -107,7 +108,7 @@ priv fn look_at_documents(mut all: Vec<Finding>, p: Project, c: Config) needs { 
         for x in d.extensions { args.push(x.clone()) }
         let types = ask("/usr/bin/osascript", args, "")?.out.split("\n")
         for i in 0..d.extensions.len() {
-            if i >= types.len() || types[i].starts_with("dyn.") || !is_reserved(types[i].trim()) { continue }
+            if i >= types.len() || types[i].trim().is_empty() { continue }
             note(mut all, "macOS has its own type for .${d.extensions[i]} files, and that one wins over ${d.own_type}", "use types = [\"${types[i].trim()}\"] for them")
         }
     }

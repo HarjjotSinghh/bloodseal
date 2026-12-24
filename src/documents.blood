@@ -73,7 +73,7 @@ priv fn is_type(s: str) -> bool {
 }
 
 /// Whether only macOS may declare a type called `s`. It ignores anyone else's.
-pub fn is_reserved(s: str) -> bool {
+priv fn is_reserved(s: str) -> bool {
     let small = in_lowercase(s)
     small.starts_with("public.") || small.starts_with("com.apple.") || small.starts_with("dyn.")
 }
