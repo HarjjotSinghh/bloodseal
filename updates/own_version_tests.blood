@@ -1,0 +1,22 @@
+namespace updates
+
+test "an app knows its own version" {
+    let plist = "/Applications/Lamp.app/Contents/Info.plist"
+    provide { std.sys.MemFs, Says("1.2.0\n", "", 0) } {
+        std.sys.Fs.make_dir_all("/Applications/Lamp.app/Contents/MacOS")?
+        std.sys.Fs.write_atomic("/Applications/Lamp.app/Contents/MacOS/lamp", std.bytes.of_str("x").view_of())?
+        assert own_version() == .Some("1.2.0")
+        assert Runs.so_far()[0].ends_with(plist)
+    }
+    for odd in ["", "dev", "1.0 (3)"] {
+        provide { std.sys.MemFs, Says(odd, "", 0) } { assert own_version() is .None }
+    }
+    provide { std.sys.MemFs, std.sys.Process.Test } { assert own_version() is .None }
+}
+
+test "only a program inside an app has an Info.plist" {
+    assert app_contents("/Users/ann/My apps/Lamp.app/Contents/MacOS/lamp") == "/Users/ann/My apps/Lamp.app/Contents"
+    for other in ["", "/lamp", "/usr/local/bin/lamp", "/Users/ann/lamp/out/lamp", "/Users/ann/MacOS/lamp", "/Applications/Lamp.app/Contents/Helpers/lamp"] {
+        assert app_contents(other) == ""
+    }
+}

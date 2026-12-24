@@ -1,0 +1,24 @@
+/// Finds the version of the app a program runs in.
+namespace updates
+
+/// The version in the Info.plist of the app this program runs in. `.None` outside an app, for
+/// example in a command-line tool or a program you just compiled.
+pub fn own_version() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    // The program may have been started through a link in another folder.
+    let contents = app_contents(std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? "")
+    if contents.is_empty() { return .None }
+    let command = std.sys.command("/usr/bin/plutil")
+    command.args = ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", "$contents/Info.plist"]
+    command.timeout_ns = WAIT_NS
+    if (try std.sys.Process.run_status(command)) is .Ok(ended) {
+        let version = ended.stdout.trim()
+        if ended.status is .Code { code: 0 } && is_version(version) { return .Some(version.clone()) }
+    }
+    .None
+}
+
+/// The Contents folder of the app that `program` is the main program of, or nothing.
+fn app_contents(program: str) -> str {
+    let contents = std.text.strip_suffix(std.path.parent(program) ?? "", "/MacOS") ?? ""
+    if contents.ends_with(".app/Contents") { contents } else { "" }
+}
