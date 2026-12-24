@@ -113,6 +113,10 @@ blood pkg add github:HarjjotSinghh/bloodseal@v0.24.0 --path updates --caps Clock
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.
 
+## Opening at login
+
+`login`, another small Blood package in this repository, gives your app an "Open at login" switch. [docs/login.md](docs/login.md) shows how to add it.
+
 ## Signing
 
 By default the signature is ad hoc: the app runs, but the signature names nobody, and macOS forgets the permissions people gave the app each time you build a new version.
