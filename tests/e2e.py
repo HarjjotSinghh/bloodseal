@@ -1417,7 +1417,10 @@ puts JSON.generate(SEEN)
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
-    folder = project(root)
+    folder = project(root, 'before_build = ["./setup.sh"]\n')
+    # It prints lines like bloodseal's own, which must not end up in the outputs.
+    (folder / "setup.sh").write_text("#!/bin/sh\nprintf '%s\\n' 'Built pkg' 'Packed pkg' 'Checksum in pkg' 'Wrote pkg/.stamp'\n")
+    (folder / "setup.sh").chmod(0o755)
     home, temp, outputs = root / "home", root / "temp", root / "outputs"
     (home / "Library/Preferences").mkdir(parents=True)
     temp.mkdir()
