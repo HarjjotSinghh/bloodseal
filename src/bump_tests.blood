@@ -1,0 +1,41 @@
+namespace bloodseal
+
+test "a step raises its part of the version and clears the ones after it" {
+    for (now, step, next) in [
+        ("1.2.3", "major", "2.0.0"), ("1.2.3", "minor", "1.3.0"), ("1.2.3", "patch", "1.2.4"),
+        ("1.2", "major", "2.0"), ("1.2", "minor", "1.3"), ("1.2", "patch", "1.2.1"),
+        ("3", "major", "4"), ("3", "minor", "3.1"), ("0.9.9", "patch", "0.9.10"),
+        ("1.2.3", "1.10.0", "1.10.0"), ("1.2.3", "v2.0.0", "2.0.0"), ("1.2", "1.2.1", "1.2.1"),
+    ] { assert next_version(now, step)? == next }
+}
+
+test "a version has to go up" {
+    for step in ["1.2.3", "1.2.2", "0.9.0", "v1.2.3", "1.3.0-beta", "examples/lamp", "", "Major", "1.2.3.4"] {
+        let got: Result<str, Problem> = try next_version("1.2.3", step)
+        assert got is .Err(_)
+    }
+}
+
+test "a build number goes up, whatever way it is written" {
+    assert next_build("12", "1.2.0", "1.3.0") == "13"
+    assert next_build("1.2.0", "1.2.0", "1.3.0") == "1.3.0"
+    assert next_build("7", "7", "8") == "8"
+    for build in ["", "007", "1.2.0.4", "12a", "2026.12"] { assert next_build(build, "1.2.0", "1.3.0") == "" }
+}
+
+test "only the setting itself changes" {
+    assert with_setting("name = \"Lamp\"\nversion = \"1.2.0\" # not 1.2.0\r\nid = \"a.b\"\n", "version", "1.2.0", "1.3.0") == "name = \"Lamp\"\nversion = \"1.3.0\" # not 1.2.0\r\nid = \"a.b\"\n"
+    assert with_setting("\"version\"='1.2.0'", "version", "1.2.0", "1.3.0") == "\"version\"='1.3.0'"
+    // The same words in a longer text, and in a table.
+    let told = "about = \"\"\"\nversion = \"1.2.0\"\n\"\"\"\n"
+    assert with_setting("${told}version = \"1.2.0\"\n[info]\nversion = \"1.2.0\"\n", "version", "1.2.0", "1.3.0") == "${told}version = \"1.3.0\"\n[info]\nversion = \"1.2.0\"\n"
+    assert with_setting(told, "version", "1.2.0", "1.3.0") == ""
+}
+
+test "only a constant with the version is the app's version" {
+    assert is_version_constant("pub const VERSION: str = \"1.2.0\"", "1.2.0")
+    assert is_version_constant("    const VERSION: str = \"1.2.0\"", "1.2.0")
+    for line in ["const OLDEST: str = \"1.2.0\"", "// const VERSION: str = \"1.2.0\"", "const VERSION: str = \"1.2.0\" // of the file", "let v = \"1.2.0\""] {
+        assert !is_version_constant(line, "1.2.0")
+    }
+}

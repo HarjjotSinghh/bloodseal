@@ -6,6 +6,9 @@ pub struct Manifest {
     version: str = "",
     entry: str = "",
     toolchain: str = "",
+    /// Where the version stands in the text, in bytes, without its quotes.
+    version_from: u64 = 0,
+    version_to: u64 = 0,
 }
 
 /// Reads the text fields at the top level of a manifest. Comments, and anything inside `deps`
@@ -34,7 +37,7 @@ pub fn parse_manifest(text: str) -> Manifest {
             if depth == 1 && end < n {
                 let value = std.text.from_utf8_lossy(std.bytes.of_str(text).view_of()[start..end])
                 if key == "name" { m.name = value }
-                else if key == "version" { m.version = value }
+                else if key == "version" { m.version = value; m.version_from = start; m.version_to = end }
                 else if key == "entry" { m.entry = value }
                 else if key == "toolchain" { m.toolchain = value }
             }

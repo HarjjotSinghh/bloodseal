@@ -80,6 +80,11 @@ pub enum Cli {
     Notes {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Raise the version for the next release, in the settings, the code and the changelog")
+    Bump {
+        @cli.Command(positional: true, value_name: "STEP", help: "major, minor, patch, or the new version itself") step: str,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
     @cli.Command(help: "Make a certificate of your own, so your Mac remembers what your apps may do")
     Certificate {
         @cli.Command(positional: true, value_name: "NAME", help: "What to call it (default: My Mac apps)") name: Option<str>,
@@ -305,6 +310,10 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
         .Notes { folder } => {
             let p = open_project(folder ?? ".")?
             say(changes_of(p, load_config(p)?)?)
+            0
+        }
+        .Bump { step, folder } => {
+            bump(open_project(folder ?? ".")?, step)?
             0
         }
         .Certificate { name } => {
