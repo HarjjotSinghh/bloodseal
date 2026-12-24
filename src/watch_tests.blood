@@ -1,0 +1,18 @@
+/// Tests for what `run --watch` takes for a change.
+namespace bloodseal
+
+test "new, gone and different files are changes" {
+    let before = "1.5 10 \t/a/one\n1.5 10 \t/a/two words\n1.5 10 \t/a/gone\n"
+    let after = "1.5 10 \t/a/one\n2.5 10 \t/a/two words\n1.5 3 \t/a/new\n"
+    assert changed(before, after) == ["/a/two words", "/a/new", "/a/gone"]
+    assert changed(before, before).is_empty()
+    assert changed(before, "1.5 10 \t/a/gone\n1.5 10 \t/a/two words\n1.5 10 \t/a/one\n").is_empty()
+}
+
+test "changes are named from the app's folder" {
+    let manifest = parse_manifest("Package {\n    name: \"lamp\"\n}\n")
+    let p = Project { folder: "/w/lamp", top: "/w", manifest }
+    assert told(["/w/lamp/src/main.blood"], p) == "src/main.blood"
+    assert told(["/w/shared/a.blood", "/w/b"], p) == "shared/a.blood and 1 more file"
+    assert told(["/x/a.png", "/w/b", "/w/c"], p) == "/x/a.png and 2 more files"
+}

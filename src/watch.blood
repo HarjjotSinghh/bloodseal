@@ -1,0 +1,214 @@
+/// `bloodseal run --watch`: builds the app again each time one of its files changes, and opens the
+/// new copy in place of the old one.
+namespace bloodseal
+
+/// Starts the script in `$2` and up beside bloodseal, with the same output. `$1` is a folder for
+/// two notes: the number of the script's process and, once the app has quit, how the script ended.
+/// Ctrl-C and a closed terminal reach every process here. Only bloodseal answers them, by stopping
+/// the script itself.
+priv const BESIDE: str = r#"
+notes="$1"; shift
+trap '' INT HUP
+(
+    /bin/sh "$@" & child=$!
+    echo $child >"$notes/pid"
+    wait $child
+    echo $? >"$notes/code"
+) &
+while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
+"#
+
+/// Asks the script with the notes in `$1` to stop the app, and waits until it has.
+priv const STOP: str = r#"
+trap '' INT HUP
+kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
+tries=0
+while [ ! -s "$1/code" ] && [ $tries -lt 100 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done
+[ -s "$1/code" ]
+"#
+
+/// Prints a line for each file in the folder `$1`: when it changed, its size and its path. Hidden
+/// files don't count, nor does what builds make.
+priv const PROJECT_FILES: str = r#"
+/usr/bin/find "$1" -mindepth 1 \( -name '.*' -o -type d \( -name dist -o -name out -o -name node_modules \) \) -prune -o \( -type f -o -type l \) -exec /usr/bin/stat -f '%Fm %z %Sp%t%N' {} +
+"#
+
+/// The same for one file or everything in a folder, whatever the names, links followed.
+priv const ALL_FILES: str = r#"
+/usr/bin/find -H "$1" \( -type f -o -type l \) -exec /usr/bin/stat -L -f '%Fm %z %Sp%t%N' {} +
+"#
+
+/// How often to look for changes, in nanoseconds, and how long files must stay the same before a
+/// build: an editor or git may write several in a row.
+priv const PAUSE: u64 = 500_000_000
+priv const SETTLED: u64 = 200_000_000
+
+/// An open copy of the app.
+priv struct Running {
+    config: Config,
+    app: str,
+    /// The folder with the notes of the script above.
+    notes: str,
+    /// From `before_a_crash`.
+    before: str,
+}
+
+/// What to build, and from which settings.
+priv struct Source {
+    project: Project,
+    config: Config,
+}
+
+/// Builds the app in `folder` and opens it with `args`, again after each change, until the app quits
+/// by itself or someone presses Ctrl-C.
+pub fn watch(folder: str, args: Vec<str>, sign: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
+    let first = source_in(folder)?
+    let _ = find_signer(sign, first.config)?
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    let ended = try rounds(first, args, sign, signals)
+    let closed = try std.sys.Signals.close(move signals)
+    ended?
+    if closed is .Err(e) { fail io_problem("could not stop listening for Ctrl-C", e) }
+}
+
+priv fn source_in(folder: str) -> Source needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let project = open_project(folder)?
+    let config = load_config(project)?
+    refuse_tool(config, "run --watch")?
+    Source { project, config }
+}
+
+priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sys.SignalWatcher) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
+    let source = first.clone()
+    let app: Option<Running> = .None
+    let opened = false
+    loop {
+        let seen = files_of(source)?
+        let built = try build_once(mut source, mut seen, sign)
+        // The compiler gets Ctrl-C too, so a build that failed may be no failure.
+        if stopped(signals, 0)? { return quit(app)? }
+        match built {
+            .Ok(at) => {
+                quit(app)?
+                app = .Some(open_beside(at, source.config, args, opened)?)
+                if !opened { say("Watching for changes. Ctrl-C stops ${source.config.name}.") }
+                opened = true
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("bloodseal: ${e.text()}")
+                say(if app is .Some(_) { "The last copy that did build stays open. Waiting for changes." } else { "Waiting for changes." })
+            }
+        }
+        // Until something has changed.
+        loop {
+            let started = std.time.Timer.start()
+            let now = files_of(source)?
+            // A project with very many files shouldn't keep the disk busy.
+            let took = started.elapsed_ns()
+            if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return quit(app)? }
+            if app is .Some(copy) {
+                if is_there("${copy.notes}/code")? {
+                    if ended_well(copy)? { return }
+                    app = .None
+                    say("Waiting for changes.")
+                }
+            }
+            if now == seen { continue }
+            loop {
+                if stopped(signals, SETTLED)? { return quit(app)? }
+                let again = files_of(source)?
+                if again == now { break }
+                now = again
+            }
+            let names = changed(seen, now)
+            if names.is_empty() { continue }
+            say("")
+            say("${told(names, source.project)} changed, building again")
+            break
+        }
+    }
+}
+
+/// One build. `source` gets the settings as they are now, and `seen` the files as they were just
+/// before the compiler read them: what `before_build` makes is no change, and what someone saves
+/// during the build is.
+priv fn build_once(mut source: Source, mut seen: str, sign: Option<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    source = source_in(source.project.folder)?
+    let signer = find_signer(sign, source.config)?
+    if !source.config.before_build.is_empty() { prepare(source.project, source.config)? }
+    seen = files_of(source)?
+    build_any(source.project, source.config, BuildOptions { signer, prepared: true })?
+}
+
+/// Whether someone asked bloodseal to stop, now or in the next `wait` nanoseconds.
+priv fn stopped(signals: std.sys.SignalWatcher, wait: u64) -> bool needs { std.sys.Signals } fails { Problem } {
+    let got = std.sys.Signals.wait(signals, .Some(wait)) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    got is .Some(_)
+}
+
+/// Opens `app` and doesn't wait for its end. `behind` leaves the keyboard with the program in front.
+priv fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Running needs { std.sys.Process } fails { Problem } {
+    let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
+    let before = before_a_crash(c)?
+    let all: Vec<str> = ["-c", BESIDE.clone(), "bloodseal", notes.clone()]
+    for a in launch_args(app, c, args, "$notes/number", behind) { all.push(a.clone()) }
+    let _ = show("/bin/sh", all, "")?
+    Running { config: c.clone(), app: app.clone(), notes, before }
+}
+
+/// Stops the open copy, if there is one.
+priv fn quit(app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let .Some(copy) = app else { return }
+    if !ask("/bin/sh", ["-c", STOP.clone(), "bloodseal", copy.notes.clone()], "")?.ok { say("note: ${copy.config.name} did not quit; close it yourself") }
+    std.sys.Fs.remove_tree(copy.notes) catch { e => fail io_problem("could not tidy up", e) }
+}
+
+/// Whether the copy that has just quit did so without an error. Says so when it didn't.
+priv fn ended_well(copy: Running) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let code = std.text.parse_u64(read_text("${copy.notes}/code")?.trim()) ?? 0
+    let number: Option<str> = try std.sys.Fs.read_text("${copy.notes}/number")
+    std.sys.Fs.remove_tree(copy.notes) catch { e => fail io_problem("could not tidy up", e) }
+    let ended = try check_ending(copy.app, copy.config, copy.before, code.to_i32(), (number ?? "").trim())
+    if ended is .Err(e) { std.sys.Stdio.eprintln("bloodseal: ${e.text()}") }
+    ended is .Ok(_)
+}
+
+/// The app's files, the workspace's too, each with the time of its last change.
+priv fn files_of(s: Source) -> str needs { std.sys.Process } fails { Problem } {
+    // A file that goes away meanwhile makes `stat` complain. The next look gets it right.
+    let all = ask("/bin/sh", ["-c", PROJECT_FILES.clone(), "bloodseal", s.project.top.clone()], "")?.out.clone()
+    let named = s.config.resources.clone()
+    if !s.config.icon.is_empty() { named.push(s.config.icon.clone()) }
+    // These count even where nothing else does, as in a folder called `out`.
+    for path in named {
+        let at = std.path.normalize("${s.project.folder}/$path")
+        all = "$all${ask("/bin/sh", ["-c", ALL_FILES.clone(), "bloodseal", at], "")?.out}"
+    }
+    all
+}
+
+/// The paths that are new, gone or different between two answers of `files_of`.
+pub fn changed(before: str, after: str) -> Vec<str> {
+    let old: std.Set<str> = std.Set.new<str>()
+    for line in before.split("\n") { let _ = old.insert(line.clone()) }
+    let new: std.Set<str> = std.Set.new<str>()
+    for line in after.split("\n") { let _ = new.insert(line.clone()) }
+    let named: std.Set<str> = std.Set.new<str>()
+    for line in new.items_view() { if !old.contains(line) { let _ = named.insert(path_in(line)) } }
+    for line in old.items_view() { if !new.contains(line) { let _ = named.insert(path_in(line)) } }
+    named.items()
+}
+
+/// The path in one line of `files_of`.
+priv fn path_in(line: str) -> str {
+    let parts = std.text.splitn(line, "\t", 2)
+    if parts.len() < 2 { line.clone() } else { parts[1].clone() }
+}
+
+/// `src/main.blood`, or `src/main.blood and 2 more files`.
+pub fn told(names: Vec<str>, p: Project) -> str {
+    let first = std.text.strip_prefix(names[0], "${p.folder}/") ?? (std.text.strip_prefix(names[0], "${p.top}/") ?? names[0].clone())
+    let more = names.len() - 1
+    if more == 0 { return first.clone() }
+    if more == 1 { "$first and 1 more file" } else { "$first and $more more files" }
+}

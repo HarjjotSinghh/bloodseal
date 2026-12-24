@@ -32,6 +32,7 @@ pub enum Cli {
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
         @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(help: "Run what is already in dist") no_build: bool,
+        @cli.Command(help: "Build and open the app again each time a file changes") watch: bool,
         @cli.Command(positional: true, value_name: "FOLDER] [-- ARGUMENT", help: "The app's folder (default: this one), then -- and what to hand to the app") words: Vec<str>,
     },
     @cli.Command(help: "Build the app and pack it in a .dmg to share")
@@ -140,7 +141,7 @@ priv struct Made {
 }
 
 /// Builds what the settings make, says so, and answers where it is.
-priv fn build_any(p: Project, c: Config, options: BuildOptions) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn build_any(p: Project, c: Config, options: BuildOptions) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let built = if c.tool { build_tool(p, c, options)? } else { build_app(p, c, options)? }
     let at = built.app.clone()
     tell_built(built, p, c, options.signer)
@@ -209,7 +210,7 @@ priv fn put_tool(p: Project, c: Config, to: str, binary: str, sign: Option<str>)
     0
 }
 
-priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     match command {
         .Init { name, id, icon, tool, folder } => {
             let p = open_project(folder ?? ".")?
@@ -236,9 +237,11 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.s
             let _ = build_any(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer })?
             0
         }
-        .Run { binary, sign, no_build, words } => {
+        .Run { binary, sign, no_build, watch: again, words } => {
             if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
+            if again && (no_build || !binary.is_empty()) { fail Problem { message: "--watch builds the app, so it can't be used with ${if no_build { "--no-build" } else { "--binary" }}" } }
             let asked = launch_words(words, words_after_dashes())?
+            if again { watch(asked.folder, asked.args, sign)?; return 0 }
             let p = open_project(asked.folder)?
             let c = load_config(p)?
             let app = made_in(out_folder(p, "")?, c)

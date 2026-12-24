@@ -13,7 +13,7 @@ pub fn made_in(folder: str, c: Config) -> str { if c.tool { "$folder/${tool_name
 /// Stops when `command` is only for the other kind of program.
 pub fn refuse_tool(c: Config, command: str) fails { Problem } {
     if !c.tool { return }
-    fail Problem { message: "bloodseal $command is for apps, and ${c.name} is a command-line tool", fix: if command == "icon" { "nothing to do: tools have no icon" } else { "run bloodseal tar, which packs it for download and for Homebrew" } }
+    fail Problem { message: "bloodseal $command is for apps, and ${c.name} is a command-line tool", fix: if command == "icon" { "nothing to do: tools have no icon" } else if command == "run --watch" { "leave out --watch" } else { "run bloodseal tar, which packs it for download and for Homebrew" } }
 }
 
 /// What a tool asks of the Mac it runs on. It is one file, so nothing it loads can come along.
