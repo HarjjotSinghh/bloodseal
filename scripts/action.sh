@@ -102,6 +102,12 @@ kind="$(sed -nE -e '/^[[:space:]]*\[/q' -e "s/^[[:space:]]*[\"']?kind[\"']?[[:sp
 if [ "$kind" = tool ]; then pack=tar; else pack=dmg; fi
 "$seal" $pack ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
 "$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said-doctor"
+# What the changelog says about this version. A later step reads it, so it can't be in $work.
+changes=""
+if "$seal" notes "$APP_FOLDER" >"$work/changes" 2>/dev/null; then
+    changes="$(mktemp "${RUNNER_TEMP:-/tmp}/changes.XXXXXX")"
+    cat "$work/changes" >"$changes"
+fi
 : >"$work/said-cask"
 if [ "${CASK:-false}" = true ] && [ $pack = dmg ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; fi
 # usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
@@ -118,6 +124,7 @@ app="$(last Built "$work/said")"
         echo "dmg=$(last Packed "$work/said")"
     fi
     echo "checksum=$(last "Checksum in" "$work/said")"
+    echo "changes=$changes"
     if [ $pack = dmg ]; then echo "cask=$(last Wrote "$work/said-cask")"; fi
     # Doctor's line about the settings: the name, the version, the id and the oldest macOS.
     echo "version=$(sed -nE 's/^ok +.* ([0-9]+(\.[0-9]+)*), [A-Za-z0-9.-]+, for macOS [0-9.]+ and later$/\1/p' "$work/said-doctor" | head -n 1)"

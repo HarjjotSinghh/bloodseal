@@ -28,6 +28,9 @@ outputs:
   checksum:
     description: The path of the file with the SHA-256 of the .dmg or .tar.gz.
     value: ${{ steps.pack.outputs.checksum }}
+  changes:
+    description: The path of a file with what CHANGELOG.md says about this version, or nothing when it says nothing.
+    value: ${{ steps.pack.outputs.changes }}
   app:
     description: The path of the .app, or of the command-line tool.
     value: ${{ steps.pack.outputs.app }}
