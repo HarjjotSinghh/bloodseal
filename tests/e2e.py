@@ -1557,6 +1557,9 @@ def uninstall(root):
         assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "dist", folder, code=1, env=env)
         (disk / "built").symlink_to(folder / "dist")
         assert "is where the app was built" in run(SEAL, "uninstall", "--to", disk / "built", folder, code=1, env=env)
+        # Most Mac disks don't tell capitals apart.
+        if (folder / "DIST").exists():
+            assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "DIST", folder, code=1, env=env)
         assert app.is_dir() and sorted(os.listdir(own)) == ["again", "mine", "mine\nbin", "other", "tiny"]
 
         said = seal("uninstall")
@@ -1610,6 +1613,9 @@ def tool_uninstalled(root):
         assert "is another program" in seal("uninstall", own, to=other, code=1) and (other / "count").read_text() == "mine"
         assert "is a link" in seal("uninstall", own, to=home / "bin", code=1)
         assert "is where the tool was built" in seal("uninstall", own, to=folder / "dist", code=1)
+        if (folder / "DIST").exists():
+            assert "is where the tool was built" in seal("uninstall", own, to=folder / "DIST", code=1)
+            assert "can't find count" in seal("uninstall", folder / "DIST", code=1) and (folder / "dist/count").is_file()
         assert "there is no count in" in seal("uninstall", own, to=own, code=1)
         assert f"Moved {more}/count to the Trash" in seal("uninstall", own, to=more) and os.listdir(more) == []
 

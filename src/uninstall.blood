@@ -58,10 +58,9 @@ priv fn trashed_tool(c: Config, place: str) -> Vec<str> needs { std.sys.Env, std
     said
 }
 
-/// Whether `place` is what is in `dist`, also when a link to its folder leads there.
-priv fn is_built(place: str, built: str) -> bool needs { std.sys.Fs } fails { Problem } {
-    if !is_there(place)? || !is_there(built)? { return place == built }
-    (std.sys.Fs.resolve(place) catch { e => fail io_problem("could not open $place", e) }) == (std.sys.Fs.resolve(built) catch { e => fail io_problem("could not open $built", e) })
+/// Whether `place` is what is in `dist`, also when a link or other capitals in its path lead there.
+priv fn is_built(place: str, built: str) -> bool needs { std.sys.Process } fails { Problem } {
+    place == built || ask("/bin/test", [place.clone(), "-ef", built.clone()], "")?.ok
 }
 
 priv fn is_link(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-L", path.clone()], "")?.ok }
