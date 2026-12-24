@@ -119,6 +119,8 @@ pub fn write_workflow(p: Project, c: Config, tap: str) -> str needs { std.sys.Fs
     let blood = pinned_version(p)?
     if blood.is_empty() { blood = locked_version(p)? }
     if blood.is_empty() { fail Problem { message: "package.blood doesn't say which Blood release the app is for", fix: "add a line such as toolchain: \"0.0.22\" to it" } }
+    // The release would stop at doctor, long after the tag is out.
+    if placeholder_fault(c) is .Some(fault) { fail Problem { message: "${fault.message}, and a release with it would fail", fix: "in $CONFIG_FILE, ${fault.fix}" } }
     let text = release_workflow(Release {
         folder,
         blood: if p.manifest.toolchain.is_empty() { blood } else { "" },

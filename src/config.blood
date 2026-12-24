@@ -5,6 +5,8 @@ pub const CONFIG_FILE: str = "bloodseal.toml"
 /// What Blood builds for when nobody says otherwise.
 pub const DEFAULT_MIN_MACOS: str = "15.0"
 pub const PLACEHOLDER_ID: str = "com.example."
+/// The web page about every setting, for people who have only the program.
+pub const SETTINGS_PAGE: str = "https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md"
 
 pub struct Permission {
     /// The Info.plist key.
@@ -331,6 +333,13 @@ pub fn program_name(c: Config) -> str {
     // A name with no Latin letters or digits: the id always has some.
     if name.is_empty() { name = slug(c.id) }
     if name.is_empty() { "app" } else { name }
+}
+
+/// What to say about an id that `init` made up, or `.None` for a real one.
+pub fn placeholder_fault(c: Config) -> Option<Problem> {
+    if !c.id.starts_with(PLACEHOLDER_ID) { return .None }
+    let own = c.id.strip_prefix(PLACEHOLDER_ID) ?? ""
+    .Some(Problem { message: "the id ${c.id} is a placeholder", fix: "use your own domain backwards, or io.github.yourname.${if own.is_empty() { "app" } else { own }} with your GitHub name; it can't change once people have the ${noun(c)}" })
 }
 
 /// `name` in lowercase letters, digits and hyphens, without accents. Empty when nothing in it can be kept.
