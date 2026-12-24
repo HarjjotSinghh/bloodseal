@@ -23,7 +23,7 @@ For each new version, make the `.dmg` and the cask again and replace the file in
 
 ## Command-line tools
 
-For a [tool](config.md#command-line-tools), `bloodseal tar` writes the formula together with the archive, once the settings have a `homepage` and an `about`.
+For a [tool](config.md#command-line-tools), `bloodseal tar` writes the formula together with the archive, once the settings have a `homepage` and an `about`. An older formula in that folder goes away when they no longer do.
 
 1. Run `bloodseal tar`. It makes `dist/count-macos-arm64.tar.gz` and `dist/count.rb`.
 2. Publish that exact `.tar.gz` as a GitHub release tagged with a `v` and the version.

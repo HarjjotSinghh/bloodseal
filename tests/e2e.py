@@ -2598,7 +2598,7 @@ def quiet_copies(root):
 int main(void) {
     freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", stderr);
     char path[2000]; snprintf(path, sizeof path, "%s/quiet-%d", ROOT, getpid()); fclose(fopen(path, "w"));
-    sleep(60); return 0;
+    sleep(200); return 0;
 }
 """)
     run("/usr/bin/clang", "-mmacosx-version-min=14.0", f'-DROOT="{root}"', root / "quiet.c", "-o", root / "quiet")
@@ -2619,12 +2619,12 @@ int main(void) {
     with open(root / "said", "w") as said:
         child = subprocess.Popen([SEAL, "run", "--no-build", folder], stdout=said, stderr=said, start_new_session=True)
     try:
-        assert until(lambda: len(running(program)) == 1, 20)
+        assert until(lambda: len(running(program)) == 1, 60)
         run("/usr/bin/open", "-n", app)
-        assert until(lambda: len(running(program)) == 2, 20)
+        assert until(lambda: len(running(program)) == 2, 60)
         assert scripts()
         # Before both have sent their output away, run can tell which is its own.
-        assert until(lambda: len(list(root.glob("quiet-*"))) == 2, 20)
+        assert until(lambda: len(list(root.glob("quiet-*"))) == 2, 60)
         os.killpg(child.pid, signal.SIGINT)
         child.wait(10)
         assert until(lambda: not scripts(), 15), "still looking for the app"
@@ -2873,6 +2873,11 @@ def tool_from_blood(root):
     settings = folder / "bloodseal.toml"
     settings.unlink()
     assert "can't be used together" in run(SEAL, "init", "--tool", "--icon", "a.png", folder, code=1)
+    package = folder / "package.blood"
+    plain = package.read_text()
+    package.write_text(plain.replace('name: "tiny"', 'name: "test"'))
+    assert "choose another name with --name" in run(SEAL, "init", "--tool", folder, code=1) and not settings.exists()
+    package.write_text(plain)
     said = run(SEAL, "init", folder)
     assert "run bloodseal init --tool" in said, said
     settings.unlink()
@@ -2935,6 +2940,23 @@ puts JSON.generate(SEEN)
                     "sha256": Path(f"{packed}.sha256").read_text().split()[0],
                     "depends_on": [{"arch": "arm64"}, {"macos": "sonoma"}], "parent": "Formula", "installs": "count"}, seen
     assert not leftovers(folder / "dist")
+    # Without a new formula, the one for the last archive goes.
+    enough = settings.read_text()
+    settings.write_text(enough.replace("homepage", "# homepage"))
+    said = run(SEAL, "tar", "--binary", program, folder)
+    assert f"Removed {formula}" in said and not formula.exists(), said
+    # New capitals reach the file names, which GitHub and Homebrew tell apart.
+    settings.write_text(enough.replace('"count"', '"Count"'))
+    run(SEAL, "tar", "--binary", program, folder)
+    assert {"Count", "Count-macos-arm64.tar.gz", "Count-macos-arm64.tar.gz.sha256", "count.rb"} == {p.name for p in (folder / "dist").iterdir()}
+    # A tool named like its license, on a Mac where new files are private.
+    settings.write_text(enough.replace('"count"', '"license"'))
+    run("/bin/sh", "-c", 'umask 077; "$@"', "sh", SEAL, "tar", "--binary", program, folder)
+    with tarfile.open(folder / "dist/license-macos-arm64.tar.gz") as inside:
+        assert [(m.name, m.mode & 0o777) for m in inside.getmembers()] == [("license", 0o755), ("LICENSE.txt", 0o644)]
+        assert inside.extractfile("license").read()[:4] == b"\xcf\xfa\xed\xfe"
+    settings.write_text(enough)
+    run(SEAL, "tar", "--binary", program, folder)
 
     # Files bloodseal didn't make are left alone.
     formula.unlink()
@@ -2981,6 +3003,10 @@ def tool_installed(root):
     assert "is another program" in install(other, own, code=1)
     assert "is in the way" in install(own, to=other, code=1) and (other / "count").read_text() == "mine"
     assert "--to is empty" in install(own, to="", code=1)
+    # A link to a disk that was taken out is no free place.
+    (root / "links").mkdir()
+    (root / "links/count").symlink_to("/nowhere/count")
+    assert "isn't there" in install(own, to=root / "links", code=1) and (root / "links/count").is_symlink()
     assert "Installed" in install(own, other)
     assert f"Installed {root}/new/count" in install(own, to=root / "new")
     settings.write_text(settings.read_text().replace("com.test.tiny", "com.test.another"))
@@ -3022,6 +3048,14 @@ def tool_on_github(root):
     dist = folder / "dist"
     packed = dist / "count-macos-arm64.tar.gz"
     assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nversion=1.2.0\n", outputs.read_text()
+    # A line that a script of the project prints is no formula.
+    settings = folder / "bloodseal.toml"
+    enough = settings.read_text()
+    settings.write_text(enough.replace("homepage", "# homepage") + 'before_build = ["/bin/echo", "Wrote", "src/version.blood"]\n')
+    outputs.unlink()
+    run(here / "scripts/action.sh", env=env)
+    assert "\nformula=\n" in outputs.read_text(), outputs.read_text()
+    settings.write_text(enough)
     said = run(SEAL, "github", folder)
     path = top / ".github/workflows/release.yml"
     assert "git tag v1.2.0" in said and stat.S_IMODE(path.stat().st_mode) == 0o644

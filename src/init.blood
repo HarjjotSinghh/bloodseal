@@ -123,6 +123,8 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool)
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
         name: called,
     }
+    let typed = if start.command.is_empty() { slug(start.name) } else { start.command.clone() }
+    if tool && !typed.is_empty() && !is_command(typed) { fail Problem { message: "people can't type \"$typed\" to run the tool", fix: "choose another name with --name, such as --name \"My Tool\"" } }
     let text = first_config(start)
     // Reading it back catches a bad --name or --id before anything is written.
     let _ = parse_config(text, p.manifest.version)?
