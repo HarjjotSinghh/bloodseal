@@ -1,0 +1,103 @@
+namespace updates
+
+/// Stands in for curl and plutil: says `out` and `err`, ends with `code`, and counts the runs.
+layer Says(out: str, err: str, code: u8): std.sys.Process, Runs {
+    let runs: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = "${cmd.program} ${std.text.join(cmd.args, " ")}"
+        std.sync.Shared.with_mutex<Vec<str>, ()>(runs, |mut r: Vec<str>| { r.push(line.clone()) })
+        std.sys.Output { status: .Code { code }, stdout: out.clone(), stderr: err.clone() }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/Applications/Lamp.app/Contents/MacOS/lamp" }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { }
+    fn ignore_sigpipe() { }
+    fn exit(_code: u8) { }
+    fn so_far() -> Vec<str> { std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(runs, |mut r: Vec<str>| { r.clone() }) }
+}
+
+shareable service Runs { fn so_far() -> Vec<str> }
+
+fn answer(tag: str) -> str {
+    "{\"tag_name\": \"$tag\", \"draft\": false, \"prerelease\": false, \"body\": \"Brighter.\\nWarmer.\", \"assets\": [{\"name\": \"Lamp.dmg\"}]}"
+}
+
+/// What `newer("you/lamp", have)` says when GitHub has `tag`.
+fn offered(tag: str, have: str) -> str fails { Problem } {
+    provide { Says(answer(tag), "200", 0) } {
+        if newer("you/lamp", have)? is .Some(r) { r.version.clone() } else { "nothing" }
+    }
+}
+
+/// The words of the failure when curl says `err` and `out` and ends with `code`.
+fn failure(out: str, err: str, code: u8) -> str {
+    provide { Says(out, err, code) } {
+        newer("you/lamp", "1.0") catch { e => return e.message.clone() }
+        "no failure"
+    }
+}
+
+test "a newer release comes with its page and notes" {
+    provide { Says(answer("v1.10.0"), "200", 0) } {
+        assert newer("you/lamp", "1.9.0")? == .Some(Release {
+            version: "1.10.0", page: "https://github.com/you/lamp/releases/tag/v1.10.0", notes: "Brighter.\nWarmer."
+        })
+    }
+}
+
+test "an older or the same version is not offered" {
+    assert offered("v1.10.0", "v1.9.0")? == "1.10.0"
+    assert offered("v1.9.0", "1.10.0")? == "nothing"
+    assert offered("v1.2.0", "1.2.0")? == "nothing"
+}
+
+test "odd tags count as nothing newer" {
+    for tag in ["", "v", "nightly", "v2.0.0-beta.1", "2.0.0.0", "release-2.0", "V2.0", "vv2", "2..0", "2.0 ", "9999999999", "../../2.0"] {
+        assert offered(tag, "1.0")? == "nothing"
+    }
+}
+
+test "drafts and pre-releases are never offered" {
+    assert read_answer("{\"tag_name\": \"v2.0\", \"draft\": true}")? == Latest {}
+    assert read_answer("{\"tag_name\": \"v2.0\", \"prerelease\": true}")? == Latest {}
+    assert read_answer("{\"tag_name\": \"v2.0\", \"body\": null}")? == Latest { tag: "v2.0" }
+}
+
+test "a strange answer is a failure" {
+    for text in ["", "<html>", "[]", "{}", "null", "{\"tag_name\": 2}", "{\"tag_name\": \"v2.0\"", "{\"message\": \"Not Found\"}"] {
+        assert failure(text, "200", 0) == STRANGE
+    }
+    assert failure("[".repeat(100_000), "200", 0) == STRANGE
+    assert failure(" ".repeat(LARGEST_ANSWER + 1), "200", 0) == "GitHub's answer was too long"
+}
+
+test "a refusal says why" {
+    assert failure("", "404", 22) == "you/lamp has no releases on GitHub, or isn't public"
+    assert failure("", "403", 22) == "GitHub is getting too many requests from this network; try again later"
+    assert failure("", "429", 22) == "GitHub is getting too many requests from this network; try again later"
+    assert failure("", "500", 22) == "GitHub answered with error 500"
+    assert failure("", "000", 6) == "could not reach GitHub"
+    assert failure("", "000", 28) == "GitHub took too long to answer"
+    assert failure("", "200", 63) == "GitHub's answer was too long"
+}
+
+test "only a repository's name gets into the address" {
+    provide { Says(answer("v2.0"), "200", 0) } {
+        for good in ["you/lamp", "You-2/lamp.app", "you/.github", "you/my_lamp"] { assert newer(good, "1.0")? is .Some(_) }
+        assert Runs.so_far()[0].ends_with(" --url https://api.github.com/repos/you/lamp/releases/latest")
+        let asked = Runs.so_far().len()
+        for bad in ["", "lamp", "/lamp", "you/", "you/lamp/", "you/lamp/x", "you/..", "../lamp", "you/la mp", "you/lamp?x", "you/lamp#x", "you/%2e", "https://github.com/you/lamp", "you/lamp\n"] {
+            assert (try newer(bad, "1.0")) is .Err(_)
+        }
+        assert Runs.so_far().len() == asked
+    }
+}
+
+test "your own version has to be one" {
+    provide { Says(answer("v2.0"), "200", 0) } {
+        for bad in ["", "dev", "1.0-beta", "1.2.3.4"] {
+            assert (try newer("you/lamp", bad)) == .Err(Problem { message: "\"$bad\" is not a version like 1.2.0" })
+        }
+        assert Runs.so_far().is_empty()
+    }
+}

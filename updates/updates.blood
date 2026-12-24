@@ -1,0 +1,124 @@
+/// Asks GitHub whether an app has a newer release. It only tells: nothing is downloaded or installed.
+namespace updates
+
+/// Why there is no answer, in words to show a person. Callers may ignore it.
+@derive(Eq, Show)
+pub struct Problem { pub message: str }
+
+/// A release that is newer than the version you have.
+@derive(Eq, Show)
+pub struct Release {
+    /// Numbers with dots, such as `1.2.0`.
+    pub version: str
+    /// Its page on GitHub.
+    pub page: str
+    /// What its author wrote about it, in Markdown. Often empty.
+    pub notes: str
+}
+
+/// The newest release of `repository` (`"owner/name"`) if it is newer than `have` (`"1.2.0"`).
+/// Drafts, pre-releases and tags other than `v1.2.0` or `1.2.0` count as nothing newer.
+/// Waits for GitHub for up to six seconds.
+pub fn newer(repository: str, have: str) -> Option<Release> needs { std.sys.Process } fails { Problem } {
+    check_repository(repository)?
+    check_have(have)?
+    release_after(repository, have, latest(repository)?)
+}
+
+/// The largest answer to read, in bytes. GitHub allows 125,000 characters of notes.
+const LARGEST_ANSWER: u64 = 1_048_576
+/// curl stops by itself after five seconds. This is for a curl that doesn't.
+const WAIT_NS: u64 = 6_000_000_000
+
+/// What GitHub calls the latest release. An empty tag means there is nothing to offer.
+@derive(Eq, Show)
+struct Latest { tag: str = "", notes: str = "" }
+
+fn curl_args(repository: str) -> Vec<str> {
+    [
+        // The person's own .curlrc could change any of the rest. This only works in first place.
+        "-q"
+        "--silent", "--fail", "--globoff"
+        // GitHub redirects a repository that was renamed.
+        "--location", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https"
+        "--max-time", "5", "--max-filesize", "$LARGEST_ANSWER"
+        "--user-agent", "updates", "--header", "Accept: application/vnd.github+json"
+        "--write-out", "%{stderr}%{http_code}"
+        "--url", "https://api.github.com/repos/$repository/releases/latest"
+    ]
+}
+
+fn latest(repository: str) -> Latest needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command("/usr/bin/curl")
+    command.args = curl_args(repository)
+    command.timeout_ns = WAIT_NS
+    let ended = std.sys.Process.run_status(command) catch { e =>
+        fail Problem { message: if e.kind is .TimedOut { "GitHub took too long to answer" } else { "could not ask GitHub: ${e.kind}" } }
+    }
+    if ended.status is .Code { code: 0 } { return read_answer(ended.stdout)? }
+    let code = match ended.status { .Code { code } => code, _ => 0 }
+    fail Problem { message: refusal(repository, code, ended.stderr.trim()) }
+}
+
+/// `ended` is curl's exit code, and `status` the HTTP status it wrote, `000` if there was none.
+fn refusal(repository: str, ended: u8, status: str) -> str {
+    if ended == 28 { return "GitHub took too long to answer" }
+    if ended == 63 { return "GitHub's answer was too long" }
+    if status == "404" { return "$repository has no releases on GitHub, or isn't public" }
+    if status == "403" || status == "429" { return "GitHub is getting too many requests from this network; try again later" }
+    if ended == 22 { return "GitHub answered with error $status" }
+    "could not reach GitHub"
+}
+
+/// Reads what api.github.com says about the latest release.
+fn read_answer(text: str) -> Latest fails { Problem } {
+    if text.len() > LARGEST_ANSWER { fail Problem { message: "GitHub's answer was too long" } }
+    let answer = std.json.Value.parse(text) catch { _ => fail Problem { message: STRANGE } }
+    let tag = text_in(answer, "tag_name") catch { std.NotFound => fail Problem { message: STRANGE } }
+    if is_set(answer, "draft") || is_set(answer, "prerelease") { return Latest {} }
+    Latest { tag, notes: text_in(answer, "body") ?? "" }
+}
+
+const STRANGE: str = "GitHub's answer was not about a release"
+
+fn text_in(answer: std.json.Value, key: str) -> str fails { std.NotFound } {
+    if answer.get_view(key) is .Some(v) { if v.as_str() is .Some(s) { return s.clone() } }
+    fail std.NotFound {}
+}
+
+fn is_set(answer: std.json.Value, key: str) -> bool {
+    if answer.get_view(key) is .Some(v) { v.as_bool() ?? false } else { false }
+}
+
+fn release_after(repository: str, have: str, found: Latest) -> Option<Release> {
+    let version = version_of(found.tag)
+    if !is_version(version) || !is_newer(version, version_of(have)) { return .None }
+    .Some(Release { version, page: "https://github.com/$repository/releases/tag/${found.tag}", notes: found.notes.clone() })
+}
+
+fn check_have(have: str) fails { Problem } {
+    if !is_version(version_of(have)) { fail Problem { message: "\"$have\" is not a version like 1.2.0" } }
+}
+
+/// The repository goes into a web address, so only what GitHub allows in a name gets through.
+fn check_repository(repository: str) fails { Problem } {
+    let parts: u64 = 0
+    for part in repository.split("/") {
+        if !is_name(part, true) { parts = 9 }
+        parts = parts + 1
+    }
+    if parts != 2 { fail Problem { message: "\"$repository\" is not a GitHub repository like you/lamp" } }
+}
+
+/// Letters, digits, dots and hyphens. Names on GitHub may have underscores too, and may start with
+/// any of these. An app's id has to start with a letter or digit.
+fn is_name(name: str, on_github: bool) -> bool {
+    if name.is_empty() || name.len() > 100 || name == "." || name == ".." { return false }
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        let letter_or_digit = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        let mark = b == 45 || b == 46
+        if !(letter_or_digit || (mark && (i > 0 || on_github)) || (b == 95 && on_github)) { return false }
+    }
+    true
+}
