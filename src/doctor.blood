@@ -121,12 +121,11 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     let program = "$app/Contents/MacOS/${program_name(c)}"
     let libraries = ask("/usr/bin/otool", ["-L", program.clone()], "")?
     if !libraries.ok || !is_program(program)? { bad(mut all, "the built app has no program in it", "run bloodseal build"); return }
-    let outside = outside_libraries(libraries.out)
-    if outside.is_empty() { good(mut all, "it needs only libraries that come with macOS") }
-    else { bad(mut all, "it needs ${join(outside, ", ")}, which other Macs won't have", "link the library into the program, or use one that comes with macOS") }
-    let least = program_minimum(ask("/usr/bin/vtool", ["-show-build", program], "")?.out)
-    let too_new = minimum_fault(least, c)
-    if !too_new.is_empty() { bad(mut all, too_new, "run bloodseal build, or set min_macos = \"$least\"") }
+    let asks = demands(app, program)?
+    if outside_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
+    else if is_there("$app/$LIBRARIES")? { good(mut all, "every library it needs is in the app or comes with macOS") }
+    else { good(mut all, "it needs only libraries that come with macOS") }
+    if minimum_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
 }
 

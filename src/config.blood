@@ -39,6 +39,8 @@ pub struct Config {
     category: str = "",
     copyright: str = "",
     menu_bar_only: bool = false,
+    /// Whether libraries that don't come with macOS are copied into the app.
+    bundle_libraries: bool = false,
     resources: Vec<str> = [],
     permissions: Vec<Permission> = [],
     url_schemes: Vec<str> = [],
@@ -164,6 +166,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "about" { c.about = text_of(e.key, e.value)? }
         else if e.key == "downloads" { c.downloads = text_of(e.key, e.value)? }
         else if e.key == "menu_bar_only" { c.menu_bar_only = flag_of(e.key, e.value)? }
+        else if e.key == "bundle_libraries" { c.bundle_libraries = flag_of(e.key, e.value)? }
         else if e.key == "mac_icon_shape" { c.mac_icon_shape = flag_of(e.key, e.value)? }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }

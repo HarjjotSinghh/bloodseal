@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- `bundle_libraries = true` copies the libraries your program loads into the app, along with the ones they load, and points the program at the copies. An app that uses a library from Homebrew then opens on Macs without it. See [docs/config.md](docs/config.md#libraries).
+- The warnings about a library or a newer macOS now name the library that causes them.
+
 ## 0.7.0
 
 - An app that names no Blood release but has packages is built with the release those packages are for. bloodseal reads it from `package.lock`, and Blood downloads it when it isn't on your Mac.

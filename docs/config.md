@@ -31,6 +31,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `copyright` | none | The line shown in Finder's Get Info. |
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
+| `bundle_libraries` | `false` | `true` copies the libraries the program loads into the app, unless they come with macOS. See [below](#libraries). |
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
@@ -54,6 +55,24 @@ before_build = ["../scripts/deps.sh"]
 The list holds a program and the words it gets. There is no shell in between, so `&&` and `*` have no meaning; put them in a script. A path starts from the app's folder, and the program runs there. A name without a `/` is looked up on the `PATH`. `BLOOD` holds the compiler that bloodseal uses, and `MACOSX_DEPLOYMENT_TARGET` holds `min_macos`.
 
 It runs before every build, so let it leave at once when there is nothing to do. When it fails, the build stops. `--binary` and `--no-build` skip it.
+
+## Libraries
+
+A program that links to a library from Homebrew, or to one you built yourself, won't open on a Mac without that library. This copies it into the app:
+
+```toml
+bundle_libraries = true
+```
+
+bloodseal looks at what the program links to and copies each `.dylib` that isn't part of macOS into `Contents/Frameworks`, together with the libraries those link to. The program in the app then loads the copies, and everything gets the app's signature. The originals stay as they are.
+
+Three things to know:
+
+- Homebrew's libraries are built for the macOS you have now. If that is newer than `min_macos`, bloodseal won't pack the app. Raise `min_macos`, or build the library yourself for the older macOS.
+- A library that the program opens while it runs, with `dlopen`, can't be seen from outside. Add it to `resources` and open it from there. Some of Homebrew's do this too: its SDL 2 opens SDL 3.
+- The library's license may ask you to include its text or offer its source. `resources` can carry the text.
+
+Frameworks, the folders whose names end in `.framework`, aren't copied.
 
 ## Permissions
 

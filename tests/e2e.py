@@ -1218,6 +1218,60 @@ def outside_library(root):
     assert "other Macs won't have" in run(SEAL, "doctor", folder, code=1)
 
 
+def bundled_libraries(root):
+    """Libraries that macOS doesn't have, copied into the app with the ones they load."""
+    folder = project(root, "bundle_libraries = true\n")
+    old, away = "-mmacosx-version-min=14.0", root / "li bs"
+    (away / "deep").mkdir(parents=True)
+    (away / "real").mkdir()
+    (root / "deep.c").write_text("int deep(void) { return 7; }\n")
+    (root / "f.c").write_text("int deep(void); int f(void) { return deep(); }\n")
+    (root / "g.c").write_text("int deep(void); int g(void) { return deep(); }\n")
+    (root / "main.c").write_text("int f(void); int g(void); int main(void) { return f() + g() == 14 ? 0 : 1; }\n")
+    run("clang", old, "-dynamiclib", root / "deep.c", "-install_name", "@loader_path/deep/libdeep.dylib", "-o", away / "deep/libdeep.dylib")
+    run("clang", old, "-dynamiclib", root / "f.c", away / "deep/libdeep.dylib", "-install_name", away / "libf.1.dylib", "-o", away / "real/libf.1.2.dylib")
+    # As Homebrew has them: a link to a file nobody may write to. What it loads is next to that file.
+    (away / "libf.1.dylib").symlink_to("real/libf.1.2.dylib")
+    (away / "real/deep").symlink_to("../deep")
+    (away / "real/libf.1.2.dylib").chmod(0o444)
+    run("clang", old, "-dynamiclib", root / "g.c", away / "deep/libdeep.dylib", "-install_name", "@rpath/libg.dylib", "-o", away / "libg.dylib")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", away / "libf.1.dylib", away / "libg.dylib", "-Wl,-rpath,@executable_path/li bs", "-o", linked)
+    kept = linked.read_bytes()
+    said = run(SEAL, "build", "--binary", linked, folder)
+    assert "libdeep.dylib" in said and "warning" not in said, said
+    app = folder / "dist/Tiny Tool.app"
+    assert sorted(p.name for p in (app / "Contents/Frameworks").iterdir()) == ["libdeep.dylib", "libf.1.dylib", "libg.dylib"]
+    assert linked.read_bytes() == kept
+    assert "every library it needs is in the app" in run(SEAL, "doctor", folder)
+    # Without the originals, as on another Mac.
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
+    run(SEAL, "dmg", "--no-build", folder)
+    assert "li bs/libf.1.dylib, which is not on this Mac" in run(SEAL, "build", "--binary", linked, folder, code=1)
+    (root / "gone").rename(away)
+    # The settings are part of what the app is made from.
+    settings = folder / "bloodseal.toml"
+    with_libraries = settings.read_text()
+    settings.write_text(with_libraries.replace("bundle_libraries = true\n", ""))
+    assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1)
+    assert "bundle_libraries = true" in run(SEAL, "dmg", "--binary", linked, folder, code=1)
+    settings.write_text(with_libraries)
+    # A library for a newer macOS than the app promises.
+    run("clang", "-mmacosx-version-min=15.4", "-dynamiclib", root / "deep.c", "-install_name", "@loader_path/deep/libdeep.dylib", "-o", away / "deep/libdeep.dylib")
+    assert "the library libdeep.dylib needs macOS 15.4" in run(SEAL, "build", "--binary", linked, folder)
+    assert "the library libdeep.dylib needs macOS 15.4" in run(SEAL, "dmg", "--no-build", folder, code=1)
+    # A certificate signs them too.
+    home = signers(root / "home", "Tester")
+    run(SEAL, "build", "--sign", "Tester", "--binary", linked, folder, env=home)
+    for name in ("libdeep.dylib", "libf.1.dylib", "libg.dylib"):
+        assert "Authority=Tester" in signature(app / "Contents/Frameworks" / name)
+    run(app / "Contents/MacOS/tiny-tool")
+    # A program that needs none.
+    assert "Copied" not in run(SEAL, "build", "--binary", ready_program(), folder)
+    assert not (app / "Contents/Frameworks").exists()
+
+
 def first_run(root):
     folder = project(root)
     (folder / "bloodseal.toml").unlink()
@@ -1598,7 +1652,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
