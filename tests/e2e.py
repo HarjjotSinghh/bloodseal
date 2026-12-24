@@ -3427,6 +3427,12 @@ def raises_the_version(root):
     (folder / ".old/deep").mkdir(parents=True)
     (folder / ".old/deep/copy.blood").write_text('const VERSION: str = "1.2.0"\n')
     (folder / "dist/copy.blood").write_text('const VERSION: str = "1.2.0"\n')
+    # A folder in src may have any name. Other packages and scripts have versions of their own.
+    constant = 'const VERSION: str = "1.2.0"\n'
+    for name in ("src/out/more.blood", "helper/src/lib.blood", "tools/count.blood"):
+        (folder / name).parent.mkdir(parents=True)
+        (folder / name).write_text(constant)
+    (folder / "helper/package.blood").write_text('Package { name: "helper", version: "1.2.0" }\n')
     files = [settings, package, code, log]
     before = [f.read_text() for f in files]
     settings.chmod(0o600)
@@ -3443,7 +3449,11 @@ def raises_the_version(root):
         assert [f.read_text() for f in files] == before
 
     said = run(SEAL, "bump", "minor", folder)
-    assert "Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, src/main.blood\n" in said, said
+    line = next(l for l in said.splitlines() if l.startswith("Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, "))
+    assert sorted(line.split(", ")[2:]) == ["src/main.blood", "src/out/more.blood"], said
+    assert (folder / "src/out/more.blood").read_text() == constant.replace("1.2.0", "1.3.0")
+    assert (folder / "helper/src/lib.blood").read_text() == (folder / "tools/count.blood").read_text() == constant
+    assert 'note: tools/count.blood:1 still has "1.2.0"' in said and "helper" not in said, said
     assert "The build number is now 13\n" in said
     today = subprocess.run(["/bin/date", "+%Y-%m-%d"], capture_output=True, text=True).stdout.strip()
     assert f'"Unreleased" in CHANGELOG.md is now "[1.3.0] - {today}"' in said, said
@@ -3461,13 +3471,45 @@ def raises_the_version(root):
     # Nothing to name this time, and a version that only the package has.
     settings.write_text(before[0].replace('version = "1.2.0" # people see this\nbuild = "12"', 'build = "git"'))
     said = run(SEAL, "bump", "v1.3.1", folder)
-    assert "is now 1.3.1 in package.blood, src/main.blood\n" in said and "build number" not in said, said
+    assert "is now 1.3.1 in package.blood, src/" in said and "build number" not in said, said
     assert "says nothing about 1.3.1 yet" in said
     # Two versions that never went together.
     settings.write_text(before[0].replace('"12"', '"2026.12"'))
     said = run(SEAL, "bump", "patch", folder)
     assert "Version 1.2.0 is now 1.2.1 in bloodseal.toml" in said and "package.blood still says 1.3.1" in said, said
     assert 'build = "2026.12"' in said and "note" in said
+
+
+def raises_all_or_nothing(root):
+    """A file that can't be saved leaves the others as they were, and a link stays a link."""
+    folder = project(root / "apps", 'version = "1.2.0"\nbuild = """\n12"""\n', icon=None)
+    code, log, shared = folder / "src/main.blood", folder / "CHANGELOG.md", root / "CHANGELOG.md"
+    code.write_text(code.read_text() + 'const VERSION: str = "1.2.0"\n// Used to be const VERSION: str = "1.2.0"\n')
+    shared.write_text("## [Unreleased]\n\n- A bell.\n\n[Unreleased]: https://example.com/compare/v1.2.0...main\n")
+    log.symlink_to("../../CHANGELOG.md")
+    files = [folder / "bloodseal.toml", folder / "package.blood", code, shared]
+    before = [f.read_text() for f in files]
+
+    # None of this needs git, which doesn't work without Apple's tools.
+    env = {**ENV, "DEVELOPER_DIR": str(root / "gone")}
+    code.parent.chmod(0o555)
+    try:
+        said = run(SEAL, "bump", "minor", folder, code=1, env=env)
+    finally:
+        code.parent.chmod(0o755)
+    assert "could not save the new version" in said and "src/main.blood" in said and "No file has changed" in said, said
+    assert [f.read_text() for f in files] == before
+    code.chmod(0o444)
+    said = run(SEAL, "bump", "minor", folder, code=1, env=env)
+    assert "src/main.blood is read-only" in said, said
+    assert [f.read_text() for f in files] == before
+    code.chmod(0o644)
+
+    said = run(SEAL, "bump", "minor", folder, env=env)
+    assert "The build number is now" not in said and "in bloodseal.toml is as it was" in said, said
+    assert "CHANGELOG.md:5 still says where [Unreleased] leads" in said and "git diff" not in said, said
+    assert code.read_text() == before[2].replace('\nconst VERSION: str = "1.2.0"', '\nconst VERSION: str = "1.3.0"')
+    assert log.is_symlink() and shared.read_text().startswith("## [1.3.0]\n")
 
 
 def tool_project(root, extra="", command="count"):
@@ -3948,7 +3990,7 @@ pub fn main() -> u8 {
         assert left == "off: done\nstate: State.Off\n", f"the test app may still open at login: {left}"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
