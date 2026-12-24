@@ -1,4 +1,6 @@
 BLOOD ?= $(if $(wildcard .tools/blood),$(CURDIR)/.tools/blood,blood)
+# The same from another folder: a path in full, or a name to find on PATH.
+BLOOD_PATH = $(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD))
 BIN := out/bloodseal
 # The oldest macOS the released program runs on.
 export MACOSX_DEPLOYMENT_TARGET ?= 15.0
@@ -15,6 +17,7 @@ test: build unit e2e
 unit:
 	"$(BLOOD)" lint
 	"$(BLOOD)" test
+	cd updates && "$(BLOOD_PATH)" check && "$(BLOOD_PATH)" lint && "$(BLOOD_PATH)" test
 
 e2e: build
 	BLOOD="$(BLOOD)" python3 tests/e2e.py $(BIN)

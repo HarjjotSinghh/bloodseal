@@ -1,0 +1,2 @@
+/// `updates`: tells an app or a command-line tool that a newer release is on GitHub.
+Package { name: "updates" }

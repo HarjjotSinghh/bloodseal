@@ -1,0 +1,38 @@
+/// Reads version numbers from tags and compares them.
+namespace updates
+
+/// The numbers in a tag such as `v1.2.0` or `1.2.0`.
+fn version_of(tag: str) -> str { std.text.strip_prefix(tag, "v") ?? tag.clone() }
+
+/// One to three numbers with dots between them.
+fn is_version(v: str) -> bool {
+    let parts: u64 = 0
+    for part in v.split(".") {
+        if part.is_empty() || part.len() > 9 { return false }
+        for i in 0..part.len() {
+            let b = std.text.byte(part, i)
+            if b < 48 || b > 57 { return false }
+        }
+        parts = parts + 1
+    }
+    parts >= 1 && parts <= 3
+}
+
+fn version_part(v: str, at: u64) -> u64 {
+    let i: u64 = 0
+    for part in v.split(".") {
+        if i == at { return std.text.parse_u64(part) ?? 0 }
+        i = i + 1
+    }
+    0
+}
+
+/// Whether version `a` comes after `b`. A missing part counts as 0.
+fn is_newer(a: str, b: str) -> bool {
+    for i in 0..3 {
+        let x = version_part(a, i)
+        let y = version_part(b, i)
+        if x != y { return x > y }
+    }
+    false
+}

@@ -1,0 +1,21 @@
+namespace updates
+
+test "versions are compared as numbers" {
+    assert is_newer("1.10.0", "1.9.0")
+    assert is_newer("2", "1.99.99")
+    assert is_newer("1.2.1", "1.2")
+    assert !is_newer("1.9.0", "1.10.0")
+    assert !is_newer("1.2.0", "1.2.0")
+    assert !is_newer("1.2", "1.2.0")
+}
+
+test "a version is one to three numbers" {
+    for good in ["1", "1.2", "1.2.0", "0.0.1", "2026.12.24"] { assert is_version(good) }
+    for odd in ["", ".", "1.", "2..0", "2.0 ", "1.2.3.4", "2.0-beta", "nightly", "9999999999"] { assert !is_version(odd) }
+}
+
+test "a tag may start with v" {
+    assert version_of("v1.2.0") == "1.2.0"
+    assert version_of("1.2.0") == "1.2.0"
+    assert !is_version(version_of("vv2"))
+}
