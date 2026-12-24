@@ -10,10 +10,11 @@ priv fn tried(fault: str, work: str) -> (str, str) needs { std.sys.Fs, std.sys.P
     (match done { .Ok(_) => "", .Err(e) => e.message.clone() }, runs.clone())
 }
 
-test "a busy disk gets more tries, and another fault none" {
+test "a fault that passes gets more tries, and another none" {
     provide { std.sys.Host } {
         for (fault, message, runs) in [
             ("hdiutil: create failed - Resource busy", "", "3"),
+            ("hdiutil: create failed - No such file or directory", "", "3"),
             ("hdiutil: create failed - No space left on device", "making it failed: hdiutil: create failed - No space left on device", "1"),
         ] {
             let work = make_work_folder(must("finding a place", "/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], "")?.trim())?
