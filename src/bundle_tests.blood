@@ -89,6 +89,8 @@ test "names from packages" {
     assert known_as("lamp.cli.main") == "lamp"
     let p = Project { folder: "/x/desk-lamp/app", top: "/x/desk-lamp", manifest: Manifest { name: "app" } }
     assert first_name(p, "https://github.com/ann/night-light.git") == "Night Light"
+    assert first_name(p, "https://github.com/ann/night-light-cli") == "Night Light"
+    assert first_name(p, "https://github.com/ann/app") == "App"
     assert first_name(p, "") == "Desk Lamp"
     assert first_name(Project { manifest: Manifest { name: "lamp.cli" }, ..p.clone() }, "") == "Lamp"
 }
