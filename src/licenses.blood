@@ -49,7 +49,7 @@ pub fn is_license(path: str) -> bool {
     let low = in_lowercase(name)
     let parts = low.split(".")
     let ending = if parts.len() > 1 { parts[parts.len() - 1].clone() } else { "" }
-    let of_text = " txt md rst ".contains(" $ending ") || ending.is_empty()
+    let of_text = " txt md rst adoc org ".contains(" $ending ") || ending.is_empty()
     // The number in GPL-3.0 is no ending, and neither is the MIT in LICENSE.MIT.
     let first: u8 = if ending.is_empty() { 0 } else { std.text.byte(ending, 0) }
     if in_licenses_folder(path) && !low.starts_with("readme") { return of_text || first < 97 }
@@ -57,7 +57,7 @@ pub fn is_license(path: str) -> bool {
     for start in ["license", "licence", "copying", "copyright", "unlicense", "notice"] {
         let rest = std.text.strip_prefix(low, start) ?? continue
         // LICENSE.MIT and COPYING.LESSER, but not license.c.
-        if rest.is_empty() || rest.starts_with("s.") || ".-_".contains(rest[0..1]) { return of_text || ending == "html" || first < 97 || capital }
+        if rest.is_empty() || rest.starts_with("s.") || ".-_".contains(rest[0..1]) { return of_text || ending == "html" || ending == "htm" || first < 97 || capital }
     }
     of_text && (low.contains("license") || low.contains("licence") || (names_others(low) && low.contains("notices")))
 }
@@ -194,9 +194,10 @@ pub fn collect_licenses(p: Project, c: Config, libraries: Vec<str>) -> Licenses 
     let unknown: Vec<str> = []
     let kegs: Vec<str> = []
     for l in libraries {
+        // Nothing leads from any other library to its license, and it may be the app's own.
         let keg = keg_of(l)
-        if !keg.is_empty() && kegs.contains(keg) { continue }
-        let found = if keg.is_empty() { Texts {} } else { folder_licenses(keg) }
+        if keg.is_empty() || kegs.contains(keg) { continue }
+        let found = folder_licenses(keg)
         if found.texts.is_empty() && found.left.is_empty() { unknown.push((std.path.file_name(l) ?? l).clone()); continue }
         kegs.push(keg.clone())
         for l in found.left { left.push(l.clone()) }
@@ -304,7 +305,8 @@ priv fn package_cache() -> str needs { std.sys.Env } {
 /// so it gives up after a while, or when people's own setting says so.
 priv fn mirror(folder: str, args: Vec<str>, online: bool) -> Ran needs { std.sys.Env, std.sys.Process } fails { Problem } {
     let patience = std.sys.Env.var("GIT_HTTP_LOW_SPEED_TIME") ?? "20"
-    let settings: Vec<str> = if online { ["GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=$patience"] } else { ["GIT_NO_LAZY_FETCH=1"] }
+    // Git before 2.45 doesn't know the first of the two offline settings, and the second keeps it from asking anyone.
+    let settings: Vec<str> = if online { ["GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=$patience"] } else { ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"] }
     let words: Vec<str> = ["--git-dir", folder.clone()]
     for a in args { words.push(a.clone()) }
     let command = std.sys.command("/usr/bin/env")
@@ -355,7 +357,7 @@ priv fn repository_licenses(what: str, packages: Vec<LockedPackage>, online: boo
         let (file, hash) = if is_link { links[i - files.len()].clone() } else { files[i].clone() }
         if !is_license(file) || !any_about(file, packages) { continue }
         if is_link {
-            let target = content(copy, hash, what, mut found, mut why)? ?? { missing.push(file.clone()); continue }
+            let target = content(copy, hash, what, mut found, mut why)? ?? { found.names.push(file.clone()); missing.push(file.clone()); continue }
             let end = link_end(file, target)
             hash = ""
             for (other, its) in files { if other == end { hash = its.clone() } }
@@ -396,7 +398,7 @@ priv fn content(copy: str, hash: str, what: str, mut found: Texts, mut why: str)
     if !found.told { say("Downloading the licenses of $what"); found.told = true }
     let got = mirror(copy, ["cat-file", "blob", hash.clone()], true) catch { e => Ran { ok: false, out: "", err: e.message.clone() } }
     if got.ok { return .Some(got.out.clone()) }
-    let first = [l.trim().clone() for l in got.err.split("\n") if !l.trim().is_empty()]
+    let first = [l.trim().clone() for l in got.err.split("\n") if !l.trim().is_empty() && !l.trim().starts_with("Warning:")]
     let line = if first.is_empty() { "git gave no reason" } else { first[0].clone() }
     why = shown(std.text.strip_prefix(line, "fatal: ") ?? line)
     if why.contains("too slow") || why.contains("timed out") || why.contains("Timeout") { found.online = false }

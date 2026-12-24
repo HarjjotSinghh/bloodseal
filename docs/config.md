@@ -91,7 +91,7 @@ Your program contains more than your own code: Blood's own library, and each pac
 
 - For a package, bloodseal takes the files with names such as `LICENSE`, `COPYING` and `NOTICE`, and what is in a folder named `LICENSES`, from its repository at the commit you use. It reads them from the copy that Blood keeps on your Mac. Git downloads the ones that copy doesn't have yet, and the build says so. It gives up on a server that stays silent for 20 seconds.
 - For Blood's own library, it takes those that lie beside the compiler.
-- For a library copied from Homebrew, it takes those in Homebrew's folder for it.
+- For a library copied from Homebrew, it takes those in Homebrew's folder for it. It can't tell where any other library is from, so a build says nothing about those.
 
 A build says which licenses it can't find, and goes on. A package counts as having one when the file is in the package's folder or in a folder around it. A license that is only mentioned in a README or at the top of a source file isn't found, and neither is one for things you copied into your own code. For full control, write a `THIRD-PARTY-LICENSES.txt` yourself and name it in `resources`: an app then gets yours. `licenses = false` leaves the file out.
 

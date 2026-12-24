@@ -376,6 +376,7 @@ def odd_licenses(root):
         said = run(*build, env={**env, "GIT_HTTP_LOW_SPEED_TIME": "1"})
         assert time.monotonic() - start < 20
     assert "could not download pkg/e/COPYING, pkg/e/LICENSE.md, pkg/d/COPYING, pkg/d/LICENSE of d, e" in said and "too slow" in said, said
+    assert "found no license" not in said, said
     assert "build again with an internet connection" in said and "The license of zip." in written.read_text(), said
 
 
