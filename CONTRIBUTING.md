@@ -24,6 +24,6 @@ A daily job runs all of this with the newest Blood. To move the repository to a 
 
 ## Releases
 
-Set the version in `package.blood` and `src/main.blood`, add a section to `CHANGELOG.md`, and push a `v` tag. `.github/workflows/release.yml` checks that they agree, runs every test and publishes the files.
+Set the version in `package.blood`, run `scripts/check-version.sh` to see where else it goes, add a section to `CHANGELOG.md`, and push a `v` tag. `.github/workflows/release.yml` checks that they agree, runs every test and publishes the files.
 
 By contributing you agree to release your work under the [MIT license](LICENSE).

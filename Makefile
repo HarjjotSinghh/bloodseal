@@ -15,6 +15,7 @@ build:
 test: build unit e2e
 
 unit:
+	scripts/check-version.sh
 	"$(BLOOD)" lint
 	"$(BLOOD)" test
 	cd updates && "$(BLOOD_PATH)" check && "$(BLOOD_PATH)" lint && "$(BLOOD_PATH)" test

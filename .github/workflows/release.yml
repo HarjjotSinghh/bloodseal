@@ -22,8 +22,7 @@ jobs:
       - name: Check that the tag, the package and the changelog agree
         run: |
           version="${TAG#v}"
-          grep -qF "version: \"$version\"" package.blood
-          grep -qF "VERSION: str = \"$version\"" src/main.blood
+          scripts/check-version.sh "$version"
           awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           grep -q '[a-z]' notes.md
       - name: Install Blood
