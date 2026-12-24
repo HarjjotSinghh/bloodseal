@@ -128,6 +128,7 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     else { good(mut all, "it needs only libraries that come with macOS") }
     if minimum_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
+    else if permission_fault(app, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
 }
 
 priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {

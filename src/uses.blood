@@ -1,0 +1,85 @@
+/// What the program can ask macOS for. An app that asks without a text that says why is closed on
+/// the spot, or never gets an answer, so it is better to know before anyone opens it.
+namespace bloodseal
+
+/// The permissions, and the names in a program that show it can ask for one: a class, a function
+/// or a method of Apple's. Several names separated by a space only count together.
+priv fn signs() -> Vec<(str, str)> {
+    [
+        ("apple_events", "NSAppleScript"),
+        ("apple_events", "SBApplication"),
+        ("audio_capture", "AudioHardwareCreateProcessTap"),
+        ("bluetooth", "CBCentralManager"),
+        ("bluetooth", "CBPeripheralManager"),
+        ("calendars", "EKEventStore requestFullAccessToEventsWithCompletion:"),
+        ("camera", "AVCaptureDevice AVMediaTypeVideo"),
+        // The value of that constant, which some code writes out. So for the sound below.
+        ("camera", "AVCaptureDevice vide"),
+        ("contacts", "CNContactStore"),
+        ("location", "CLLocationManager"),
+        ("microphone", "AVAudioRecorder"),
+        ("microphone", "AVCaptureDevice AVMediaTypeAudio"),
+        ("microphone", "AVCaptureDevice soun"),
+        ("microphone", "AudioQueueNewInput"),
+        ("photos", "PHPhotoLibrary"),
+        ("reminders", "EKEventStore requestFullAccessToRemindersWithCompletion:"),
+        ("speech", "SFSpeechRecognizer"),
+    ]
+}
+
+pub struct Use {
+    /// As `[permissions]` calls it.
+    permission: str,
+    /// What in the program shows it.
+    by: str,
+}
+
+/// The permissions a program with these `names` in it can ask for, each one once.
+pub fn uses_of(names: Vec<str>) -> Vec<Use> {
+    let all: Vec<Use> = []
+    for (permission, sign) in signs() {
+        let whole = true
+        for name in sign.split(" ") { if !names.contains(name.clone()) { whole = false } }
+        for u in all { if u.permission == permission { whole = false } }
+        if whole { all.push(Use { permission: permission.clone(), by: join([n.clone() for n in sign.split(" ")], " and ") }) }
+    }
+    all
+}
+
+/// Which of the names in `$2`, separated by `|`, end a text in the program `$1`. What is in front may
+/// be anything: `_OBJC_CLASS_$_` for a class it links to, or whatever came before in the file.
+priv const NAMES: str = r#"
+LC_ALL=C /usr/bin/tr '\0' '\n' < "$1" | LC_ALL=C /usr/bin/grep -aoE "($2)$" | /usr/bin/sort -u
+"#
+
+/// What to say about permissions that the program in `app` can ask for and has no text for. This is
+/// only advice: a package may bring code that the app never runs.
+pub fn permission_fault(app: str, c: Config) -> Option<Problem> needs { std.sys.Process } {
+    let looked: Vec<str> = []
+    for (_, sign) in signs() {
+        for name in sign.split(" ") {
+            // The end of "provide" is no sign of a camera.
+            let whole = if name.len() == 4 { "^$name" } else { name.clone() }
+            if !looked.contains(whole) { looked.push(whole) }
+        }
+    }
+    let found = ask("/bin/sh", ["-c", NAMES.clone(), "bloodseal", "$app/Contents/MacOS/${program_name(c)}", join(looked, "|")], "") catch { Problem { .. } => return .None }
+    let given = ask("/usr/bin/plutil", ["-convert", "json", "-o", "-", "$app/Contents/Info.plist"], "") catch { Problem { .. } => return .None }
+    if !given.ok { return .None }
+    let missing: Vec<str> = []
+    let because: Vec<str> = []
+    for u in uses_of([line.clone() for line in found.out.split("\n") if !line.is_empty()]) {
+        for (short, key) in permission_keys() {
+            if short == u.permission && !given.out.contains("\"$key\"") {
+                missing.push(short.clone())
+                because.push(u.by.clone())
+            }
+        }
+    }
+    if missing.is_empty() { return .None }
+    let what = if missing.len() == 1 { "the permission ${missing[0]}" } else { "the permissions ${join(missing, ", ")}" }
+    .Some(Problem {
+        message: "the program can ask for $what (it has ${join(because, ", ")} in it), and the app has no text that says why, so macOS closes the app or refuses",
+        fix: "unless the app never asks, put ${join(["$name = \"...\"" for name in missing], " and ")} under [permissions] in $CONFIG_FILE, with your own reason",
+    })
+}

@@ -1788,6 +1788,32 @@ int main(int n, char **said) {
             report.unlink()
 
 
+def missing_permissions(root):
+    """A program that can ask for a permission needs a text for it."""
+    folder = project(root)
+    (root / "listens.c").write_text('''#include <AudioToolbox/AudioToolbox.h>
+#include <objc/runtime.h>
+#include <stdio.h>
+int main(int n, char **said) {
+    if (n > 5) { AudioQueueRef q; AudioQueueNewInput(0, 0, 0, 0, 0, 0, &q); return objc_getClass("CNContactStore") != objc_getClass("AVCaptureDevice"); }
+    if (n > 6) { puts("we provide"); puts("a sound"); }
+    return 0;
+}
+''')
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "listens.c", "-framework", "AudioToolbox", "-lobjc", "-o", root / "listens")
+    build = ("build", "--binary", root / "listens")
+    said = run(SEAL, *build, folder)
+    assert "can ask for the permissions contacts, microphone (it has CNContactStore, AudioQueueNewInput in it)" in said, said
+    assert 'put contacts = "..." and microphone = "..." under [permissions]' in said
+    assert "permissions contacts, microphone" in run(SEAL, "doctor", folder)
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + '\n[permissions]\nNSContactsUsageDescription = "To greet"\n')
+    said = run(SEAL, *build, folder)
+    assert "can ask for the permission microphone (it has AudioQueueNewInput in it)" in said, said
+    settings.write_text(settings.read_text() + 'microphone = "To hear"\n')
+    assert "can ask" not in run(SEAL, *build, folder) and "can ask" not in run(SEAL, "doctor", folder)
+
+
 def app_with_a_helper(root):
     """`run` is done when the app is, though a helper it started still holds its output."""
     folder = project(root, "menu_bar_only = true\n", name="Tiny Parent")
@@ -2027,7 +2053,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

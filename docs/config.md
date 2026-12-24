@@ -106,6 +106,8 @@ When the app is started this way, macOS asks its permission questions for the te
 
 macOS ends an app that uses the microphone, camera and similar without saying why. Add a line for each one you use. The text appears in the box macOS shows when it asks.
 
+After a build, bloodseal looks in the program for the parts of macOS that ask, such as `AVAudioRecorder`, and tells you which line is missing. It is a note and never stops a build, because a package can bring code your app doesn't use. It knows the ones in the table except the three folders and the local network.
+
 | Name | Info.plist key |
 | --- | --- |
 | `audio_capture` | `NSAudioCaptureUsageDescription` |

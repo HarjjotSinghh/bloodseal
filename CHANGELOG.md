@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
+
 ## 0.11.0
 
 - When your app crashes, `bloodseal run` says why and exits with 1. It reads the report macOS writes. Examples are a library that could not be loaded, a bad memory access, or an exception nobody caught. When macOS closed the app for a missing permission text, bloodseal gives you the line to add to `bloodseal.toml`.
