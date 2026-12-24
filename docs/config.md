@@ -213,8 +213,8 @@ types = ["public.plain-text"]
 | `extensions` | none | File extensions, without the dot. |
 | `types` | none | Apple's [type identifiers](https://developer.apple.com/documentation/uniformtypeidentifiers/system-declared-uniform-type-identifiers). They cover every extension of a type. |
 | `own_type` | none | A name for a type of your own. See below. |
-| `based_on` | `["public.data"]` | What files of your own type are as well, such as `public.json` or `public.plain-text`. |
-| `icon` | none | A picture for these files, from the app's folder: a square PNG, best at 1024 by 1024, or an `.icns` file. |
+| `based_on` | none | What files of your own type are as well, such as `public.json` or `public.plain-text`. |
+| `icon` | none | A picture for these files, from the app's folder: a square PNG, best at 1024 by 1024, or an `.icns` file. Without an `own_type`, Finder shows it only while your app is the one that opens these files. |
 | `edits` | `false` | `true` when the app changes these files, `false` when it only shows them. |
 | `default` | `false` | `true` for files that belong to your app, so it opens them unless the person chose otherwise. |
 
@@ -224,9 +224,10 @@ Each needs `extensions` or `types`. When a block has both, macOS goes by `types`
 
 Give it an `own_type`: your app's id and a word for the file. Finder then calls these files by the `name` you chose, and other apps can recognise them by the type.
 
-- With `based_on`, other apps can treat the files as something they know. A scene that is JSON inside can say `based_on = ["public.json"]`, and text editors can open it.
+- With `based_on`, other apps can treat the files as something they know. A scene that is JSON inside can say `based_on = ["public.json"]`, and text editors can open it. bloodseal adds `public.data` itself, because macOS ignores a type without it. `bloodseal doctor` tells you when macOS doesn't know a name in the list.
+- An extension can't have a dot in it, such as `tar.gz`: macOS looks only at what follows the last dot. It can also belong to only one of your types.
 - Keep the name once people have files of that type. Other apps may refer to it.
-- Leave `own_type` out for files that others make too. macOS has types for most of those, such as `public.json`, and goes by its own whatever your app says. Name them in `types`. `bloodseal doctor` tells you when an extension is one of these.
+- Leave `own_type` out for files that others make too. macOS has types for most of those, such as `public.json` and `com.adobe.pdf`, and goes by its own whatever your app says. Name them in `types`. `bloodseal doctor` tells you when an extension is one of these.
 - Without an `icon`, macOS draws a sheet of paper with your app's icon and the extension on it. A picture of your own is shown exactly as it is, so leave see-through space around it.
 - macOS learns all this when it first sees the app, for example when someone copies it to Applications.
 
