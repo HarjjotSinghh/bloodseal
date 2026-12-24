@@ -1,6 +1,9 @@
 /// `bloodseal github`: writes the workflow that makes a GitHub release from a tag.
 namespace bloodseal
 
+/// How `bloodseal github` knows its own workflow from one the project had.
+const WRITTEN_BY: str = "Written by bloodseal github."
+
 /// What the workflow needs to know about the app.
 pub struct Release {
     /// The app's folder in its repository, `.` for the repository itself.
@@ -31,7 +34,7 @@ pub fn release_workflow(r: Release) -> str {
         settings.push("          certificate-password: $${{ secrets.MAC_CERTIFICATE_PASSWORD }}\n")
     }
     let file = if r.tool.is_empty() { "DMG" } else { "ARCHIVE" }
-    let out = "# Pushing a tag such as v1.0.0 makes a release with the ${if r.tool.is_empty() { ".dmg" } else { ".tar.gz" }}. Written by bloodseal github.\n"
+    let out = "# Pushing a tag such as v1.0.0 makes a release with the ${if r.tool.is_empty() { ".dmg" } else { ".tar.gz" }}. $WRITTEN_BY\n"
     out.push("name: Release\non:\n  push:\n    tags: [\"v*\"]\npermissions:\n  contents: write\njobs:\n  mac:\n")
     // Only the newer Macs can build for the newer systems.
     let runner = if is_newer(r.min_macos, "15.99") { "macos-26" } else { "macos-15" }
@@ -115,10 +118,14 @@ pub fn write_workflow(p: Project, c: Config, tap: str) -> str needs { std.sys.Fs
     if folder.starts_with("/") { folder = folder.strip_prefix("/") ?? "" }
     if folder.contains("\n") || folder.contains("$${{") { fail Problem { message: "GitHub can't use a folder with this name: $folder", fix: "rename it" } }
     let path = "$top/.github/workflows/release.yml"
-    if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal github again" } }
+    if is_there(path)? {
+        // Projects that already release for other systems have one, and it does more than bloodseal's would.
+        if !read_text(path)?.contains(WRITTEN_BY) { fail Problem { message: "$path is already there, and bloodseal didn't write it", fix: "add the ${noun(c)} to it with the steps in https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#a-workflow-of-your-own" } }
+        fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal github again" }
+    }
     let blood = pinned_version(p)?
     if blood.is_empty() { blood = locked_version(p)? }
-    if blood.is_empty() { fail Problem { message: "package.blood doesn't say which Blood release the app is for", fix: "add a line such as toolchain: \"0.0.22\" to it" } }
+    if blood.is_empty() { fail Problem { message: "${pin_place(p)?} doesn't say which Blood release the ${noun(c)} is for", fix: "add a line such as toolchain: \"0.0.22\" to it" } }
     // The release would stop at doctor, long after the tag is out.
     if placeholder_fault(c) is .Some(fault) { fail Problem { message: "${fault.message}, and a release with it would fail", fix: "in $CONFIG_FILE, ${fault.fix}" } }
     let text = release_workflow(Release {

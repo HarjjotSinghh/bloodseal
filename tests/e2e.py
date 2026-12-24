@@ -3603,8 +3603,13 @@ def release_workflow(root):
     assert "not enough for a Homebrew cask" in run(SEAL, "doctor", "--sign", "-", folder)
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
     settings.write_text(enough)
+    path.write_text("name: Release\n")
+    said = run(SEAL, "github", folder, code=1)
+    assert "bloodseal didn't write it" in said and "docs/github.md#a-workflow-of-your-own" in said and path.read_text() == "name: Release\n", said
     path.unlink()
-    assert "which Blood release" in run(SEAL, "github", folder, code=1)
+    assert "package.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)
+    (top / "workspace.blood").write_text("Workspace {}\n")
+    assert "workspace.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)
     (top / "workspace.blood").write_text('Workspace {\n    toolchain: "0.0.21"\n}\n')
     said, job = written(folder)
     checkout, seal, release = job["steps"]

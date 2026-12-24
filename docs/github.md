@@ -8,7 +8,7 @@ Run this in your app's folder:
 bloodseal github
 ```
 
-It needs the app's own `id` in `bloodseal.toml`, not the `com.example` one that `bloodseal init` may have filled in. It writes `.github/workflows/release.yml` at the top of your repository. Commit and push that file. From then on, each tag such as `v1.0.0` makes a release with the `.dmg` and its checksum. For a small app the file looks like this:
+It needs the app's own `id` in `bloodseal.toml`, not the `com.example` one that `bloodseal init` may have filled in. It writes `.github/workflows/release.yml` at the top of your repository, unless [you have one](#a-workflow-of-your-own). Commit and push that file. From then on, each tag such as `v1.0.0` makes a release with the `.dmg` and its checksum. For a small app the file looks like this:
 
 ```yaml
 name: Release
@@ -57,6 +57,30 @@ It also stops when `bloodseal inspect` finds a problem in the finished `.dmg`: s
 ```
 
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
+
+## A workflow of your own
+
+When your repository already has a `release.yml`, `bloodseal github` leaves it alone. Add a job to it that builds the Mac app and puts it into the release the other jobs make. Here that job is called `release`:
+
+```yaml
+  mac:
+    needs: release
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - id: seal
+        uses: HarjjotSinghh/bloodseal@v0.30.0
+      - run: gh release upload "$TAG" "$FILE" "$CHECKSUM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          FILE: ${{ steps.seal.outputs.dmg }}
+          CHECKSUM: ${{ steps.seal.outputs.checksum }}
+```
+
+For a command-line tool, take `steps.seal.outputs.archive` in place of `dmg`. When the app isn't at the top of the repository, give the action its [`folder`](#settings).
 
 ## Making a release
 
