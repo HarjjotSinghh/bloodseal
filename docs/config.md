@@ -154,6 +154,26 @@ For anything else, write the full key: `NSHomeKitUsageDescription = "..."`.
 
 When the app is signed with a certificate, macOS also wants an entitlement for some of these. bloodseal adds it for the microphone, camera, location, contacts, calendars, reminders, photos and Apple events.
 
+## Other languages
+
+macOS shows some of an app's texts itself: its name, the copyright line, and why it needs a permission. Give each language a table with its code, and macOS picks the right one for each person:
+
+```toml
+[translations.de]
+name = "Lampe"
+copyright = "© 2026 Ada Muster"
+microphone = "Lampe hört auf ein Klatschen, um das Licht einzuschalten."
+
+[translations.pt-BR]
+microphone = "O Lamp espera uma palma para acender a luz."
+```
+
+- `name` is what Finder, the Dock and the menu bar show. The file itself is still called `Lamp.app`.
+- Permissions have the same names as in `[permissions]`. Only what the app has in its own language can be translated.
+- What you leave out stays in the app's own language. People who speak none of the languages get that one too.
+- The app's own language is English. If yours is another one, say so with `CFBundleDevelopmentRegion = "de"` under `[info]`.
+- macOS now counts the app as one that speaks these languages, so its own parts of your windows, such as the box for opening a file, use them too. The texts in your code stay as they are.
+
 ## Files the app opens
 
 One `[[documents]]` block for each kind of file:
