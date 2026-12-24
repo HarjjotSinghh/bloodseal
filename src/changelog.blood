@@ -183,32 +183,39 @@ pub fn changes_in(text: str, version: str, name: str) -> Changes {
     Changes { has_versions: level > 0, text: std.text.join([a.clone() for a in found[..last]], "\n").trim().clone() }
 }
 
+priv fn dates_in(title: str) -> Vec<str> {
+    [w.clone() for w in title.replace("(", " ").replace(")", " ").replace(",", " ").split(" ") if is_date(w)]
+}
+
 /// `## [1.2.0] - 2026-12-24` made into a heading for `version` with the date `today`, or "" when it says
-/// anything else about its version.
-priv fn made_like(title: str, old: str, version: str, today: str) -> str {
+/// anything else about its version. The app's `name` may come first.
+priv fn made_like(title: str, old: str, version: str, name: str, today: str) -> str {
     let all = title.clone()
     while all.starts_with("#") { all = all[1..].clone() }
-    let words = all.trim().replace("(", " ").replace(")", " ").replace(",", " ")
-    let dates: Vec<str> = [w.clone() for w in words.split(" ") if is_date(w)]
-    let rest = all.trim().clone()
+    all = all.trim().clone()
+    let start = if !name.is_empty() && all.starts_with("$name ") { "$name " } else { "" }
+    all = all[start.len()..].clone()
+    let dates = dates_in(all)
+    let rest = all.clone()
     for d in dates { rest = rest.replace(d, "") }
     rest = rest.replace(old, "")
     for mark in ["[", "]", "(", ")", ":", ",", "-", "–", "—", "*", "v", "V", " "] { rest = rest.replace(mark, "") }
     if !rest.is_empty() { return "" }
     // The date goes last, because a version can be a part of one.
-    let made = all.trim().clone()
+    let made = all.clone()
     for d in dates { made = made.replace(d, "\t") }
-    made.replace(old, version).replace("\t", today)
+    "$start${made.replace(old, version).replace("\t", today)}"
 }
+
+priv fn is_unreleased_link(line: str) -> bool { in_lowercase(line).starts_with("[$UNRELEASED]:") }
 
 /// The target of `[Unreleased]` for a release: `compare/v1.2.0...HEAD` ends at its tag instead.
 priv fn link_for(line: str, version: str) -> Option<str> {
-    if !in_lowercase(line).starts_with("[$UNRELEASED]: ") { return .None }
+    if !is_unreleased_link(line) { return .None }
     let ends = "...HEAD"
-    let target = line[UNRELEASED.len() + 4..].trim().clone()
+    let target = line[UNRELEASED.len() + 3..].trim().clone()
     let base = std.text.strip_suffix(target, ends) ?? return .None
-    let tag = if base.contains("/v") { "v$version" } else { version.clone() }
-    .Some("[$version]: $base...$tag")
+    .Some("[$version]: $base...v$version")
 }
 
 pub struct Released {
@@ -216,21 +223,27 @@ pub struct Released {
     text: str,
     /// The new heading, without its marks.
     title: str,
+    /// The line that still says where `[Unreleased]` leads, counted from 1, or 0.
+    link_left: u64 = 0,
 }
 
 /// The changelog in `text` with its "Unreleased" part named after `version` of the app called
-/// `name`, in the way the versions before it are. Nothing when that part is missing or empty.
+/// `name`, in the way the versions before it are. Nothing when that part is missing or empty, or
+/// when the version has a heading already.
 pub fn released(text: str, version: str, name: str, today: str) -> Option<Released> {
     let lines = lines_of(text, name)
-    let raw: Vec<str> = [r.clone() for r in text.split("\n")]
+    let mark = if text.starts_with("\u{feff}") { "\u{feff}" } else { "" }
+    let raw: Vec<str> = [r.clone() for r in (text.strip_prefix("\u{feff}") ?? text).split("\n")]
     let place: Option<u64> = .None
     let like = ""
     let dated = false
     for l in lines {
         let .Some(h) = l.title else { continue }
         if h.is_unreleased && place is .None { place = .Some(l.at) }
-        if h.is_version && h.is_first && !h.version.is_empty() && like.is_empty() { like = made_like(l.text, h.version, version, today) }
-        for word in l.text.replace("(", " ").replace(")", " ").split(" ") { if h.is_version && is_date(word) { dated = true } }
+        if h.is_version && !dates_in(l.text).is_empty() { dated = true }
+        if h.version.is_empty() { continue }
+        if is_same_version(h.version, version) { return .None }
+        if like.is_empty() { like = made_like(l.text, h.version, version, name, today) }
     }
     let .Some(at) = place else { return .None }
     let old = raw[at].trim_end().clone()
@@ -238,18 +251,36 @@ pub fn released(text: str, version: str, name: str, today: str) -> Option<Releas
     let level: u64 = 0
     while old[level..].starts_with("#") { level += 1 }
     let title = if !like.is_empty() { like } else {
-        let named = "${old[level..start]}$version${old[start + UNRELEASED.len()..]}"
-        if dated { "${named.trim()} - $today" } else { named.trim().clone() }
+        let named = "${old[level..start]}$version${old[start + UNRELEASED.len()..]}".trim().clone()
+        let dates = dates_in(named)
+        for d in dates { named = named.replace(d, today) }
+        if dated && dates.is_empty() { "$named - $today" } else { named }
     }
     let end = if raw[at].ends_with("\r") { "\r" } else { "" }
     raw[at] = if level == 0 { "$title$end" } else { "${old[..level]} $title$end" }
+    let link_left: u64 = 0
     for i in 0..raw.len() {
-        if !title.contains("[$version]") { break }
-        if link_for(raw[i], version) is .Some(link) { raw[i] = "$link${if raw[i].ends_with("\r") { "\r" } else { "" }}" }
+        if !is_unreleased_link(raw[i]) { continue }
+        if title.contains("[$version]") && link_for(raw[i], version) is .Some(link) { raw[i] = "$link${if raw[i].ends_with("\r") { "\r" } else { "" }}" }
+        else { link_left = i + 1 }
     }
     let made = join(raw, "\n")
-    if changes_in(made, version, name).text.is_empty() { return .None }
-    .Some(Released { text: made, title })
+    // Some people keep headings such as "Added" there for later.
+    let is_empty = true
+    for l in changes_in(made, version, name).text.split("\n") { if !l.is_empty() && heading(l, name) is .None { is_empty = false } }
+    if is_empty { return .None }
+    .Some(Released { text: "$mark$made", title, link_left })
+}
+
+/// What people have to do in the changelog in `text` when it says nothing about `version` yet.
+pub fn missing_from(text: str, version: str, name: str) -> str {
+    let is_named = false
+    for l in lines_of(text, name) {
+        let .Some(h) = l.title else { continue }
+        if !h.version.is_empty() && is_same_version(h.version, version) { return "write what changed below its heading" }
+        if in_lowercase(l.text).replace("#", "").replace("[", "").trim().starts_with(UNRELEASED) { is_named = true }
+    }
+    if is_named { "rename its Unreleased heading to $version, with what changed below it" } else { "add the heading ## $version and what changed below it" }
 }
 
 /// The app's changelog: in its own folder, or at the top of its workspace or git repository. "" when there is none.

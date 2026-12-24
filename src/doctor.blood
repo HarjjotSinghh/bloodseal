@@ -96,19 +96,40 @@ priv fn look_at_picture(mut all: Vec<Finding>, p: Project, icon: str) needs { st
     good(mut all, "icon $icon")
 }
 
-/// Answers the name of the type macOS has for each file extension.
-priv const TYPES_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => { const type = T.typeWithFilenameExtension(x); return type.isNil() ? '' : type.identifier.js }).join('\\n') }"
+/// Answers the name of the type that macOS itself has for each file extension, or an empty line.
+/// Types that other apps brought along don't count: not every Mac has those apps.
+priv const TYPES_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => { const type = T.typeWithFilenameExtension(x); if (type.isNil()) return ''; const from = ObjC.castRefToObject($$.UTTypeCopyDeclaringBundleURL(type.identifier)); return !from.isNil() && from.path.js.startsWith('/System/') ? type.identifier.js : '' }).join('\\n') }"
 
-priv fn look_at_documents(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Answers "unknown" for each type that this Mac has never heard of.
+priv const UNKNOWN_OF: str = "ObjC.import('AppKit'); function run(all) { const T = $$.NSClassFromString('UTType'); return all.map(x => T.typeWithIdentifier(x).isNil() ? 'unknown' : '').join('\\n') }"
+
+/// The lines `script` answers about `names`, or none when it can't run: that alone is no fault of the app's.
+priv fn ask_about(script: str, names: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    // After --, a name that starts with a hyphen is not taken for an option.
+    let args: Vec<str> = ["-l", "JavaScript", "-e", script.clone(), "--"]
+    for n in names { args.push(n.clone()) }
+    let asked = try ask("/usr/bin/osascript", args, "")
+    if asked is .Ok(ran) { return [line.trim() for line in ran.out.split("\n")] }
+    []
+}
+
+priv fn look_at_documents(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } {
     for icon in document_icons(c) { look_at_picture(mut all, p, icon) }
+    let own = [in_lowercase(d.own_type) for d in c.documents]
     for d in c.documents {
         if d.own_type.is_empty() { continue }
-        let args: Vec<str> = ["-l", "JavaScript", "-e", TYPES_OF.clone()]
-        for x in d.extensions { args.push(x.clone()) }
-        let types = ask("/usr/bin/osascript", args, "")?.out.split("\n")
+        let types = ask_about(TYPES_OF, d.extensions)
         for i in 0..d.extensions.len() {
-            if i >= types.len() || types[i].starts_with("dyn.") || !is_reserved(types[i].trim()) { continue }
-            note(mut all, "macOS has its own type for .${d.extensions[i]} files, and that one wins over ${d.own_type}", "use types = [\"${types[i].trim()}\"] for them")
+            if i >= types.len() || types[i].is_empty() { continue }
+            note(mut all, "macOS has its own type for .${d.extensions[i]} files, and that one wins over ${d.own_type}", "use types = [\"${types[i]}\"] for them")
+        }
+        // The app can declare a type of someone else's under [info] as well.
+        let others = [t.clone() for t in d.based_on if !own.contains(in_lowercase(t))]
+        if others.is_empty() || has_key(c.info, "UTImportedTypeDeclarations") { continue }
+        let unknown = ask_about(UNKNOWN_OF, others)
+        for i in 0..others.len() {
+            if i >= unknown.len() || unknown[i].is_empty() { continue }
+            note(mut all, "macOS doesn't know ${others[i]}, which ${d.own_type} is based on", "check the spelling, as in public.json; a type from another app counts only on Macs that have the app")
         }
     }
 }
@@ -206,7 +227,7 @@ pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs {
             if c.tool { look_at_tool(mut all, c, made)? }
             else {
                 look_at_icon(mut all, p, c)
-                look_at_documents(mut all, p, c)?
+                look_at_documents(mut all, p, c)
                 look_at_app(mut all, p, c, made)?
             }
             look_at_signer(mut all, c, made, asked)?

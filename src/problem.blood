@@ -17,9 +17,11 @@ pub fn Problem.text(p: Problem) -> str {
 }
 
 /// Writes `text` to the file at `path`, for others to read too. Blood's own `write_text` makes files
-/// that only their owner can open. One that is there already keeps its permissions.
+/// that only their owner can open. One that is there already keeps its permissions, and a link stays
+/// a link, because `write_text` would put a file in its place.
 pub fn write_shared(path: str, text: str, doing: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let mode = if is_there(path)? { must("reading the permissions of $path", "/usr/bin/stat", ["-L", "-f", "%Lp", path.clone()], "")?.trim().clone() } else { "644" }
-    std.sys.write_text(path, text) catch { e => fail io_problem(doing, e) }
-    let _ = must("setting file permissions", "/bin/chmod", [mode, path.clone()], "")?
+    let real = std.sys.Fs.resolve(path) catch { e => fail io_problem(doing, e) }
+    std.sys.write_text(real, text) catch { e => fail Problem { message: "$doing: $path: ${e.kind}" } }
+    let _ = must("setting file permissions", "/bin/chmod", [mode, real], "")?
 }

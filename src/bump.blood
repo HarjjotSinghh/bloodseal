@@ -2,9 +2,8 @@
 namespace bloodseal
 
 /// Prints the lines of an app's own Blood files, below its folder `$1`, that have the text `$2`.
-/// Leaves out what `$1/package.blood` says, and folders that hold what others or a build made.
-/// macOS's grep holds `./src` against the pattern too, so that must not be a hidden folder.
-priv const MENTIONS: str = r#"cd "$1" && /usr/bin/grep -rnF --include='*.blood' --exclude-dir='.[!/]*' --exclude-dir=out --exclude-dir=dist --exclude-dir=node_modules -e "$2" . | /usr/bin/grep -v '^\./package\.blood:'"#
+/// Leaves out what `$1/package.blood` says, what a build made, hidden folders and other packages.
+priv const MENTIONS: str = r#"cd "$1" && /usr/bin/find . \( -name '.?*' -o -name node_modules -o -path ./out -o -path ./dist -o -path ./package.blood \) -prune -o -type d ! -path . -exec /bin/test -e '{}/package.blood' \; -prune -o -type f -name '*.blood' -exec /usr/bin/grep -nHF -e "$2" {} +"#
 
 /// The version that `step` leads to from `now`: "major", "minor", "patch" or a version.
 pub fn next_version(now: str, step: str) -> str fails { Problem } {
@@ -12,14 +11,18 @@ pub fn next_version(now: str, step: str) -> str fails { Problem } {
     let place: u64 = if step == "major" { 0 } else if step == "minor" { 1 } else if step == "patch" { 2 } else { 3 }
     if place == 3 {
         let to = std.text.strip_prefix(step, "v") ?? step
-        if !is_version(to) { fail Problem { message: "\"$step\" is neither a step nor a version", fix: "use major, minor, patch, or a version such as 1.2.0" } }
+        let has_spare_zero = false
+        for p in to.split(".") { if p.len() > 1 && p.starts_with("0") { has_spare_zero = true } }
+        if !is_version(to) || has_spare_zero { fail Problem { message: "\"$step\" is neither a step nor a version", fix: "use major, minor, patch, or a version such as 1.2.0" } }
         if !is_newer(to, now) { fail Problem { message: "version $to does not come after $now, the version in the settings", fix: "a new release needs a higher version" } }
         return to.clone()
     }
     while parts.len() <= place { parts.push(0) }
     parts[place] += 1
     for i in place + 1..parts.len() { parts[i] = 0 }
-    join(["$p" for p in parts], ".")
+    let next = join(["$p" for p in parts], ".")
+    if !is_version(next) { fail Problem { message: "there is no $step version after $now", fix: "a part of a version has 9 digits at most, so raise one before it" } }
+    next
 }
 
 /// The text that `key` has at the top of `bloodseal.toml`, or "" when it isn't there.
@@ -60,6 +63,13 @@ pub fn is_version_constant(line: str, version: str) -> bool {
     start == "const VERSION: str = \"$version\"" || start == "pub const VERSION: str = \"$version\"" || start == "priv const VERSION: str = \"$version\""
 }
 
+/// Whether `file` is in the folder `src` or one below it. Both start from the package's folder.
+pub fn is_below(file: str, src: str) -> bool {
+    let bare = src.strip_prefix("./") ?? src
+    let folder = bare.strip_suffix("/") ?? bare
+    folder == "." || folder.is_empty() || file.starts_with("$folder/")
+}
+
 priv struct Change {
     path: str,
     text: str,
@@ -70,6 +80,28 @@ priv fn put_in(mut changes: Vec<Change>, path: str, text: str) {
     changes.push(Change { path: path.clone(), text: text.clone() })
 }
 
+/// Saves all of `changes` or, when one of them fails, none.
+priv fn save(changes: Vec<Change>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let before: Vec<str> = []
+    for one in changes {
+        // Saving puts a new file in place of the old one, so it would work even so.
+        if !ask("/bin/test", ["-w", one.path.clone()], "")?.ok { fail Problem { message: "${one.path} is read-only", fix: "make it writable and run this again" } }
+        before.push(read_text(one.path)?)
+    }
+    for i in 0..changes.len() {
+        let saved: Result<(), Problem> = try write_shared(changes[i].path, changes[i].text, "could not save the new version")
+        let .Err(why) = saved else { continue }
+        let stuck: Vec<str> = []
+        for j in 0..i + 1 {
+            if (read_text(changes[j].path) ?? "") == before[j] { continue }
+            let undone: Result<(), Problem> = try write_shared(changes[j].path, before[j], "could not undo the change")
+            if undone is .Err(_) { stuck.push(changes[j].path.clone()) }
+        }
+        if stuck.is_empty() { fail Problem { message: "${why.message}\n  No file has changed.", fix: why.fix } }
+        fail Problem { message: why.message, fix: "undo the change in ${join(stuck, ", ")} yourself, because that didn't work either" }
+    }
+}
+
 /// Raises the version of the app or tool in `p` by `step` and says what to do next.
 pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let path = "${p.folder}/$CONFIG_FILE"
@@ -78,8 +110,12 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
     let c = parse_config(settings, p.manifest.version)?
     let now = c.version.clone()
     let next = next_version(now, step)?
-    let tagged = git(["tag", "--list", "v$next"], p.folder)?
-    if tagged.ok && !tagged.out.trim().is_empty() { fail Problem { message: "the tag v$next is there already", fix: "pick a higher version" } }
+    // Without Apple's tools, git would only open a window that offers to install them.
+    let has_git = tools_fault()? is .None
+    if has_git {
+        let tagged = git(["tag", "--list", "v$next"], p.folder)?
+        if tagged.ok && !tagged.out.trim().is_empty() { fail Problem { message: "the tag v$next is there already", fix: "pick a higher version" } }
+    }
 
     // Everything is worked out before the first file changes.
     let changes: Vec<Change> = []
@@ -93,8 +129,10 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
     let built = next_build(build, now, next)
     if !build.is_empty() && !c.counts_commits {
         let made = if built.is_empty() { "" } else { with_setting(settings, "build", build, built) }
-        if made.is_empty() { notes.push("build = \"$build\" in $CONFIG_FILE is as it was; macOS wants a higher one for each release") }
-        else { put_in(mut changes, path, made) }
+        if made.is_empty() {
+            built = ""
+            notes.push("build = \"$build\" in $CONFIG_FILE is as it was; macOS wants a higher one for each release")
+        } else { put_in(mut changes, path, made) }
     }
     let m = p.manifest.clone()
     if m.version == now {
@@ -106,11 +144,15 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
         let parts = std.text.splitn(line, ":", 3)
         if parts.len() < 3 { continue }
         let file = parts[0][2..].clone()
-        if !is_version_constant(parts[2], now) { notes.push("$file:${parts[1]} still has \"$now\""); continue }
+        // A script or an example elsewhere may have a version of its own.
+        if !is_version_constant(parts[2], now) || !is_below(file, m.src) { notes.push("$file:${parts[1]} still has \"$now\""); continue }
         let code = "${p.folder}/$file"
         let text = read_text(code)?
         for one in changes { if one.path == code { text = one.text.clone() } }
-        put_in(mut changes, code, text.replace("const VERSION: str = \"$now\"", "const VERSION: str = \"$next\""))
+        let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+        let at = (std.text.parse_u64(parts[1]) ?? 0) - 1
+        lines[at] = lines[at].replace("\"$now\"", "\"$next\"")
+        put_in(mut changes, code, join(lines, "\n"))
     }
     let title = ""
     let log = changelog_of(p)?
@@ -120,18 +162,19 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
             let today = must("reading the date", "/bin/date", ["+%Y-%m-%d"], "")?.trim().clone()
             if released(text, next, c.name, today) is .Some(r) {
                 title = r.title.clone()
+                if r.link_left > 0 { notes.push("$CHANGELOG:${r.link_left} still says where [Unreleased] leads; make it the link of $next if you need one") }
                 put_in(mut changes, log, r.text)
-            } else { notes.push("$CHANGELOG says nothing about $next yet; add the heading ## $next and what changed below it") }
+            } else { notes.push("$CHANGELOG says nothing about $next yet; ${missing_from(text, next, c.name)}") }
         }
     }
 
-    for one in changes { write_shared(one.path, one.text, "could not save the new version")? }
+    save(changes)?
     let names: Vec<str> = [std.text.strip_prefix(one.path, "${p.folder}/") ?? one.path.clone() for one in changes if one.path != log]
     say("Version $now is now $next in ${join(names, ", ")}")
     if !built.is_empty() { say("The build number is now $built") }
     if !title.is_empty() { say("\"Unreleased\" in $CHANGELOG is now \"$title\"") }
     for n in notes { say("note: $n") }
-    if git(["rev-parse", "--is-inside-work-tree"], p.folder)?.out.trim() != "true" { return }
+    if !has_git || git(["rev-parse", "--is-inside-work-tree"], p.folder)?.out.trim() != "true" { return }
     say("Next: look it over with git diff, and then")
     say("  git commit -am \"Version $next\"")
     // With a message, because git asks for one when it is set to sign tags.

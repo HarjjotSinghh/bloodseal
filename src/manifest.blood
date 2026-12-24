@@ -5,6 +5,8 @@ pub struct Manifest {
     name: str = "",
     version: str = "",
     entry: str = "",
+    /// The folder of its code.
+    src: str = "src",
     toolchain: str = "",
     /// Where the version stands in the text, in bytes, without its quotes.
     version_from: u64 = 0,
@@ -39,6 +41,7 @@ pub fn parse_manifest(text: str) -> Manifest {
                 if key == "name" { m.name = value }
                 else if key == "version" { m.version = value; m.version_from = start; m.version_to = end }
                 else if key == "entry" { m.entry = value }
+                else if key == "src" { m.src = value }
                 else if key == "toolchain" { m.toolchain = value }
             }
             key = ""

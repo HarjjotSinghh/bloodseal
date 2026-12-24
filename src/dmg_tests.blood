@@ -24,3 +24,8 @@ test "a busy disk gets more tries, and another fault none" {
         }
     }
 }
+
+test "a disk that is gone counts as closed, a busy one doesn't" {
+    assert is_gone("hdiutil: detach failed - No such file or directory")
+    assert !is_gone("hdiutil: couldn't eject \"disk4\" - Resource busy")
+}

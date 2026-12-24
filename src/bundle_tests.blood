@@ -4,6 +4,8 @@ test "a manifest's own fields are read, not its dependencies'" {
     let m = parse_manifest("/// name: \"no\"\nPackage {\n  name: \"lamp\" // name: \"no\"\n  deps: [Dep { name: \"ui\", version: \"9\" }]\n  entry: \"lamp.main\"\n  version: \"1.0.0\"\n  toolchain: \"0.0.21\"\n}")
     assert m.name == "lamp"
     assert m.entry == "lamp.main"
+    assert m.src == "src"
+    assert parse_manifest("Package {\n  src: \"code\"\n}").src == "code"
     assert m.version == "1.0.0"
     assert m.toolchain == "0.0.21"
 }

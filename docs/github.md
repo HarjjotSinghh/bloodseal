@@ -45,7 +45,7 @@ The release starts with what your [changelog](#release-notes) says about the ver
 
 If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). With `bloodseal github --tap you/homebrew-tap`, each release puts that file into your tap too; it needs [a key](homebrew.md#a-key-for-the-tap). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
 
-The `.dmg` is named after the version in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
+The `.dmg` is named after the version in `bloodseal.toml` or, when there is none, the one in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
 
@@ -59,9 +59,9 @@ This raises the version for the next release, here from 1.2.0 to 1.3.0. Say `maj
 
 - in `bloodseal.toml`, when it is set there, along with a `build` that is a whole number;
 - in `package.blood`;
-- in code that says `const VERSION: str = "1.2.0"`.
+- in code in your package's `src` folder that says `const VERSION: str = "1.2.0"`.
 
-An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version, written like the ones below it. If other lines of your code still have the old version in quotes, you get to see where. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
+An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version. It gets today's date when the headings below it have dates, and follows the way they are written if that is a common one. When several apps in a workspace share one changelog, the first of them that you raise gets everything under "Unreleased". If other lines of your code still have the old version in quotes, you get to see where. If a file can't be saved, none of them changes. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
 
 ## Release notes
 
