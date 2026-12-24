@@ -57,7 +57,14 @@ fn latest(repository: str) -> Latest needs { std.sys.Process } fails { Problem }
     }
     if ended.status is .Code { code: 0 } { return read_answer(ended.stdout)? }
     let code = match ended.status { .Code { code } => code, _ => 0 }
-    fail Problem { message: refusal(repository, code, ended.stderr.trim()) }
+    fail Problem { message: refusal(repository, code, last_line(ended.stderr)) }
+}
+
+/// The Mac may write lines of its own there, before the status.
+fn last_line(text: str) -> str {
+    let last = ""
+    for line in text.split("\n") { last = line.trim() }
+    last.clone()
 }
 
 /// `ended` is curl's exit code, and `status` the HTTP status it wrote, `000` if there was none.
