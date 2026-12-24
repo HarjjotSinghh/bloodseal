@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
+import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -220,6 +220,26 @@ def odd_resources(root):
     data.unlink()
     data.symlink_to("dist")
     refused("holds the folder the app is built in")
+
+
+def locked_resources(root):
+    """Files locked in Finder stay locked; their copies in the app don't."""
+    folder = project(root, 'resources = ["data", "note.txt"]\n')
+    (folder / "data").mkdir()
+    (folder / "data/one.txt").write_text("1")
+    (folder / "note.txt").write_text("n")
+    locked = [folder / "data/one.txt", folder / "data", folder / "note.txt"]
+    run("/usr/bin/chflags", "uchg", *locked)
+    try:
+        for _ in range(2):
+            run(SEAL, "build", "--binary", ready_program(), folder)
+            assert not leftovers(folder / "dist")
+        assert all(path.stat().st_flags & stat.UF_IMMUTABLE for path in locked)
+        copies = folder / "dist/Tiny Tool.app/Contents/Resources"
+        assert (copies / "data/one.txt").read_text() == "1"
+        assert not any(path.stat().st_flags & stat.UF_IMMUTABLE for path in copies.rglob("*"))
+    finally:
+        run("/usr/bin/chflags", "-R", "nouchg", folder)
 
 
 def programs_in_resources(root):
@@ -764,7 +784,7 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
