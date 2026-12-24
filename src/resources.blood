@@ -18,9 +18,9 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
         let name = std.path.file_name(std.path.normalize("${p.folder}/$r")) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
         let target = "$to/$name"
         if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
-        let _ = must("copying $r", "/usr/bin/ditto", [from, target.clone()], "")?
-        // The copy of a file locked in Finder is locked too, and can be neither signed nor removed.
-        let _ = must("unlocking the copy of $r", "/usr/bin/find", [target, "!", "-type", "l", "-exec", "/usr/bin/chflags", "nouchg,nouappnd", "{}", "+"], "")?
+        // Not `ditto`: it copies the lock of a folder locked in Finder before it fills the folder,
+        // and on macOS 15 the files can't go in then.
+        let _ = must("copying $r", "/bin/cp", ["-RX", from, target], "")?
     }
     // Only now, because one resource may link to the next.
     let dead = lines_in(find([to.clone(), "-type", "l", "!", "-exec", "/bin/test", "-e", "{}", ";", "-print"], "")?)
