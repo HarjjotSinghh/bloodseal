@@ -111,6 +111,7 @@ packed="$(last Packed "$work/said")"
 # YAML also knows False and FALSE. Anything else leaves it on.
 case "${INSPECT:-true}" in false | False | FALSE) look="" ;; *) look=yes ;; esac
 if [ -n "$look" ]; then
+    [ -f "$packed" ] || stop "bloodseal did not say which file it packed, so nothing could look at it. To go on anyway, set inspect: false"
     "$seal" inspect "$packed" || stop "people on other Macs would have a problem with $(basename "$packed"); the lines above say which. To publish it anyway, set inspect: false"
 fi
 # What the changelog says about this version. A later step reads it, so it can't be in $work.

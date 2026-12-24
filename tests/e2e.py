@@ -3499,6 +3499,15 @@ def github_action(root):
         outputs.write_text("")
         said = run(script, env={**env, "INSPECT": off})
         assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
+    # The text of the changelog stays for a later step.
+    for made in temp.iterdir():
+        made.unlink()
+    # The only line about a packed file is the one of the app's own script.
+    outputs.write_text("")
+    seal = script.parent.parent / "out/bloodseal"
+    seal.write_text(f"#!/bin/bash\nset -o pipefail\n'{SEAL}' \"$@\" | sed '/^Packed \\//d'\n")
+    stops("did not say which file it packed")
+    assert outputs.read_text() == ""
 
 
 def release_workflow(root):
