@@ -25,7 +25,8 @@ latest="$(at -j -f '%Y-%m-%d %H:%M:%S' -v+60S "${opened%.*}")"
 since="$(at -v-15S)"
 if [ "$since" \< "$opened" ]; then since="$opened"; fi
 ended=""; unread=""
-if [ -n "$4" ]; then
+tries=0
+while [ -n "$4" ]; do
     # Only administrators may read the log.
     said="$(/usr/bin/log show --start "${since%.*}" --style compact --predicate 'process == "launchd" AND subsystem CONTAINS "/application.'"$2"'." AND eventMessage BEGINSWITH "exited due to "' 2>/dev/null)" || said=""
     if [ -z "$said" ]; then unread=1; fi
@@ -37,7 +38,11 @@ if [ -n "$4" ]; then
         sub(/.*\] exited due to /, ""); sub(/, ran for [^,]*$/, ""); print
     }' | /usr/bin/sort -u)"
     if [ "$(printf '%s\n' "$ended" | /usr/bin/wc -l)" -gt 1 ]; then echo several; exit 0; fi
-fi
+    # The log has a line for every end, but on a busy Mac it can come late.
+    tries=$((tries + 1))
+    if [ -n "$ended$unread" ] || [ $tries -ge 6 ]; then break; fi
+    /bin/sleep 0.3
+done
 finish() { if [ -n "$ended" ]; then printf '%s\n' "$ended"; elif [ -n "$unread" ]; then echo unread; fi; exit 0; }
 # macOS reports the signals of a crash, and those it sends itself. The reporter may start late.
 crashed=""
