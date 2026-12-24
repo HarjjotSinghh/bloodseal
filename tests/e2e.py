@@ -255,6 +255,29 @@ def programs_in_resources(root):
             run(app / "Contents/MacOS/tiny-tool", inside / "l i b.dylib")
 
 
+def action_finds_the_blood_version(root):
+    """The action downloads the release the app asks for, however the manifest is laid out."""
+    folder = project(root)
+    package, workspace = folder / "package.blood", root / "workspace.blood"
+    (root / "bin").mkdir()
+    (root / "bin/curl").write_text('#!/bin/sh\necho "asked for $*" >&2\nexit 22\n')
+    (root / "bin/curl").chmod(0o755)
+    script = Path(SEAL).parent.parent / "scripts/action.sh"
+    env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root), "RUNNER_TEMP": str(root), "APP_FOLDER": str(folder),
+           "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": ""}
+    fields = 'name: "tiny", src: "src", entry: "tiny.main", version: "1.2.0"'
+    plain = package.read_text()
+    for text in [plain, plain.replace("    ", "\t"), "Package { " + fields + ', toolchain: "0.0.22" }\n', plain.replace("toolchain: ", "toolchain:"),
+                 plain.replace("Package {\n", 'Package {\n    // toolchain: "0.0.1"\n')]:
+        package.write_text(text)
+        said = run(script, env=env, code=1)
+        assert "/v0.0.22/" in said, text + said
+    package.write_text("Package { " + fields + " }\n")
+    assert "names no Blood release" in run(script, env=env, code=1)
+    workspace.write_text('Workspace {\n    members: ["tiny app"]\n    toolchain: "0.0.21"\n}\n')
+    assert "/v0.0.21/" in run(script, env=env, code=1)
+
+
 def signing(root):
     home = signers(root / "home", "First signer", "Second signer")
     folder = project(root, 'sign_with = "First signer"\n[permissions]\nmicrophone = "To hear you"\n')
@@ -741,7 +764,7 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
