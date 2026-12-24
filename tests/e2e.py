@@ -2777,6 +2777,52 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def first_steps(root):
+    """What newcomers run into says what to do next."""
+    page = run(SEAL)
+    assert "doctor" in page and run(SEAL, "help") == page and run(SEAL, "-v") == run(SEAL, "--version")
+    assert "already optimized" in run(SEAL, "build", "--release", code=2)
+
+    folder = project(root, app_id="com.example.tiny")
+    assert str(folder) in run(SEAL, "build", cwd=folder / "src", code=1)
+    assert "which does not exist" in run(SEAL, "build", "--binary", root / "gone", folder, code=1)
+    assert "which is a folder" in run(SEAL, "build", "--binary", root, folder, code=1)
+    said = run(SEAL, "zip", "--binary", ready_program(), folder)
+    assert "note: the id com.example.tiny is a placeholder" in said and "io.github.yourname.tiny" in said, said
+
+    # Code that changed after the build.
+    assert "newer than this build" not in run(SEAL, "zip", "--no-build", folder)
+    later = time.time() + 5
+    os.utime(folder / "src/main.blood", (later, later))
+    assert "note: src/main.blood is newer than this build" in run(SEAL, "zip", "--no-build", folder)
+
+    # The app under its old name stays, and someone else's app is none of bloodseal's business.
+    shutil.copytree(folder / "dist/Tiny Tool.app", folder / "dist/Other.app")
+    plist = folder / "dist/Other.app/Contents/Info.plist"
+    plist.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.tiny"}))
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text().replace("Tiny Tool", "Süper Äpp"))
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note: Tiny Tool.app from before" in said and "Other.app" not in said, said
+    assert (folder / "dist/Süper Äpp.app/Contents/MacOS/super-app").exists()
+
+    # Builds in a git repository.
+    settings.unlink()
+    assert "git doesn't ignore" not in run(SEAL, "init", "--id", "com.test.tiny", folder)
+    settings.unlink()
+    run("/usr/bin/git", "init", "-q", folder)
+    assert "Add the line dist/ to .gitignore" in run(SEAL, "init", "--id", "com.example.tiny", folder)
+    # A release with a made-up id would fail, so there is no workflow for one.
+    assert "is a placeholder" in run(SEAL, "github", folder, code=1) and not (folder / ".github").exists()
+    settings.unlink()
+    run(SEAL, "init", "--id", "com.test.tiny", folder)
+    assert "Add the line dist/ to .gitignore" in run(SEAL, "github", folder)
+    settings.unlink()
+    (folder / ".gitignore").write_text("dist/\n")
+    assert "gitignore" not in run(SEAL, "init", "--id", "com.test.tiny", folder)
+    assert 'kind = "tool"' in run(SEAL, "init", "--tool", folder, code=1)
+
+
 def watches_the_files(root):
     """`run --watch` builds and opens the app again after a change."""
     # A new name each time: macOS writes only so many reports a day about one program.
@@ -4208,7 +4254,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
