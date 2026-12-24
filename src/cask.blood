@@ -52,7 +52,8 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
     }
     let out = "cask \"$token\" do\n  version \"${c.version}\"\n  sha256 \"$sum\"\n\n"
     out.push("  url \"$folder/$file\"\n  name ${ruby_text(c.name)}\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n\n")
-    out.push("  depends_on $oldest\n$arch\n")
+    // In the order `brew style` wants.
+    out.push("$arch  depends_on $oldest\n\n")
     out.push("  app ${ruby_text("${c.name}.app")}\n\n")
     out.push("  uninstall quit: \"${c.id}\"\n\n")
     out.push("  zap trash: [\n")
