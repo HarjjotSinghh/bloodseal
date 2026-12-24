@@ -4,13 +4,14 @@
 
 - The `.dmg` now has a file called "How to open.txt" under the two icons. It takes people through the first open of an app that Apple hasn't checked, which macOS blocks without saying what to do. `open_help = false` leaves it out, and an app signed with a Developer ID never gets it.
 - `bloodseal dmg` waits and tries again when macOS says that a disk is busy. This happens now and then, mostly on GitHub's Macs, and the build used to stop with `hdiutil: create failed - Resource busy`.
-- A folder of resources whose name ends in `.bundle`, `.plugin` or the like no longer stops the build when it isn't a real bundle but holds a program.
+- `bloodseal run` keeps looking for your app's own process on a busy Mac, where an app can take seconds to start. Before, it gave up early, and could then mix up copies of the app that quit at the same moment.
 
 ## 0.16.0
 
 - `bundle_libraries = true` also covers the programs and libraries in your `resources`, such as an `ffmpeg` that your app starts. Their libraries go into the app, and the copies in the app load them from there.
 - Without that setting, every build and `bloodseal doctor` say when a program in the resources needs libraries that other Macs won't have. They also say when one needs a newer macOS than your app promises. Before, you only found out on another Mac.
 - The workflow from `bloodseal github` puts instructions at the top of each release: which Macs the app runs on, and how to open an app that Apple hasn't checked. To get this in a workflow you already have, move the file away and run `bloodseal github` again.
+- A helper app among your resources that has no Info.plist stops the build, with the reason. Before, the build passed and the helper had a broken signature. Folders that only look like bundles, such as a SwiftPM `x.bundle`, are no longer in the way.
 
 ## 0.15.0
 
@@ -22,16 +23,12 @@
 
 ## 0.13.0
 
-- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`. This needs an administrator account, because only those may read the macOS log. On another one, `bloodseal run` says that it can't tell.
-- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then waited 30 seconds for one. Now it says within a few seconds that the app crashed, with the signal, and that there is no report.
-
-## 0.12.0
-
-- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
-
-## 0.11.0
+There are no releases 0.11.0 and 0.12.0. What was meant for them is in this one.
 
 - When your app crashes, `bloodseal run` says why and exits with 1. It reads the report macOS writes. Examples are a library that could not be loaded, a bad memory access, or an exception nobody caught. When macOS closed the app for a missing permission text, bloodseal gives you the line to add to `bloodseal.toml`.
+- It also exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`. This needs an administrator account, because only those may read the macOS log. On another one, `bloodseal run` says that it can't tell.
+- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then says within a few seconds that the app crashed, with the signal, and that there is no report.
+- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
 
 ## 0.10.0
 

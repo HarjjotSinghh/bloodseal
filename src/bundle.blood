@@ -391,7 +391,8 @@ priv fn sign_as(what: str, c: Config, by: Signer, work: str) needs { std.sys.Fs,
         args.push(file)
     }
     args.push(what.clone())
-    let _ = must("signing", "/usr/bin/codesign", args, "")?
+    let ran = ask("/usr/bin/codesign", args, "")?
+    if !ran.ok { fail Problem { message: "signing failed: ${ran.err.trim().replace("$what/", "")}", fix: signing_hint(ran.err) } }
     check_signature(what)?
 }
 
