@@ -49,6 +49,20 @@ The `.dmg` is named after the version in `package.blood`, so change that before 
 
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
 
+## Making a release
+
+```sh
+bloodseal bump minor
+```
+
+This raises the version for the next release, here from 1.2.0 to 1.3.0. Say `major`, `minor`, `patch`, or the new version itself. It changes the version:
+
+- in `bloodseal.toml`, when it is set there, along with a `build` that is a whole number;
+- in `package.blood`;
+- in code that says `const VERSION: str = "1.2.0"`.
+
+An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version, written like the ones below it. If other lines of your code still have the old version in quotes, you get to see where. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
+
 ## Release notes
 
 Keep a `CHANGELOG.md` with a heading for each version, and each release starts with what is below its heading:

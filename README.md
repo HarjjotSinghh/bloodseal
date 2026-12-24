@@ -90,7 +90,7 @@ GitHub can make the `.dmg` or the `.tar.gz` for a release, on its own Macs. Run 
 bloodseal github
 ```
 
-Each tag you push, such as `v1.0.0`, then makes a release with that file. If you keep a `CHANGELOG.md`, the release starts with what it says about the version; `bloodseal notes` shows you that text. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
+Each tag you push, such as `v1.0.0`, then makes a release with that file. For the next one, `bloodseal bump minor` raises the version wherever your app has it and tells you what to type. If you keep a `CHANGELOG.md`, the release starts with what it says about the version; `bloodseal notes` shows you that text. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
 
 ## With Homebrew
 
