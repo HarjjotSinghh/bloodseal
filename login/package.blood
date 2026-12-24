@@ -1,0 +1,14 @@
+/// `login`: lets a Mac app open by itself when its person logs in.
+Package {
+    name: "login"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "dlopen", "objc_getClass", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"
+            "mainBundle", "bundleIdentifier", "bundlePath"
+            "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:", "openSystemSettingsLoginItems"
+            "code", "localizedDescription", "UTF8String"
+        ]
+        macos: Link { libs: ["objc"] }
+    }
+}

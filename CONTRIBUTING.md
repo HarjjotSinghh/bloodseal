@@ -11,7 +11,7 @@ make test      # check, lint, unit tests, end-to-end tests
 make example   # package the example app; downloads the ui package
 ```
 
-Unit tests sit beside the code in `src/*_tests.blood`. The package in `updates/` has its own, which `make unit` runs too; people compile it into their apps, so it shares no code with `src/`. `tests/e2e.py` runs the built program on throwaway apps in a temporary folder. Add a case there for anything that touches files, signatures or disk images. The signing tests make their own certificate in a pretend home folder and leave your keychains alone.
+Unit tests sit beside the code in `src/*_tests.blood`. The packages in `updates/` and `login/` have their own, which `make unit` runs too; people compile them into their apps, so they share no code with `src/`. `tests/e2e.py` runs the built program on throwaway apps in a temporary folder. Add a case there for anything that touches files, signatures or disk images. The signing tests make their own certificate in a pretend home folder and leave your keychains alone.
 
 A daily job runs all of this with the newest Blood. To move the repository to a new release, run `scripts/use-blood.sh VERSION`, then change it in README.md and this file.
 
@@ -20,7 +20,7 @@ A daily job runs all of this with the newest Blood. To move the repository to a 
 - Every error says what is wrong and how to fix it.
 - Never delete or replace a file bloodseal didn't make.
 - No network requests unless the person runs a command that says it makes one.
-- Update `README.md` or `docs/config.md` when a flag or setting changes, and `docs/updates.md` when the package does.
+- Update `README.md` or `docs/config.md` when a flag or setting changes, and `docs/updates.md` or `docs/login.md` when that package does.
 
 ## Releases
 

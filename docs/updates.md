@@ -5,7 +5,7 @@ Someone who has version 1 of your app doesn't hear about version 2 unless the ap
 Add it in the folder with your `package.blood`:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.25.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.26.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 `--caps` lists what the package may use. Blood refuses to compile a package that uses more than you allowed.

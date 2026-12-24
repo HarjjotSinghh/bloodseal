@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, unicodedata, zlib
+import json, os, plistlib, re, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -3888,7 +3888,67 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+def opens_at_login(root):
+    """An app that adds the login package asks macOS to open it at login, reads the answer back, and takes it back."""
+    shared = root / "shared"
+    shutil.copytree(Path(__file__).resolve().parent.parent / "login", shared / "login", ignore=shutil.ignore_patterns(".blood"))
+    git = ["git", "-C", shared, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    run("git", "init", "-q", shared)
+    run(*git, "add", ".")
+    run(*git, "commit", "-qm", "x")
+    run(*git, "tag", "v1.0.0")
+
+    folder = project(root, icon=None, name="Bloodseal Login Test", app_id="com.test.bloodseal-login")
+    (folder / "src/main.blood").write_text("""namespace tiny
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, login.Mac } {
+        let n: u64 = 0
+        while std.sys.Env.arg(n) is .Some(word) {
+            let said = match word {
+                "on" => try { "${login.turn_on()?}" } catch { e => "failed: ${e.message}" }
+                "off" => try { login.turn_off()?; "done" } catch { e => "failed: ${e.message}" }
+                _ => "${login.state()}"
+            }
+            std.sys.Stdio.eprintln("$word: $said")
+            n = n + 1
+        }
+        0
+    }
+}
+""")
+    blood = {**ENV, "BLOOD_PKG_CACHE": str(root / "cache")}
+    run(BLOOD, "pkg", "add", f"file://{shared}", "--tag", "v1.0.0", "--path", "login", "--allow-ffi", cwd=folder, env=blood)
+    run(BLOOD, "check", cwd=folder, env=blood)
+    tool = root / "tiny"
+    run(BLOOD, "build", "--frozen", "tiny.main", "-o", tool, cwd=folder, env=blood)
+
+    # A program without an app around it, as `blood run` starts it, gets an answer and no crash.
+    outside = "failed: only an app can open at login, and this program doesn't run from one"
+    assert run(tool, "state", "on", "off", "state") == f"state: State.Unavailable\non: {outside}\noff: {outside}\nstate: State.Unavailable\n"
+
+    run(SEAL, "build", "--binary", tool, folder)
+    app = next((folder / "dist").glob("*.app/Contents/MacOS/*"))
+    (root / "linked").symlink_to(app)
+    assert run(root / "linked", "state") == "state: State.Unavailable\n"
+
+    # Whatever happens here, this Mac must not go on opening the test app at login.
+    try:
+        assert run(app, "state") == "state: State.Off\n"
+        said = run(app, "on")
+        if os.environ.get("GITHUB_ACTIONS") and re.fullmatch(r"on: failed: macOS refused: .+ \(error -?\d+\)\n", said):
+            print(f"note  opens_at_login: this hosted Mac refused, so switching on and off was not tested. {said}", end="", flush=True)
+            assert run(app, "state") == "state: State.Off\n"
+        else:
+            assert said == "on: State.On\n", said
+            assert run(app, "state", "on", "state") == "state: State.On\non: State.On\nstate: State.On\n"
+            assert run(app, "off", "state", "off", "state") == "off: done\nstate: State.Off\noff: done\nstate: State.Off\n"
+    finally:
+        left = run(app, "off", "state")
+        assert left == "off: done\nstate: State.Off\n", f"the test app may still open at login: {left}"
+
+
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 

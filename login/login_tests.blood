@@ -1,0 +1,43 @@
+namespace login
+
+test "reads Apple's numbers" {
+    assert state_of(0) == .Off && state_of(1) == .On && state_of(2) == .NeedsApproval
+    // Never switched on, and a number that Apple may add.
+    assert state_of(3) == .Off && state_of(9) == .Off
+    assert is_on(.On) && is_on(.NeedsApproval) && !is_on(.Off) && !is_on(.Unavailable)
+}
+
+/// The words of a failure.
+fn words(e: Problem) -> str { e.message.clone() }
+
+test "a program outside an app can't open at login" {
+    let reason = "only an app can open at login, and this program doesn't run from one"
+    provide { Mac } {
+        assert state() == .Unavailable
+        assert (try { let _ = turn_on()?; "" } catch { e => words(e) }) == reason
+        assert (try { turn_off()?; "" } catch { e => words(e) }) == reason
+    }
+}
+
+test "the reason macOS gives gets through" {
+    provide { Mac } {
+        let pool = Mac.push()
+        defer Mac.pop(pool)
+        let app = Mac.main_app(service_class()?) ?? fail Problem { message: "no login item" }
+        assert state_of(Mac.status(app)) == .Off
+        // The test program was never on, so macOS refuses to switch it off, and nothing changes.
+        let error: Option<Object> = .None
+        assert !Mac.unregister(app, mut error)
+        assert error is .Some(_)
+        let said = words(refused(error))
+        assert said.starts_with("macOS refused: ") && said.ends_with(")") && !said.contains("refused:  (") && !said.contains("(error 0)")
+    }
+}
+
+test "a class that isn't there is no class" {
+    provide { Mac } {
+        assert Mac.class(c"BloodsealHasNoSuchClass") is .None
+        assert Mac.load(c"/System/Library/Frameworks/NoSuch.framework/NoSuch", LAZY) == 0
+        assert text(.None) == ""
+    }
+}
