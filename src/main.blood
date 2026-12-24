@@ -235,6 +235,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
                 say("note: nothing in the code seems to open a window. If this is a command-line tool, it needs no app around it")
                 say("  fix: delete that file and run bloodseal init --tool")
             }
+            say_builds_in_git(p)?
             say("Next: check the ${wrote.check} in it, then run bloodseal build")
             0
         }
@@ -315,6 +316,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
             if !tap.is_empty() { say("It updates $repository with a key from the secret HOMEBREW_TAP_KEY. To make one: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/homebrew.md#a-key-for-the-tap") }
+            say_builds_in_git(p)?
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
             0
         }

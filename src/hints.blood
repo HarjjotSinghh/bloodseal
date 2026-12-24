@@ -43,3 +43,15 @@ pub fn left_behind(app: str, c: Config) -> Vec<str> needs { std.sys.Fs, std.sys.
     }
     found
 }
+
+/// Whether git would take the apps in `dist` along: only in a repository that doesn't ignore them.
+pub fn git_sees_builds(p: Project) -> bool needs { std.sys.Process } fails { Problem } {
+    if tools_fault()? is .Some(_) { return false }
+    if git(["rev-parse", "--is-inside-work-tree"], p.folder)?.out.trim() != "true" { return false }
+    !git(["check-ignore", "-q", "dist/"], p.folder)?.ok
+}
+
+/// Says so.
+pub fn say_builds_in_git(p: Project) needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if git_sees_builds(p)? { say("note: builds go to dist, which git doesn't ignore yet. Add the line dist/ to .gitignore") }
+}
