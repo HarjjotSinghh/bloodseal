@@ -2750,7 +2750,9 @@ int main(int n, char **said) {
     def start(word, *before):
         there = set(running(program))
         child = subprocess.Popen([*before, SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
-        assert f"word [{word}]" in child.stdout.readline()
+        # The app's two outputs come through two pipes, so either line can be first.
+        said = child.stdout.readline() + child.stdout.readline()
+        assert f"word [{word}]" in said and "a complaint" in said, said
         return child, (set(running(program)) - there).pop()
 
     def stop(child, pid):
