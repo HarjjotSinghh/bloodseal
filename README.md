@@ -45,7 +45,7 @@ icon = "icon.png"
 min_macos = "15.0"
 ```
 
-The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files, menu bar apps, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
+The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files, menu bar apps, a command for the terminal, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
 
 `doctor` prints one line per check and exits with 1 if it finds a problem, so it works in CI:
 
@@ -64,7 +64,7 @@ note     not built yet
 
 `bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
 
-If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program you already compiled, pass `--binary path/to/program`.
+If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. Your app is built with the Blood release it names in `toolchain`, or else the one its packages in `package.lock` are for; Blood downloads that release when you don't have it. To package a program you already compiled, pass `--binary path/to/program`.
 
 ## On GitHub
 
@@ -111,7 +111,7 @@ bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that do
 - Replace an app with another id, or a `.dmg` or `.zip` it didn't make for your app.
 - Leave you without an app when a build or an install fails or is stopped. The last good one stays until the new one takes its place.
 - Pack or install an app whose signature is broken, or that was built before its settings, icon or resources last changed.
-- Pack an app that won't open on other Macs: one that needs a newer macOS than its settings say, or that links to libraries those Macs don't have, such as Homebrew's.
+- Pack an app that won't open on other Macs: one that needs a newer macOS than its settings say, or that links to libraries those Macs don't have, such as Homebrew's. [`bundle_libraries`](docs/config.md#libraries) copies such libraries into the app.
 
 Intel Macs aren't supported: Blood 0.0.22 has no compiler for them, and building for Intel from Apple silicon fails in the compiler.
 

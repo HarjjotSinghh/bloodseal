@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.6.0"
+pub const VERSION: str = "0.9.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -75,9 +75,8 @@ pub enum Cli {
 priv fn tell_built(b: Built, c: Config, by: Signer) needs { std.sys.Stdio } {
     say("Built ${b.app}")
     if !by.is_ad_hoc() { say("Signed by ${by.name}") }
-    if !b.outside.is_empty() { say("warning: it needs ${join(b.outside, ", ")}, which other Macs won't have") }
-    let too_new = minimum_fault(b.program_min, c)
-    if !too_new.is_empty() { say("warning: $too_new") }
+    if outside_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
+    if minimum_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
 }
 
 /// The words after the first `--` on the command line.
@@ -172,6 +171,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
             let done = install_app(made.project, made.config, made.app, to, made.signer)?
             say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })
+            if !made.config.command.is_empty() { say(link_command(made.config, done.app)?) }
             0
         }
         .Cask { out, folder } => {

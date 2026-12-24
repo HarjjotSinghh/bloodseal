@@ -67,6 +67,22 @@ test "first settings" {
     assert parse_config(square, "1.0")?.mac_icon_shape
 }
 
+test "where a program looks for libraries" {
+    let said = "/x/lamp:\nLoad command 3\n          cmd LC_LOAD_DYLIB\n         name /usr/lib/libz.dylib (offset 24)\nLoad command 4\n          cmd LC_RPATH\n      cmdsize 48\n         path @loader_path/my (new) libs (offset 12)\nLoad command 5\n          cmd LC_DYLD_ENVIRONMENT\n         path /no (offset 12)\n"
+    assert search_folders(said) == ["@loader_path/my (new) libs"]
+}
+
+test "terminal commands" {
+    for good in ["lamp", "g++", "x86_64-lamp", "7z", "a.b"] { assert is_command(good) }
+    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp"] { assert !is_command(bad) }
+    assert shell_word("/Ann's Apps") == "'/Ann'\\''s Apps'"
+}
+
+test "GitHub names" {
+    for remote in ["https://github.com/Ann-Lee/lamp.git\n", "git@github.com:Ann-Lee/lamp.git", "ssh://git@github.com/Ann-Lee/lamp"] { assert github_owner(remote) == "Ann-Lee" }
+    for remote in ["", "https://github.com/", "https://gitlab.com/ann/lamp.git", "https://github.com.example.org/ann/lamp", "/Users/ann/lamp.git"] { assert github_owner(remote) == "" }
+}
+
 test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }
 
 test "the disks still open from a build" {

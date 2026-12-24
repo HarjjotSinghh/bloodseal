@@ -20,7 +20,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
-| `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. |
+| `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. `bloodseal init` uses `io.github.you.lamp` when the app was cloned from your GitHub account. |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
 | `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. |
@@ -31,6 +31,8 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `copyright` | none | The line shown in Finder's Get Info. |
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
+| `bundle_libraries` | `false` | `true` copies the libraries the program loads into the app, unless they come with macOS. See [below](#libraries). |
+| `command` | none | What to type in the terminal to start the app, such as `"lamp"`. See [below](#terminal-command). |
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
@@ -54,6 +56,47 @@ before_build = ["../scripts/deps.sh"]
 The list holds a program and the words it gets. There is no shell in between, so `&&` and `*` have no meaning; put them in a script. A path starts from the app's folder, and the program runs there. A name without a `/` is looked up on the `PATH`. `BLOOD` holds the compiler that bloodseal uses, and `MACOSX_DEPLOYMENT_TARGET` holds `min_macos`.
 
 It runs before every build, so let it leave at once when there is nothing to do. When it fails, the build stops. `--binary` and `--no-build` skip it.
+
+## Libraries
+
+A program that links to a library from Homebrew, or to one you built yourself, won't open on a Mac without that library. This copies it into the app:
+
+```toml
+bundle_libraries = true
+```
+
+bloodseal looks at what the program links to and copies each `.dylib` that isn't part of macOS into `Contents/Frameworks`, together with the libraries those link to. The program in the app then loads the copies, and everything gets the app's signature. The originals stay as they are.
+
+Three things to know:
+
+- Homebrew's libraries are built for the macOS you have now. If that is newer than `min_macos`, bloodseal won't pack the app. Raise `min_macos`, or build the library yourself for the older macOS.
+- A library that the program opens while it runs, with `dlopen`, can't be seen from outside. Add it to `resources` and open it from there. Some of Homebrew's do this too: its SDL 2 opens SDL 3.
+- The library's license may ask you to include its text or offer its source. `resources` can carry the text.
+
+Frameworks, the folders whose names end in `.framework`, aren't copied.
+
+## Terminal command
+
+Some apps are useful in the terminal too, to open a file or to print something:
+
+```toml
+command = "lamp"
+```
+
+The app then holds a small script, `Contents/Resources/bin/lamp`, that starts its program and hands it the words that came after `lamp`. A link to the script works as well. A link to the program itself is no good: macOS then takes the program for one outside any app, and it can't find its id or its resources.
+
+How people get the command:
+
+- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone.
+- The cask from `bloodseal cask` has Homebrew make the link, and remove it with the app.
+- From a `.dmg` there is no link. Tell people to run this once:
+
+  ```sh
+  sudo mkdir -p /usr/local/bin
+  sudo ln -s /Applications/Lamp.app/Contents/Resources/bin/lamp /usr/local/bin/lamp
+  ```
+
+When the app is started this way, macOS asks its permission questions for the terminal and not for your app.
 
 ## Permissions
 

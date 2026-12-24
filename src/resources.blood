@@ -113,6 +113,8 @@ pub fn made_from(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Proce
     }
     // Only when they are set, so that apps built before there were such settings stay up to date.
     if c.mac_icon_shape { all.push("mac_icon_shape") }
+    if c.bundle_libraries { all.push("bundle_libraries") }
+    if !c.command.is_empty() { all.push("command ${c.command}") }
     if !c.before_build.is_empty() { all.push("before_build ${join(c.before_build, " ")}") }
     let sum = std.crypto.sha256(std.bytes.of_str(join(all, "\n")).view_of())
     let out = ""

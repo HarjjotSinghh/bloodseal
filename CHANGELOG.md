@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0
+
+- `command = "lamp"` lets people start your app from the terminal. `bloodseal install` and the Homebrew cask link the command for them. It starts the program in a way that keeps its id and resources, which a plain link to the program loses. See [docs/config.md](docs/config.md#terminal-command).
+
+## 0.8.0
+
+- `bundle_libraries = true` copies the libraries your program loads into the app, along with the ones they load, and points the program at the copies. An app that uses a library from Homebrew then opens on Macs without it. See [docs/config.md](docs/config.md#libraries).
+- The warnings about a library or a newer macOS now name the library that causes them.
+
+## 0.7.0
+
+- An app that names no Blood release but has packages is built with the release those packages are for. bloodseal reads it from `package.lock`, and Blood downloads it when it isn't on your Mac.
+- `bloodseal init` makes the app's id from your GitHub name, such as `io.github.ann.lamp`, when the app was cloned from GitHub. You no longer have to replace a made-up one.
+
 ## 0.6.0
 
 - `bloodseal certificate` makes a certificate of your own and adds it to your keychain. With `sign_with`, macOS on your Mac then keeps the app's permissions from build to build. See [docs/signing.md](docs/signing.md#making-your-own-certificate).

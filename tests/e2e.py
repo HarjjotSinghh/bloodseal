@@ -466,11 +466,13 @@ def packages(root):
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
 echo "$PWD: $*" >>"{root}/asked"
+echo "$1 ${{BLOOD_TOOLCHAIN:-own}} ${{BLOOD_TOOLCHAIN_AUTO:-auto}}" >>"{root}/releases"
 case "$1 $2" in
     "pkg fetch") [ ! -e "{root}/offline" ] || {{ echo "pkg: no network" >&2; exit 1; }}; touch "{root}/fetched" ;;
     build*) [ -e "{root}/fetched" ] || {{ echo "error: run blood pkg fetch" >&2; exit 1; }}
         while [ "$1" != -o ]; do shift; done; cp "{ready_program()}" "$2" ;;
     --version*) echo "blood 0.0.22" ;;
+    help*) [ -e "{root}/installed" ] ;;
 esac
 """)
     fake.chmod(0o755)
@@ -480,13 +482,6 @@ esac
     (root / "offline").touch()
     said = run(SEAL, "build", folder, code=1, env=env)
     assert "blood pkg fetch could not get its packages: pkg: no network" in said and "try again if the download failed" in said, said
-    # Without a toolchain line, nothing makes Blood run as the release the packages are for.
-    package = folder / "package.blood"
-    pinned = package.read_text()
-    package.write_text(pinned.replace('    toolchain: "0.0.22"\n', ""))
-    said = run(SEAL, "build", folder, code=1, env=env)
-    assert "its packages are for Blood 0.0.20 and this is Blood 0.0.22" in said and '"0.0.20" to package.blood' in said, said
-    package.write_text(pinned)
     (root / "offline").unlink()
     assert "Built " in run(SEAL, "build", folder, env=env)
     # Packages that are here already are enough, network or not.
@@ -495,9 +490,34 @@ esac
     assert "Built " in said and "no network" not in said, said
     assert all(line.startswith(f"{folder}: ") for line in (root / "asked").read_text().splitlines() if "pkg" in line or ": build" in line)
 
-    # doctor and github read the lock too.
+    # Without a toolchain line, Blood is told to run as the release the packages are for.
+    asked = root / "releases"
+    assert "0.0.20" not in asked.read_text()
+    package = folder / "package.blood"
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
-    said = run(SEAL, "doctor", folder, env=env, code=1)
+    settings = folder / "bloodseal.toml"
+    before = settings.read_text()
+    settings.write_text(f'before_build = ["{fake}", "script"]\n' + before)
+    (root / "offline").unlink()
+    asked.unlink()
+    assert "with Blood 0.0.20, which its packages are for" in run(SEAL, "build", folder, env=env)
+    assert {"script 0.0.20 auto", "pkg 0.0.20 auto", "build 0.0.20 auto"} == {line for line in asked.read_text().splitlines() if "--version" not in line}
+    settings.write_text(before)
+    # Unless you said which one to run.
+    asked.unlink()
+    (root / "fetched").unlink()
+    (root / "offline").touch()
+    said = run(SEAL, "build", folder, code=1, env={**env, "BLOOD_TOOLCHAIN": "local"})
+    assert "its packages are for Blood 0.0.20 and this is Blood 0.0.22" in said and "unset BLOOD_TOOLCHAIN" in said, said
+    assert "0.0.20" not in asked.read_text()
+
+    # doctor and github read the lock too, and doctor downloads nothing.
+    asked.unlink()
+    assert "the app's packages are for Blood 0.0.20, which is not here yet" in run(SEAL, "doctor", folder, env=env)
+    assert "help 0.0.20 0" in asked.read_text()
+    (root / "installed").touch()
+    assert "ok       Blood 0.0.20, the version the app's packages are for" in run(SEAL, "doctor", folder, env=env)
+    said = run(SEAL, "doctor", folder, env={**env, "BLOOD_TOOLCHAIN": "local"}, code=1)
     assert "the app's packages are for Blood 0.0.20 and this is Blood 0.0.22" in said, said
     run("/usr/bin/git", "init", "-q", folder)
     run(SEAL, "github", folder, env=env)
@@ -627,6 +647,7 @@ def build_settings(root):
     folder = project(root, 'build_flags = ["--opt=z", "--lto=full"]\n')
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
 echo "$@ cpu=$BLOOD_CPU for=$MACOSX_DEPLOYMENT_TARGET" > "{root}/asked"
 while [ "$1" != "-o" ]; do shift; done
 /bin/cp "{ready_program()}" "$2"
@@ -1133,6 +1154,7 @@ def last_build_survives(root):
     before = (dist / "Tiny Tool.app").stat().st_ino
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
 while [ "$1" != "-o" ]; do shift; done
 /bin/cp "{ready_program()}" "$2"
 /bin/chmod +a "everyone deny add_subdirectory,delete_child" "{dist}"
@@ -1196,6 +1218,123 @@ def outside_library(root):
     assert "other Macs won't have" in run(SEAL, "doctor", folder, code=1)
 
 
+def bundled_libraries(root):
+    """Libraries that macOS doesn't have, copied into the app with the ones they load."""
+    folder = project(root, "bundle_libraries = true\n")
+    old, away = "-mmacosx-version-min=14.0", root / "li bs"
+    (away / "deep").mkdir(parents=True)
+    (away / "real").mkdir()
+    (root / "deep.c").write_text("int deep(void) { return 7; }\n")
+    (root / "f.c").write_text("int deep(void); int f(void) { return deep(); }\n")
+    (root / "g.c").write_text("int deep(void); int g(void) { return deep(); }\n")
+    (root / "main.c").write_text("int f(void); int g(void); int main(void) { return f() + g() == 14 ? 0 : 1; }\n")
+    run("clang", old, "-dynamiclib", root / "deep.c", "-install_name", "@loader_path/deep/libdeep.dylib", "-o", away / "deep/libdeep.dylib")
+    run("clang", old, "-dynamiclib", root / "f.c", away / "deep/libdeep.dylib", "-install_name", away / "libf.1.dylib", "-o", away / "real/libf.1.2.dylib")
+    # As Homebrew has them: a link to a file nobody may write to. What it loads is next to that file.
+    (away / "libf.1.dylib").symlink_to("real/libf.1.2.dylib")
+    (away / "real/deep").symlink_to("../deep")
+    (away / "real/libf.1.2.dylib").chmod(0o444)
+    run("clang", old, "-dynamiclib", root / "g.c", away / "deep/libdeep.dylib", "-install_name", "@rpath/libg.dylib", "-o", away / "libg.dylib")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", away / "libf.1.dylib", away / "libg.dylib", "-Wl,-rpath,@executable_path/li bs", "-o", linked)
+    kept = linked.read_bytes()
+    said = run(SEAL, "build", "--binary", linked, folder)
+    assert "libdeep.dylib" in said and "warning" not in said, said
+    app = folder / "dist/Tiny Tool.app"
+    assert sorted(p.name for p in (app / "Contents/Frameworks").iterdir()) == ["libdeep.dylib", "libf.1.dylib", "libg.dylib"]
+    assert linked.read_bytes() == kept
+    assert "every library it needs is in the app" in run(SEAL, "doctor", folder)
+    # Without the originals, as on another Mac.
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
+    run(SEAL, "dmg", "--no-build", folder)
+    assert "li bs/libf.1.dylib, which is not on this Mac" in run(SEAL, "build", "--binary", linked, folder, code=1)
+    (root / "gone").rename(away)
+    # The settings are part of what the app is made from.
+    settings = folder / "bloodseal.toml"
+    with_libraries = settings.read_text()
+    settings.write_text(with_libraries.replace("bundle_libraries = true\n", ""))
+    assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1)
+    assert "bundle_libraries = true" in run(SEAL, "dmg", "--binary", linked, folder, code=1)
+    settings.write_text(with_libraries)
+    # A library for a newer macOS than the app promises.
+    run("clang", "-mmacosx-version-min=15.4", "-dynamiclib", root / "deep.c", "-install_name", "@loader_path/deep/libdeep.dylib", "-o", away / "deep/libdeep.dylib")
+    assert "the library libdeep.dylib needs macOS 15.4" in run(SEAL, "build", "--binary", linked, folder)
+    assert "the library libdeep.dylib needs macOS 15.4" in run(SEAL, "dmg", "--no-build", folder, code=1)
+    # A certificate signs them too.
+    home = signers(root / "home", "Tester")
+    run(SEAL, "build", "--sign", "Tester", "--binary", linked, folder, env=home)
+    for name in ("libdeep.dylib", "libf.1.dylib", "libg.dylib"):
+        assert "Authority=Tester" in signature(app / "Contents/Frameworks" / name)
+    run(app / "Contents/MacOS/tiny-tool")
+    # A program that needs none.
+    assert "Copied" not in run(SEAL, "build", "--binary", ready_program(), folder)
+    assert not (app / "Contents/Frameworks").exists()
+
+
+def terminal_command(root):
+    """`command` starts the app's program from the terminal, and the program still knows which app it is in."""
+    name = "Ann's $HOME Tool"
+    folder = project(root, 'command = "tiny"\n', name=name)
+    (root / "who.m").write_text("""#import <Foundation/Foundation.h>
+int main(int count, char **words) {
+    printf("%s", (NSBundle.mainBundle.bundleIdentifier ?: @"no app").UTF8String);
+    for (int i = 1; i < count; i++) printf("|%s", words[i]);
+    return 3;
+}
+""")
+    who = root / "who"
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "who.m", "-framework", "Foundation", "-o", who)
+    home, apps, other = root / "home", root / "apps", root / "other"
+    own = home / ".local/bin"
+    other.mkdir()
+
+    def install(*path, code=0):
+        return run(SEAL, "install", "--binary", who, "--to", apps, folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+    app = apps / f"{name}.app"
+    script = app / "Contents/Resources/bin/tiny"
+
+    # Nowhere to put a link: the line it prints makes one.
+    said = install("/usr/bin", "/bin", own)
+    line = said.split("run: ")[1].strip()
+    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -sfh "), said
+    by_hand = root / "by hand"
+    run("/bin/sh", "-c", line.split("&& sudo ")[1].replace("/usr/local/bin/tiny", f"'{by_hand}'"))
+    assert run(by_hand, "a b", "$x", "", code=3) == "com.test.tiny|a b|$x|"
+
+    # In a folder of your own on the PATH, and again for the next version.
+    own.mkdir(parents=True)
+    for _ in range(2):
+        said = install("/usr/bin", "/bin", other, own)
+        assert f"Type tiny in the terminal to start it (linked in {own})" in said, said
+        assert os.readlink(own / "tiny") == str(script) and os.listdir(other) == []
+    assert run("/bin/sh", "-c", "tiny 'a  b'", env={**ENV, "PATH": f"/bin:{own}"}, code=3) == "com.test.tiny|a  b"
+    (other / "again").symlink_to("../home/.local/bin/tiny")
+    assert run("/bin/sh", "-c", "./again", cwd=other, code=3) == "com.test.tiny"
+    assert run("./tiny", cwd=script.parent, code=3) == "com.test.tiny"
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+    # Someone else's command stays, wherever on the PATH it is.
+    (other / "tiny").write_text("mine")
+    assert f"note: {other}/tiny is another command" in install(own, other)
+    (own / "tiny").unlink()
+    (own / "tiny").symlink_to("/nowhere/at/all")
+    assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
+    assert os.readlink(own / "tiny") == "/nowhere/at/all" and (other / "tiny").read_text() == "mine"
+
+    # A `bin` among the resources shares its folder, unless a file has the command's name.
+    (folder / "bin").mkdir()
+    (folder / "bin/helper.txt").write_text("x")
+    settings = folder / "bloodseal.toml"
+    settings.write_text('resources = ["bin"]\n' + settings.read_text())
+    install("/usr/bin")
+    assert sorted(os.listdir(script.parent)) == ["helper.txt", "tiny"]
+    (folder / "bin/Tiny").write_text("x")
+    assert "already has a file called tiny" in install("/usr/bin", code=1)
+    settings.write_text(settings.read_text().replace('"tiny"', '"ti ny"'))
+    assert "can't be a command" in install("/usr/bin", code=1)
+
+
 def first_run(root):
     folder = project(root)
     (folder / "bloodseal.toml").unlink()
@@ -1231,6 +1370,14 @@ def first_run(root):
         (folder / "bloodseal.toml").unlink()
     run(SEAL, "init", "--name", "ランプ", folder)
     assert 'id = "com.example.app"' in (folder / "bloodseal.toml").read_text()
+    # A clone from GitHub gives an id that is already the author's.
+    run("/usr/bin/git", "init", "-q", folder)
+    for remote, expected in (("https://github.com/Ann-Lee/lamp.git", "io.github.ann-lee.tiny"), ("https://example.org/ann/lamp.git", "com.example.tiny")):
+        run("/usr/bin/git", "-C", folder, "remote", "add", "origin", remote)
+        (folder / "bloodseal.toml").unlink()
+        run(SEAL, "init", folder)
+        assert f'id = "{expected}"' in (folder / "bloodseal.toml").read_text()
+        run("/usr/bin/git", "-C", folder, "remote", "remove", "origin")
     (folder / "bloodseal.toml").write_text(first)
     assert "placeholder" in run(SEAL, "doctor", folder, code=1)
     assert "no package.blood" in run(SEAL, "build", root, code=1)
@@ -1422,8 +1569,9 @@ def homebrew(root):
 SEEN = {}
 def cask(token) SEEN["token"] = token; yield end
 def version(v = nil) v ? SEEN["version"] = v : SEEN["version"] end
-%w[sha256 url name desc homepage app caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
+%w[sha256 url name desc homepage app binary caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
 %w[depends_on uninstall zap].each { |k| define_singleton_method(k) { |v| (SEEN[k] ||= {}).merge!(v) } }
+def appdir() "/Applications" end
 load ARGV[0]
 puts JSON.generate(SEEN)
 """)
@@ -1436,6 +1584,9 @@ puts JSON.generate(SEEN)
 
     # The address git clones from is not the one GitHub serves downloads at.
     plain = settings.read_text()
+    settings.write_text(plain + 'command = "tiny"\n')
+    run(SEAL, "cask", folder)
+    assert json.loads(run("/usr/bin/ruby", "-Ku", root / "read.rb", cask))["binary"] == f"/Applications/{seen['app']}/Contents/Resources/bin/tiny"
     settings.write_text(plain.replace("someone/tiny", "someone/tiny.git"))
     run(SEAL, "cask", folder)
     assert f'url "https://github.com/someone/tiny/releases/download/' in cask.read_text(), cask.read_text()
@@ -1568,7 +1719,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, terminal_command, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

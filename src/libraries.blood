@@ -1,0 +1,169 @@
+/// The libraries a program loads: which of them other Macs won't have, and copying those into the
+/// app with everything they load themselves.
+namespace bloodseal
+
+pub const LIBRARIES: str = "Contents/Frameworks"
+const FROM_PROGRAM: str = "@executable_path/"
+/// How everything in the app names a library in `LIBRARIES`.
+const IN_APP: str = "@executable_path/../Frameworks/"
+
+/// What an app asks of the Mac it runs on.
+pub struct Demands {
+    /// Libraries that are neither part of macOS nor in the app.
+    outside: Vec<str>,
+    /// The oldest macOS all of the app's code allows, when it says so.
+    min_macos: str,
+    /// The library that asks for that macOS, or "" when it is the program itself.
+    because_of: str,
+}
+
+/// The libraries in `otool -L` output that don't come with macOS.
+pub fn outside_libraries(otool: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in otool.split("\n") {
+        if !line.starts_with("\t") { continue }
+        let path = line.trim()
+        let end = std.text.find(path, " (") ?? path.len()
+        path = std.text.from_utf8_lossy(std.bytes.of_str(path).view_of()[0..end])
+        if path.starts_with("/usr/lib/") || path.starts_with("/System/Library/") { continue }
+        if !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+/// The folders in `otool -l` output where a program or library looks for `@rpath` libraries.
+pub fn search_folders(otool: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let inside = false
+    for line in otool.split("\n") {
+        let words = line.trim()
+        if words.starts_with("cmd ") { inside = words == "cmd LC_RPATH" }
+        if !inside || !words.starts_with("path ") { continue }
+        let end = std.text.find(words, " (offset ") ?? words.len()
+        out.push(std.text.from_utf8_lossy(std.bytes.of_str(words).view_of()[5..end]))
+    }
+    out
+}
+
+priv fn loaded_by(file: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    outside_libraries(must("reading the program's libraries", "/usr/bin/otool", ["-L", file.clone()], "")?)
+}
+
+/// Whether the library a program in `app` names as `wanted` is in the app.
+priv fn is_in_app(app: str, wanted: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    let rest = std.text.strip_prefix(wanted, FROM_PROGRAM) catch { std.NotFound => return false }
+    is_there("$app/Contents/MacOS/$rest")?
+}
+
+/// What `program`, the main one of `app`, and the libraries next to it ask for.
+pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all = Demands { outside: [], min_macos: "", because_of: "" }
+    let names: Vec<str> = [""]
+    if is_there("$app/$LIBRARIES")? {
+        for e in std.sys.Fs.list("$app/$LIBRARIES") catch { e => fail io_problem("could not look in the app", e) } { names.push(e.name.clone()) }
+    }
+    for name in names {
+        let file = if name.is_empty() { program.clone() } else { "$app/$LIBRARIES/$name" }
+        for wanted in loaded_by(file)? { if !is_in_app(app, wanted)? && !all.outside.contains(wanted) { all.outside.push(wanted.clone()) } }
+        let least = program_minimum(must("reading the program's macOS version", "/usr/bin/vtool", ["-show-build", file], "")?)
+        if all.min_macos.is_empty() || (!least.is_empty() && is_newer(least, all.min_macos)) { all.min_macos = least; all.because_of = name.clone() }
+    }
+    all
+}
+
+/// What to say when the app loads libraries that other Macs don't have, and how to fix it.
+pub fn outside_fault(d: Demands, c: Config) -> Option<Problem> {
+    if d.outside.is_empty() { return .None }
+    .Some(Problem {
+        message: "the app needs ${join(d.outside, ", ")}, which other Macs won't have",
+        fix: if c.bundle_libraries { "run bloodseal build" } else { "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program" },
+    })
+}
+
+/// What to say when the app can't run on every macOS the settings promise, and how to fix it.
+pub fn minimum_fault(d: Demands, c: Config) -> Option<Problem> {
+    if d.min_macos.is_empty() || !is_newer(d.min_macos, c.min_macos) { return .None }
+    let what = if d.because_of.is_empty() { "the program" } else { "the library ${d.because_of}" }
+    .Some(Problem {
+        message: "$what needs macOS ${d.min_macos}, but the app says ${c.min_macos}",
+        fix: if d.because_of.is_empty() { "build the program for ${c.min_macos}, or set min_macos = \"${d.min_macos}\"" } else { "use one built for macOS ${c.min_macos}, or set min_macos = \"${d.min_macos}\"" },
+    })
+}
+
+/// `path` with the folder of the file that names it, or of the program, filled in.
+priv fn filled_in(path: str, home: str, program_home: str, folder: str) -> str {
+    if path.starts_with("@loader_path/") { "$home/${std.text.strip_prefix(path, "@loader_path/") ?? ""}" }
+    else if path.starts_with(FROM_PROGRAM) { "$program_home/${std.text.strip_prefix(path, FROM_PROGRAM) ?? ""}" }
+    else if path.starts_with("/") { path.clone() }
+    else { "$folder/$path" }
+}
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) catch { std.NotFound => "/" } }
+
+/// A file in the app whose libraries still have to be looked at.
+struct Loader {
+    file: str,
+    /// The folder it came from, which its libraries can be named from.
+    home: str,
+}
+
+struct Copied {
+    name: str,
+    /// Where the library was.
+    from: str,
+}
+
+/// Copies the libraries that `program` loads and macOS doesn't have into `app`, with the ones they
+/// load, and points all of them at the copies. `program_home` is the folder the program was in, and
+/// `folder` the app's own, where a name without a folder starts. Gives the names of the copies.
+pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let to = "$app/$LIBRARIES"
+    let copied: Vec<Copied> = []
+    let loaders: Vec<Loader> = [Loader { file: program.clone(), home: program_home.clone() }]
+    let program_folders: Vec<str> = []
+    let next: u64 = 0
+    while next < loaders.len() {
+        let file = loaders[next].file.clone()
+        let home = loaders[next].home.clone()
+        let folders: Vec<str> = []
+        for f in search_folders(must("reading the program's libraries", "/usr/bin/otool", ["-l", file.clone()], "")?) { folders.push(filled_in("$f/", home, program_home, folder)) }
+        if next == 0 { program_folders = folders.clone() } else { for f in program_folders { folders.push(f.clone()) } }
+        next = next + 1
+        let changes: Vec<str> = []
+        for wanted in loaded_by(file)? {
+            if is_in_app(app, wanted)? { continue }
+            if wanted.contains(".framework/") { fail Problem { message: "the app needs $wanted, and bloodseal can only copy .dylib libraries", fix: "link it into the program, or leave out bundle_libraries" } }
+            let from = find_library(wanted, folders, home, program_home, folder)?
+            let name = ""
+            for c in copied { if c.from == from { name = c.name.clone() } }
+            if name.is_empty() {
+                name = std.path.file_name(wanted) catch { std.NotFound => fail Problem { message: "the app needs $wanted, which is not a library" } }
+                for c in copied { if in_lowercase(c.name) == in_lowercase(name) { fail Problem { message: "the app needs two libraries called $name: ${c.from} and $from", fix: "link one of them into the program" } } }
+                std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make the app", e) }
+                let copy = "$to/$name"
+                copy_plain("the library $name", from, copy)?
+                let _ = must("setting file permissions", "/bin/chmod", ["755", copy.clone()], "")?
+                let _ = must("naming the library $name", "/usr/bin/install_name_tool", ["-id", "$IN_APP$name", copy.clone()], "")?
+                loaders.push(Loader { file: copy, home: folder_of(from) })
+                copied.push(Copied { name: name.clone(), from: from.clone() })
+            }
+            for w in ["-change", wanted.clone(), "$IN_APP$name"] { changes.push(w.clone()) }
+        }
+        if changes.is_empty() { continue }
+        changes.push(file)
+        let _ = must("pointing the app at its own libraries", "/usr/bin/install_name_tool", changes, "")?
+    }
+    [c.name.clone() for c in copied]
+}
+
+/// The file that `wanted` leads to, looked up the way macOS does.
+priv fn find_library(wanted: str, folders: Vec<str>, home: str, program_home: str, folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let places: Vec<str> = []
+    let rest = std.text.strip_prefix(wanted, "@rpath/") ?? ""
+    if rest.is_empty() { places.push(filled_in(wanted, home, program_home, folder)) }
+    else { for f in folders { places.push("$f$rest") } }
+    for place in places {
+        if is_there(place)? { return std.sys.Fs.resolve(place) catch { e => fail io_problem("could not open a library", e) } }
+    }
+    fail Problem { message: "the app needs $wanted, which is not on this Mac", fix: if places.is_empty() { "link it into the program, or tell the program where it is with an rpath" } else { "put it at ${join(places, " or ")}, or link it into the program" } }
+}
