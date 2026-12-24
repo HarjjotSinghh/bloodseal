@@ -15,8 +15,8 @@ test "an app knows its own version" {
 }
 
 test "only a program inside an app has an Info.plist" {
-    assert app_contents("/Users/ann/My apps/Lamp.app/Contents/MacOS/lamp") == "/Users/ann/My apps/Lamp.app/Contents"
-    for other in ["", "/lamp", "/usr/local/bin/lamp", "/Users/ann/lamp/out/lamp", "/Users/ann/MacOS/lamp", "/Applications/Lamp.app/Contents/Helpers/lamp"] {
+    assert app_contents("/home/ann/My apps/Lamp.app/Contents/MacOS/lamp") == "/home/ann/My apps/Lamp.app/Contents"
+    for other in ["", "/lamp", "/usr/local/bin/lamp", "/home/ann/lamp/out/lamp", "/home/ann/MacOS/lamp", "/Applications/Lamp.app/Contents/Helpers/lamp"] {
         assert app_contents(other) == ""
     }
 }
