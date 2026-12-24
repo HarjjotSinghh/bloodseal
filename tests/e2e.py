@@ -2730,7 +2730,7 @@ def unusual_libraries(root):
         run(program)
         (root / "away").rename(libs)
         for file in [program, *(copies.iterdir() if copies.exists() else [])]:
-            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+            assert str(root) not in run("/usr/bin/otool", "-m", "-arch", "all", "-l", file).replace(f"{file}", ""), file
 
     # Two names for one file. macOS refuses a program that names the same library twice.
     one = library("one", at=libs / "libone.dylib")
@@ -2764,6 +2764,16 @@ def unusual_libraries(root):
     ready(root / "halves")
     assert [p.name for p in copies.iterdir()] == ["libhalf.dylib"]
     assert "nowhere" not in run("/usr/bin/otool", "-arch", "all", "-l", copies / "libhalf.dylib")
+
+    # One with the name that otool gives to a part of the one before it.
+    inner = library("inner", at=libs / "libinner.dylib")
+    fat = [library(f"fat{arch}", arch, *more, code=code, at=libs / "fat") for arch, code, more in (
+        ("arm64", "int inner(void); int fat(void) { return inner(); }\n", [inner, "-Wl,-headerpad_max_install_names"]), ("x86_64", "int fat(void) { return 1; }\n", []))]
+    run("/usr/bin/lipo", "-create", *fat, "-output", libs / "fat")
+    odd = library("odd", at=libs / "fat (architecture arm64)")
+    odd.rename(libs / "fat (architecture arm64)")
+    ready(linked("names", "arm64", "int fat(void); int odd(void); int main(void) { return fat() + odd() == 2 ? 0 : 1; }\n", libs / "fat", libs / "fat (architecture arm64)", "-Wl,-headerpad_max_install_names"))
+    assert sorted(p.name for p in copies.iterdir()) == ["fat", "fat (architecture arm64)", "libinner.dylib"]
 
     # A library that is missing, and may be, leaves nothing to copy.
     gone = library("gone")

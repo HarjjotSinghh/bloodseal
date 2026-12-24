@@ -20,6 +20,13 @@ test "the processors of several files" {
     assert archs_in(lipo, "/b") == []
 }
 
+test "a file with the name of an answer is read by itself" {
+    // What otool says about the part of /a for arm64 starts the same as what it says about this file.
+    assert reads_like_an_answer("/a (architecture arm64)") && reads_like_an_answer("/a is architecture: arm64")
+    assert reads_like_an_answer("/a are: x86_64") && reads_like_an_answer("/a\nb")
+    assert !reads_like_an_answer("/a b (x) are/c: d.dylib")
+}
+
 test "a library's own name goes, and another library with that name stays" {
     let line = "\t@rpath/libz.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
     assert outside_libraries(without_own_name("z:\n$line", ["@rpath/libz.dylib"])).is_empty()

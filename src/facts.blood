@@ -30,7 +30,7 @@ const FILES_AT_ONCE: u64 = 200
 /// says why.
 pub fn learn(mut known: Known, files: Vec<str>) needs { std.sys.Process } fails { Problem } {
     let fresh: Vec<str> = []
-    for f in files { if !fresh.contains(f) && !is_known_file(known, f) && !f.contains("\n") { fresh.push(f.clone()) } }
+    for f in files { if !fresh.contains(f) && !is_known_file(known, f) && !reads_like_an_answer(f) { fresh.push(f.clone()) } }
     let next: u64 = 0
     while next < fresh.len() {
         let some: Vec<str> = []
@@ -47,6 +47,13 @@ pub fn learn(mut known: Known, files: Vec<str>) needs { std.sys.Process } fails 
             if !archs.is_empty() { known.files.push(facts_in(some[i], archs, said_commands[i], said_loads[i])) }
         }
     }
+}
+
+/// Whether what a tool says about several files can't be told apart with `file` among them. Such a file
+/// is read by itself.
+pub fn reads_like_an_answer(file: str) -> bool {
+    for part in ["\n", " (architecture ", " is architecture: ", " are: "] { if file.contains(part) { return true } }
+    false
 }
 
 priv fn is_known_file(known: Known, file: str) -> bool {
