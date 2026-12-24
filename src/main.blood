@@ -85,7 +85,7 @@ pub enum Cli {
     Notes {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Raise the version for the next release, in the settings, the code and the changelog")
+    @cli.Command(help: "Raise the version for the next release, in the settings, the code, the docs and the changelog")
     Bump {
         @cli.Command(positional: true, value_name: "STEP", help: "major, minor, patch, or the new version itself") step: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
