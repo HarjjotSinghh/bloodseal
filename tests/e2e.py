@@ -567,6 +567,14 @@ def too_new_program(root):
     assert "needs macOS 15.0" in run(SEAL, "doctor", folder, code=1)
 
 
+def for_a_newer_mac(root):
+    """`run` can't open such an app and points to doctor, which has to know why."""
+    folder = project(root, 'min_macos = "99.0"\nmenu_bar_only = true\n')
+    assert "run bloodseal doctor" in run(SEAL, "run", "--binary", ready_program(), folder, code=1)
+    said = run(SEAL, "doctor", folder)
+    assert "the app won't open on it" in said, said
+
+
 def last_build_survives(root):
     """The disk refuses both the new app and putting the old one back."""
     folder = project(root)
@@ -865,7 +873,7 @@ def github_action(root):
 
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
-         disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
+         disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 

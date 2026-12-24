@@ -82,8 +82,11 @@ priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.s
     good(mut all, "icon ${c.icon}")
 }
 
-priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs } fails { Problem } {
+priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     good(mut all, "${c.name} ${c.version}, ${c.id}, for macOS ${c.min_macos} and later")
+    let here = ask("/usr/bin/sw_vers", ["-productVersion"], "")?.out.trim()
+    // Not a problem: an app may be built on an older Mac than it is for.
+    if !here.is_empty() && is_newer(c.min_macos, here) { note(mut all, "this Mac has macOS $here, so the app won't open on it", "set min_macos = \"$here\" or lower to run it here") }
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
     for r in c.resources {
