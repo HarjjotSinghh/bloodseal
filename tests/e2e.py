@@ -2726,11 +2726,13 @@ def opens_the_app(root):
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+static void last_words(int got) { usleep(200000); printf("last words\\n"); fflush(stdout); _exit(0); }
 int main(int n, char **said) {
     printf("parent %d word [%s] mode [%s]\\n", getppid(), n > 1 ? said[1] : "", getenv("TINY_MODE"));
     fflush(stdout);
     fprintf(stderr, "a complaint\\n");
     if (n > 1 && !strcmp(said[1], "deaf")) signal(SIGTERM, SIG_IGN);
+    if (n > 1 && !strcmp(said[1], "polite")) signal(SIGTERM, last_words);
     if (n > 1 && strcmp(said[1], "--on now")) sleep(60);
     return 0;
 }
@@ -2745,9 +2747,9 @@ int main(int n, char **said) {
     assert "parent 1 word [--on now] mode [a b]\n" in done.stdout and "a complaint\n" in done.stderr, done
     assert "word []" in run(SEAL, "run", "--no-build", env=env, cwd=folder)
 
-    def start(word):
+    def start(word, *before):
         there = set(running(program))
-        child = subprocess.Popen([SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+        child = subprocess.Popen([*before, SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
         assert f"word [{word}]" in child.stdout.readline()
         return child, (set(running(program)) - there).pop()
 
@@ -2770,10 +2772,27 @@ int main(int n, char **said) {
     child, pid = start("wait")
     os.kill(child.pid, signal.SIGTERM)
     assert child.wait(20) == 143 and pid not in running(program)
+    # One that reaches every process, and twice, takes neither the app's last words nor the tidying up along.
+    child, pid = start("polite")
+    os.killpg(child.pid, signal.SIGTERM)
+    time.sleep(0.1)
+    os.killpg(child.pid, signal.SIGTERM)
+    said = child.communicate(timeout=20)[0]
+    assert child.returncode == 143 and "last words\n" in said and "did not quit" not in said and pid not in running(program), said
+    # nohup is for going on after the terminal has closed.
+    child, pid = start("wait", "/usr/bin/nohup")
+    os.killpg(child.pid, signal.SIGHUP)
+    time.sleep(1)
+    assert child.poll() is None and pid in running(program)
+    os.kill(child.pid, signal.SIGTERM)
+    assert child.wait(20) == 143 and pid not in running(program)
 
     # Nothing left waiting when macOS can't open it.
     program.unlink()
     assert "macOS did not open" in run(SEAL, "run", "--no-build", folder, code=1)
+    # Versions before 0.29 named the program differently.
+    run("/usr/bin/plutil", "-replace", "CFBundleExecutable", "-string", "tiny-home-a-b", program.parent.parent / "Info.plist")
+    assert "has another name" in run(SEAL, "run", "--no-build", folder, code=1)
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
