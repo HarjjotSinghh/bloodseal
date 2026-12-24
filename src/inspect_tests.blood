@@ -13,13 +13,11 @@ test "the app to look at" {
     assert outermost(["/d/only"]) == "/d/only"
 }
 
-priv fn asking(min_macos: str, because_of: str) -> Demands { Demands { outside: [], unfit: "", min_macos: min_macos.clone(), because_of: because_of.clone(), reached: [] } }
-
 test "the macOS it needs" {
-    assert told_macos(asking("14.0", ""), "").line() == "ok       for macOS 14.0 and later"
-    assert told_macos(asking("14.0", ""), "15.0").line() == "ok       for macOS 15.0 and later"
-    assert told_macos(asking("", ""), "").level == .Note
-    let late = told_macos(asking("26.0", "libx.dylib"), "15.0")
+    assert told_macos("14.0", "", "").line() == "ok       for macOS 14.0 and later"
+    assert told_macos("14.0", "", "15.0").line() == "ok       for macOS 15.0 and later"
+    assert told_macos("", "", "").level == .Note
+    let late = told_macos("26.0", "libx.dylib", "15.0")
     assert late.level == .Bad && late.text == "the app says it runs on macOS 15.0, but its library libx.dylib needs 26.0"
 }
 
@@ -41,6 +39,7 @@ test "whose signature it is, and the first open" {
     assert told_signature(adhoc, "app").line() == "ok       the signature is whole: ad hoc, which names nobody"
     assert (first_open(adhoc, false, "") ?? told_signature(adhoc, "app")).fix.contains("Open Anyway")
     assert (first_open(adhoc, false, "count") ?? told_signature(adhoc, "app")).fix.contains("xattr -d com.apple.quarantine count")
+    assert told_signature(Signature { trust: .Nobody, half: true }, "tool").line().starts_with("ok       the half for Apple silicon is signed ad hoc")
     // A ticket can't make up for a signature that names nobody.
     assert (first_open(adhoc, true, "") ?? told_signature(adhoc, "app")).level == .Note
 

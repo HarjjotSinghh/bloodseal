@@ -28,6 +28,8 @@ pub struct Signature {
     id: str = "",
     /// What is wrong with it, or "".
     fault: str = "",
+    /// Whether only the half for Apple silicon has one, which is what Apple's linker gives a program.
+    half: bool = false,
 }
 
 /// What to look at, out of the file that was named.
@@ -230,19 +232,25 @@ priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.
 
 /// What is the same for an app and a tool. `promised` is the oldest macOS the app says it runs on.
 priv fn look_at_program(mut all: Vec<Finding>, asks: Demands, program: str, promised: str, fix: str) needs { std.sys.Process } fails { Problem } {
-    all.push(told_macos(asks, promised))
-    all.push(told_archs(archs_of(program)?))
+    let archs = archs_of(program)?
+    // No Mac with Apple silicon has a macOS before 11, so a program for both may ask for it there and
+    // still run on older Macs with Intel.
+    let excused = archs.len() > 1 && !promised.is_empty() && !is_newer(asks.min_macos, "11.0")
+    all.push(told_macos(if excused { "" } else { asks.min_macos.clone() }, asks.because_of, promised))
+    all.push(told_archs(archs))
     if !can_run(program)? { bad(mut all, "${std.path.file_name(program) ?? program} is not marked as a program, so nobody can start it", "run chmod 755 on it, then sign and pack it again") }
     if !asks.unfit.is_empty() { bad(mut all, asks.unfit, "use a library for the same processors as the program") }
     if asks.outside.is_empty() { good(mut all, "every library it needs comes along or is part of macOS") }
     else { bad(mut all, "it needs ${join(asks.outside, ", ")}, which other Macs won't have", fix) }
 }
 
-pub fn told_macos(asks: Demands, promised: str) -> Finding {
-    if asks.min_macos.is_empty() && promised.is_empty() { return Finding { level: .Note, text: "it doesn't say which macOS it needs" } }
-    if promised.is_empty() || asks.min_macos.is_empty() || !is_newer(asks.min_macos, promised) { return Finding { level: .Good, text: "for macOS ${if promised.is_empty() { asks.min_macos.clone() } else { promised.clone() }} and later" } }
-    let what = if asks.because_of.is_empty() { "its program" } else { "its library ${asks.because_of}" }
-    Finding { level: .Bad, text: "the app says it runs on macOS $promised, but $what needs ${asks.min_macos}", fix: "build that for macOS $promised, or set min_macos = \"${asks.min_macos}\"" }
+/// `least` is the macOS that the code asks for, because of the library `because_of` or, when that is
+/// "", because of the program itself. `promised` is the one the app says it runs on.
+pub fn told_macos(least: str, because_of: str, promised: str) -> Finding {
+    if least.is_empty() && promised.is_empty() { return Finding { level: .Note, text: "it doesn't say which macOS it needs" } }
+    if promised.is_empty() || least.is_empty() || !is_newer(least, promised) { return Finding { level: .Good, text: "for macOS ${if promised.is_empty() { least.clone() } else { promised.clone() }} and later" } }
+    let what = if because_of.is_empty() { "its program" } else { "its library ${because_of}" }
+    Finding { level: .Bad, text: "the app says it runs on macOS $promised, but $what needs ${least}", fix: "build that for macOS $promised, or set min_macos = \"${least}\"" }
 }
 
 pub fn told_archs(archs: Vec<str>) -> Finding {
@@ -264,7 +272,8 @@ priv fn signature_of(path: str) -> Signature needs { std.sys.Fs, std.sys.Process
     let by = signer_named_in(shown.err)
     let id = ""
     for line in shown.err.split("\n") { if line.starts_with("Identifier=") { id = line.strip_prefix("Identifier=") ?? "" } }
-    Signature { trust: trust_in(whole, by)?, by, id, fault: if checked.ok { "" } else { signature_fault("${checked.err}\n${checked.out}", whole) } }
+    let half = checked.err.contains("not signed at all") && ask("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-a", "arm64", whole.clone()], "")?.ok
+    Signature { trust: trust_in(whole, by)?, by, id, half, fault: if checked.ok || half { "" } else { signature_fault("${checked.err}\n${checked.out}", whole) } }
 }
 
 /// Anyone can call a certificate "Developer ID", so Apple's own marks in it decide.
@@ -302,6 +311,7 @@ pub fn told_signature(s: Signature, noun: str) -> Finding {
         .Own => "by ${s.by}, a certificate that isn't from Apple",
         _ => "ad hoc, which names nobody",
     }
+    if s.half { return Finding { level: .Good, text: "the half for Apple silicon is signed $whose; Macs with Intel need no signature" } }
     Finding { level: .Good, text: "the signature is whole: $whose" }
 }
 
