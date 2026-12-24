@@ -95,6 +95,10 @@ test "a misspelled setting is recognised" {
     for name in "${SETTINGS}documents entitlements info permissions translations".trim().split(" ") { assert !refusal("$name = 1").contains("not a setting") }
 }
 
+test "an update key that openssl didn't make stops the build" {
+    assert refusal("$SMALL\nupdate_key = \"abc\"").contains("update_key is not") && advice("$SMALL\nupdate_key = \"abc\"", "1.0").contains("bloodseal update-key")
+}
+
 test "letters apart" {
     assert edits("", "abc") == 3
     assert edits("abc", "") == 3

@@ -7,6 +7,8 @@ pub enum Kind { Dmg, Zip }
 pub struct Packed {
     path: str,
     sums: str,
+    /// The signed file that lets the app install this .zip as an update, or "".
+    update: str = "",
 }
 
 /// The file's name: the app, its version and the processors it runs on.
@@ -40,8 +42,8 @@ pub fn check_current(p: Project, c: Config, app: str, by: Signer) needs { std.sy
 }
 
 /// Packs the finished app at `app` into `out`. The app must be whole, match the settings, and be
-/// able to run on other Macs.
-pub fn pack_app(p: Project, c: Config, app: str, out: str, by: Signer, kind: Kind) -> Packed needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// able to run on other Macs. With the file of a private key in `key`, a .zip gets a signed update file.
+pub fn pack_app(p: Project, c: Config, app: str, out: str, by: Signer, kind: Kind, key: str) -> Packed needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     check_current(p, c, app, by)?
     let program = "$app/Contents/MacOS/${program_name(c)}"
     let asks = demands(app, program)?
@@ -51,8 +53,18 @@ pub fn pack_app(p: Project, c: Config, app: str, out: str, by: Signer, kind: Kin
     let name = packed_name(c, archs, kind)
     check_ours("$out/$name", c.id)?
     check_ours("$out/$name.sha256", c.id)?
+    let update = if kind == .Zip && !c.update_key.is_empty() { update_name(c, archs) } else { "" }
+    if !update.is_empty() { check_ours("$out/$update", c.id)? }
     let work = make_work_folder(out)?
-    let result = try pack(c, app, work, name, out, by, kind)
+    let result = try {
+        pack(c, app, work, name, by, kind)?
+        if !key.is_empty() && !update.is_empty() { sign_update(c, archs, work, name, key)? }
+        // One from before is about another .zip.
+        if !update.is_empty() && is_there("$out/$update")? { std.sys.Fs.remove("$out/$update") catch { e => fail io_problem("could not replace $update", e) } }
+        let packed = put_with_sum(c, work, name, out)?
+        if !key.is_empty() && !update.is_empty() { packed.update = put_update(c, work, update, out)? }
+        packed
+    }
     if result is .Err(_) { let _ = try close_disks(work) }
     remove_work(work)?
     match move result {
@@ -61,7 +73,7 @@ pub fn pack_app(p: Project, c: Config, app: str, out: str, by: Signer, kind: Kin
     }
 }
 
-priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer, kind: Kind) -> Packed needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+priv fn pack(c: Config, app: str, work: str, name: str, by: Signer, kind: Kind) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let made = "$work/$name"
     if kind == .Dmg { make_dmg(c, app, work, made, by)? }
     // The signature is in files of its own, so nothing is lost without the extra attributes. With
@@ -76,7 +88,14 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer, ki
         }
         let _ = must("making the .zip", "/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", whole, made.clone()], "")?
     }
-    put_with_sum(c, work, name, out)?
+}
+
+/// Moves the signed file `name` from `work` to `out`, and answers where it is.
+priv fn put_update(c: Config, work: str, name: str, out: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let _ = must("setting file permissions", "/bin/chmod", ["644", "$work/$name"], "")?
+    let _ = must("marking $name", "/usr/bin/xattr", ["-w", MADE_FOR, c.id.clone(), "$work/$name"], "")?
+    std.sys.Fs.rename("$work/$name", "$out/$name") catch { e => fail io_problem("could not put $name in place", e) }
+    "$out/$name"
 }
 
 /// Moves the finished file `name` from `work` to `out`, with a file for its checksum next to it.

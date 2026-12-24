@@ -1,0 +1,123 @@
+/// The key that lets an app install its own updates. The public half is a setting and goes into the
+/// app. The private half stays in a file outside the repository, and nothing here prints it.
+namespace bloodseal
+
+/// The key in Info.plist that holds the public half. The updates package reads it.
+pub const UPDATE_KEY: str = "BloodsealUpdateKey"
+/// The web page about updates, for people who have only the program.
+pub const UPDATES_PAGE: str = "https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/updates.md"
+/// How the public half of every P-256 key starts, in the form that openssl writes. 91 bytes in base64.
+const KEY_START: str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+
+/// Whether `key` is the public half of a P-256 key.
+pub fn is_update_key(key: str) -> bool {
+    if key.len() != 124 || !key.starts_with(KEY_START) || !key.ends_with("==") { return false }
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(key).view_of(), .Standard)
+    bytes is .Some(_)
+}
+
+/// Where `bloodseal update-key` keeps the private half for the app `id` on this Mac.
+pub fn update_key_file(id: str) -> str needs { std.sys.Env } fails { Problem } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { fail Problem { message: "HOME is not set, so there is no place for the update key" } }
+    "$home/Library/Application Support/bloodseal/$id.update-key"
+}
+
+/// The public half of the private key in `file`.
+pub fn public_half(file: str) -> str needs { std.sys.Process } fails { Problem } {
+    // With -passin, openssl fails for a key with a password and doesn't stop to ask for it.
+    let asked = ask("/usr/bin/openssl", ["ec", "-in", file.clone(), "-passin", "pass:", "-pubout"], "")?
+    let key = join([l.trim().clone() for l in asked.out.split("\n") if !l.starts_with("-----")], "")
+    if !asked.ok || !is_update_key(key) { fail Problem { message: "$file is not an update key", fix: "name the file that bloodseal update-key made" } }
+    key
+}
+
+pub struct UpdateKey { file: str, made: bool, in_settings: bool }
+
+/// Makes a key for the app in `p`, or takes the one this Mac has, and puts the public half in the settings.
+pub fn set_up_update_key(p: Project, c: Config) -> UpdateKey needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    refuse_tool(c, "update-key")?
+    if c.id.starts_with(PLACEHOLDER_ID) { fail Problem { message: "the key is for one app id, and ${c.id} is only an example", fix: "put your own id in $CONFIG_FILE first" } }
+    let file = update_key_file(c.id)?
+    let made = !is_there(file)?
+    if made {
+        if !c.update_key.is_empty() { fail Problem { message: "$CONFIG_FILE has an update_key, but its private half is not at $file", fix: "copy that file from the Mac that made it; without it, remove update_key, run this again and have people download the next version by hand" } }
+        make_key(file)?
+    }
+    let key = public_half(file)?
+    if !c.update_key.is_empty() {
+        if c.update_key != key { fail other_key(file) }
+        return UpdateKey { file, made, in_settings: false }
+    }
+    let settings = "${p.folder}/$CONFIG_FILE"
+    let next = with_update_key(read_text(settings)?, key)
+    if next.is_empty() { fail Problem { message: "could not find the place for the key in $CONFIG_FILE", fix: "add this line above the first [table]: update_key = \"$key\"" } }
+    write_shared(settings, next, "could not save the key's public half")?
+    UpdateKey { file, made, in_settings: true }
+}
+
+fn other_key(file: str) -> Problem {
+    Problem { message: "$file is not the private half of update_key in $CONFIG_FILE", fix: "use the file for this app; people's apps accept only updates signed with that one" }
+}
+
+/// Makes a private key at `file`, for this account only. A key that is there already always stays.
+fn make_key(file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let folder = std.path.parent(file) ?? ""
+    std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not make a folder for the update key", e) }
+    let work = make_work_folder(folder)?
+    // The shell keeps others from reading the file from the moment it is there. ln never replaces one.
+    let script = "umask 077 && /usr/bin/openssl ecparam -name prime256v1 -genkey -noout -out \"$$1/key\" && /bin/ln \"$$1/key\" \"$$2\""
+    let made = try must("making the update key", "/bin/sh", ["-c", script, "sh", work.clone(), file.clone()], "")
+    remove_work(work)?
+    if made is .Err(e) { fail e.clone() }
+}
+
+/// The settings in `text` with the public half `key` under the app's id, or "" when that can't be done.
+fn with_update_key(text: str, key: str) -> str {
+    let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+    for i in 0..lines.len() {
+        if !lines[i].trim().starts_with("id") { continue }
+        let next = lines.clone()
+        next[i] = "${lines[i]}\nupdate_key = \"$key\""
+        let made = join(next, "\n")
+        if setting(made, "update_key") == key && setting(made, "id") == setting(text, "id") { return made }
+    }
+    ""
+}
+
+/// The file of the private key to sign an update of `c` with, or "" when there is none to sign with.
+/// `asked` is the file named on the command line.
+pub fn signing_key(c: Config, asked: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if c.update_key.is_empty() {
+        if asked.is_empty() { return "" }
+        fail Problem { message: "--update-key is only for apps with an update_key in $CONFIG_FILE", fix: "run bloodseal update-key first" }
+    }
+    let file = if asked.is_empty() { update_key_file(c.id)? } else { asked.clone() }
+    if !is_there(file)? {
+        if asked.is_empty() { return "" }
+        fail Problem { message: "there is no update key at $file" }
+    }
+    if public_half(file)? != c.update_key { fail other_key(file) }
+    file
+}
+
+/// The name of the signed file for an app that runs on `archs`. Apps look for it by this name.
+pub fn update_name(c: Config, archs: str) -> str { "${c.id}-${update_arch(archs)}.update" }
+
+fn update_arch(archs: str) -> str { if archs.trim().contains(" ") { "universal" } else { archs.trim().clone() } }
+
+/// What the signature covers. The updates package reads the lines in this order.
+fn update_text(c: Config, archs: str, archive: str, size: u64, sha256: str) -> str {
+    "bloodseal update 1\nid: ${c.id}\nversion: ${c.version}\narch: ${update_arch(archs)}\nfile: $archive\nsize: $size\nsha256: $sha256\n"
+}
+
+/// Makes the signed file for `archive` in the folder `work`, with the private key in the file `key`.
+pub fn sign_update(c: Config, archs: str, work: str, archive: str, key: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let about = std.sys.Fs.stat("$work/$archive") catch { e => fail io_problem("could not read $archive", e) }
+    let sum = must("adding up $archive", "/usr/bin/shasum", ["-a", "256", archive.clone()], work)?
+    let text = update_text(c, archs, archive, about.len, sum.split(" ")[0])
+    std.sys.write_text("$work/signed", text) catch { e => fail io_problem("could not write the update file", e) }
+    let _ = must("signing the update", "/usr/bin/openssl", ["dgst", "-sha256", "-sign", key.clone(), "-passin", "pass:", "-out", "$work/signature", "$work/signed"], "")?
+    let signature = std.sys.Fs.read("$work/signature") catch { e => fail io_problem("could not read the signature", e) }
+    std.sys.write_text("$work/${update_name(c, archs)}", "${text}signature: ${std.enc.base64_str(signature.view_of(), .Standard)}\n") catch { e => fail io_problem("could not write the update file", e) }
+}

@@ -1,0 +1,25 @@
+namespace bloodseal
+
+const PUBLIC: str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+
+test "only the public half of a P-256 key is an update key" {
+    assert is_update_key(PUBLIC)
+    for odd in ["", "abc", "$PUBLIC=", "A${PUBLIC[1..]}", std.text.replace(PUBLIC, "==", "\n="), std.text.replace(PUBLIC, "EAAAA", "E%AAA")] { assert !is_update_key(odd) }
+}
+
+test "the key goes into the settings and the app" {
+    let text = "name = \"Lamp\"\n# id\nid = \"com.you.lamp\" # mine\n\n[permissions]\ncamera = \"To see.\"\n"
+    let next = with_update_key(text, PUBLIC)
+    assert next == std.text.replace(text, "# mine\n", "# mine\nupdate_key = \"$PUBLIC\"\n")
+    let c = parse_config(next, "1.0")?
+    assert c.update_key == PUBLIC
+    assert info_plist(c, false, "x").contains("<key>BloodsealUpdateKey</key>\n    <string>$PUBLIC</string>")
+    assert !info_plist(parse_config(text, "1.0")?, false, "x").contains("UpdateKey")
+    assert with_update_key("name = \"Lamp\"", PUBLIC).is_empty()
+}
+
+test "the signed text names the app, the version and the archive" {
+    let c = Config { name: "Lamp", id: "com.you.lamp", version: "2.0", build: "2.0" }
+    assert update_text(c, "arm64\n", "lamp-2.0-arm64.zip", 3, "ab") == "bloodseal update 1\nid: com.you.lamp\nversion: 2.0\narch: arm64\nfile: lamp-2.0-arm64.zip\nsize: 3\nsha256: ab\n"
+    assert update_name(c, "arm64\n") == "com.you.lamp-arm64.update" && update_name(c, "x86_64 arm64\n") == "com.you.lamp-universal.update"
+}

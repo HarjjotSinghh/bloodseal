@@ -67,6 +67,7 @@ pub fn strings_plist(texts: Vec<Permission>) -> str {
 pub fn info_plist(c: Config, icon: bool, from: str) -> str {
     let out = PLIST_START.clone()
     push_text(mut out, MADE_FROM, from)
+    if !c.update_key.is_empty() { push_text(mut out, UPDATE_KEY, c.update_key) }
     if !has_key(c.info, "CFBundleDevelopmentRegion") { push_text(mut out, "CFBundleDevelopmentRegion", "en") }
     push_text(mut out, "CFBundleDisplayName", c.name)
     push_text(mut out, "CFBundleExecutable", program_name(c))

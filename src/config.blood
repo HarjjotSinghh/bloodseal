@@ -49,6 +49,8 @@ pub struct Config {
     entitlements: Vec<Extra> = [],
     /// The certificate to sign with. Ad hoc when empty.
     sign_with: str = "",
+    /// The public half of the key that updates are signed with. An app without it can't install any.
+    update_key: str = "",
     build_flags: Vec<str> = [],
     /// A program to run before each build, then its words.
     before_build: Vec<str> = [],
@@ -122,7 +124,7 @@ pub fn flag_of(key: str, v: toml.Value) -> bool fails { Problem } {
 }
 
 /// The settings that say something about an app's windows, files or details. A tool has none of those.
-const APP_ONLY: str = " build icon mac_icon_shape category copyright menu_bar_only bundle_libraries open_help resources permissions translations url_schemes documents info "
+const APP_ONLY: str = " build icon mac_icon_shape category copyright menu_bar_only bundle_libraries open_help resources permissions translations url_schemes documents info update_key "
 
 /// What is wrong with the text that can't be read as settings.
 priv fn unreadable(text: str, e: toml.Error) -> Problem {
@@ -160,6 +162,10 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "category" { c.category = text_of(e.key, e.value)? }
         else if e.key == "copyright" { c.copyright = text_of(e.key, e.value)? }
         else if e.key == "sign_with" { c.sign_with = text_of(e.key, e.value)? }
+        else if e.key == "update_key" {
+            c.update_key = text_of(e.key, e.value)?
+            if !is_update_key(c.update_key) { fail Problem { message: "$CONFIG_FILE: update_key is not the public half of an update key", fix: "remove the line and run bloodseal update-key, which writes it" } }
+        }
         else if e.key == "homepage" { c.homepage = text_of(e.key, e.value)? }
         else if e.key == "about" { c.about = text_of(e.key, e.value)? }
         else if e.key == "downloads" { c.downloads = text_of(e.key, e.value)? }

@@ -30,7 +30,7 @@ pub fn next_version(now: str, step: str) -> str fails { Problem } {
 }
 
 /// The text that `key` has at the top of `bloodseal.toml`, or "" when it isn't there.
-priv fn setting(text: str, key: str) -> str {
+pub fn setting(text: str, key: str) -> str {
     let .Table { entries } = toml.parse(text) ?? return "" else { return "" }
     for e in entries { if e.key == key { return text_of(key, e.value) ?? "" } }
     ""
