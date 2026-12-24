@@ -2511,7 +2511,11 @@ int main(int n, char **said) {
         return child.returncode, said
     go = root / "go"
     good, bad, worse = opened(0, go), opened(3, go), opened(4, go)
-    time.sleep(3)
+    # A busy Mac takes a while to open three apps, and bloodseal then has to look up its own.
+    deadline = time.monotonic() + 40
+    while run("/bin/ps", "-axo", "command").count("/Contents/MacOS/tiny-pair ") < 3 and time.monotonic() < deadline:
+        time.sleep(0.5)
+    time.sleep(5)
     go.touch()
     status, said = ended(good)
     assert (status, said) == (0, ""), said
