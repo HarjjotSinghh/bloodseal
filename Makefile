@@ -19,6 +19,7 @@ unit:
 	"$(BLOOD)" lint
 	"$(BLOOD)" test
 	cd updates && "$(BLOOD_PATH)" check && "$(BLOOD_PATH)" lint && "$(BLOOD_PATH)" test
+	cd login && "$(BLOOD_PATH)" check && "$(BLOOD_PATH)" lint && "$(BLOOD_PATH)" test
 
 e2e: build
 	BLOOD="$(BLOOD)" python3 tests/e2e.py $(BIN)
