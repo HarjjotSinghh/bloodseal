@@ -3120,7 +3120,7 @@ def fake_github(root):
     secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     secure.load_cert_chain(pem, root / "github.key")
     door = socket.create_server(("127.0.0.1", 0))
-    github = {"status": 200, "body": "", "wait": 0, "asked": []}
+    github = {"status": 200, "body": "", "wait": 0, "asked": [], "to": ""}
 
     def words(line):
         text = b""
@@ -3134,12 +3134,15 @@ def fake_github(root):
     def serve(line):
         try:
             with line:
-                assert words(line).startswith("CONNECT api.github.com:443 ")
+                asked = words(line)
+                if asked.startswith("GET "):  # Someone followed a link without encryption.
+                    return line.sendall(f"HTTP/1.1 200 x\r\nConnection: close\r\n\r\n{github['body']}".encode())
+                assert asked.startswith("CONNECT api.github.com:443 ")
                 line.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
                 with secure.wrap_socket(line, server_side=True) as inside:
                     github["asked"].append(words(inside))
                     time.sleep(github["wait"])
-                    inside.sendall(f"HTTP/1.1 {github['status']} x\r\nConnection: close\r\n\r\n{github['body']}".encode())
+                    inside.sendall(f"HTTP/1.1 {github['status']} x\r\nLocation: {github['to']}\r\nConnection: close\r\n\r\n{github['body']}".encode())
         except OSError:
             pass  # curl hung up, as it should when an answer is slow or too long.
 
@@ -3152,7 +3155,8 @@ def fake_github(root):
             threading.Thread(target=serve, args=(line,), daemon=True).start()
 
     threading.Thread(target=listen, daemon=True).start()
-    github["env"] = {"HTTPS_PROXY": f"http://127.0.0.1:{door.getsockname()[1]}", "CURL_CA_BUNDLE": str(pem)}
+    github["plain"] = f"http://127.0.0.1:{door.getsockname()[1]}"
+    github["env"] = {"HTTPS_PROXY": github["plain"], "CURL_CA_BUNDLE": str(pem)}
     try:
         yield github
     finally:
@@ -3208,6 +3212,9 @@ pub fn main() -> u8 {
         page = "https://github.com/you/tiny/releases/tag/v1.10.0"
         assert run(app, "now", env=env) == f"1.2.0 to 1.10.0: {page} Brighter.\n"
         assert run(tool, "now", env=env) == f"1.0 to 1.10.0: {page} Brighter.\n"
+        # Through a link in another folder the program still knows its app.
+        (root / "linked").symlink_to(app)
+        assert run(root / "linked", "now", env=env) == f"1.2.0 to 1.10.0: {page} Brighter.\n"
         asked = github["asked"][0].split("\r\n")
         assert asked[0] == "GET /repos/you/tiny/releases/latest HTTP/1.1", asked
         assert sorted(asked[1:]) == ["", "", "Accept: application/vnd.github+json", "Host: api.github.com", "User-Agent: updates"], asked
@@ -3222,7 +3229,13 @@ pub fn main() -> u8 {
             github.update(status=status, body=body)
             said = run(app, "now", env=env, code=1)
             assert words in said, said
-        github.update(status=200, body=release("v3.0"), wait=9)
+        github.update(status=404, body="{}")
+        # macOS writes lines of its own to the error output of a program started like this.
+        assert "has no releases on GitHub" in run(app, "now", env={**env, "MallocStackLogging": "1"}, code=1)
+        # GitHub sends you on when a repository was renamed, but never to a page without encryption.
+        github.update(status=302, body=release("v9.0"), to=github["plain"] + "/moved")
+        assert "could not reach GitHub" in run(app, "now", env=env, code=1)
+        github.update(status=200, body=release("v3.0"), wait=9, to="")
         started = time.monotonic()
         said = run(app, "now", env=env, code=1)
         assert "took too long" in said and time.monotonic() - started < 8, said

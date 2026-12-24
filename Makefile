@@ -1,6 +1,6 @@
 BLOOD ?= $(if $(wildcard .tools/blood),$(CURDIR)/.tools/blood,blood)
 # The same from another folder: a path in full, or a name to find on PATH.
-BLOOD_PATH = $(if $(findstring /,$(BLOOD)),$(abspath $(BLOOD)),$(BLOOD))
+BLOOD_PATH = $(if $(filter /%,$(firstword $(BLOOD))),$(BLOOD),$(if $(findstring /,$(BLOOD)),$(CURDIR)/$(BLOOD),$(BLOOD)))
 BIN := out/bloodseal
 # The oldest macOS the released program runs on.
 export MACOSX_DEPLOYMENT_TARGET ?= 15.0
