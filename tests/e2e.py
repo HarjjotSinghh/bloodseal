@@ -771,6 +771,9 @@ def programs_in_resources(root):
         shutil.copy(ready_program(), copy)
         run("/usr/bin/codesign", "--remove-signature", copy)
     shutil.copy(data / "l i b.dylib", helper / "Frameworks/inner.dylib")
+    # Signed by its maker, and after others that are not signed at all.
+    shutil.copy(ready_program(), data / "z made")
+    run("/usr/bin/codesign", "--force", "--sign", "Self made", data / "z made", env=home)
     app = folder / "dist/Tiny Tool.app"
     inside = app / "Contents/Resources/data"
     for signer in ("-", "Self made", "Apple Development: tiny"):
@@ -780,6 +783,8 @@ def programs_in_resources(root):
         run(inside / "tool")
         run(inside / "Loose.bundle/inner")
         run(inside / "Helper.app/Contents/MacOS/helper")
+        if signer == "-":
+            assert (inside / "z made").read_bytes() == (data / "z made").read_bytes()
         if signer != "-":
             for part in ("tool", "Loose.bundle/inner", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
                 assert f"Authority={signer}" in signature(inside / part), part

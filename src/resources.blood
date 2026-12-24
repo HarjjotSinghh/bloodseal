@@ -186,7 +186,8 @@ priv fn sign_loose(paths: Vec<str>, by: Signer) -> Vec<str> needs { std.sys.Proc
         while next < paths.len() && some.len() < FILES_AT_ONCE { some.push(paths[next].clone()); next = next + 1 }
         let left = some.clone()
         if by.is_ad_hoc() {
-            let args: Vec<str> = ["--verify", "--verbose=1"]
+            // Without `--continue` it says nothing about those after the first bad one.
+            let args: Vec<str> = ["--verify", "--continue", "--verbose=1"]
             for path in some { args.push(path.clone()) }
             let said = ask("/usr/bin/codesign", args, "")?.err.split("\n").map({ line => line.clone() })
             left = [path.clone() for path in some if !said.contains("$path: satisfies its Designated Requirement")]
