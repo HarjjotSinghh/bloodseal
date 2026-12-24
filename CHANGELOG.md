@@ -6,6 +6,18 @@
 
 ## 0.29.0
 
+There are no releases 0.15.0 to 0.28.0. What was meant for them is in this one, and the [changelog](https://github.com/HarjjotSinghh/bloodseal/blob/main/CHANGELOG.md) has a part for each. Since 0.14.0, bloodseal also:
+
+- packs command-line tools, as a `.tar.gz` with a Homebrew formula
+- opens your app again each time you save a file, with `bloodseal run --watch`
+- looks inside a finished `.dmg` or archive for what people on other Macs will meet, with `bloodseal inspect`
+- raises the version for a release with `bloodseal bump`, and can update your Homebrew tap from GitHub
+- copies frameworks, and the libraries that programs in your resources need
+- takes translations of the app's name, pictures for its own files, and the licenses of the packages in it
+- comes with two small packages for your apps: one tells people about a newer release, the other opens the app at login
+
+New in 0.29.0 itself:
+
 - `bloodseal github` refuses a made-up id, one that starts with `com.example.`, because the first release with it would fail. `dmg`, `zip`, `tar` and `cask` print a note about it. If you have no domain, `io.github.yourname.app` works too.
 - `bloodseal init` and `bloodseal github` tell you when git doesn't ignore `dist` yet. `init` names only the lines it wrote as the ones to check.
 - `--no-build` prints a note when your code changed after the build it uses.
