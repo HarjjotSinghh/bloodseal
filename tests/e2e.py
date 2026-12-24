@@ -2962,7 +2962,7 @@ def tool_installed(root):
     other.mkdir()
 
     def install(*path, to=None, code=0):
-        return run(SEAL, "install", "--binary", program, *(["--to", to] if to else []), folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+        return run(SEAL, "install", "--binary", program, *([] if to is None else ["--to", to]), folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
     # Nothing suits, so it makes the usual folder, and the line it prints puts that on the PATH.
     said = install("/usr/bin", "/bin")
     assert f"Installed {own}/count\n" in said, said
@@ -2980,6 +2980,7 @@ def tool_installed(root):
     (other / "count").chmod(0o755)
     assert "is another program" in install(other, own, code=1)
     assert "is in the way" in install(own, to=other, code=1) and (other / "count").read_text() == "mine"
+    assert "--to is empty" in install(own, to="", code=1)
     assert "Installed" in install(own, other)
     assert f"Installed {root}/new/count" in install(own, to=root / "new")
     settings.write_text(settings.read_text().replace("com.test.tiny", "com.test.another"))

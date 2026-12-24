@@ -252,6 +252,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.s
         .Zip { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Zip)?,
         .Tar { out, binary, sign, folder } => share_tool(open_project(folder ?? ".")?, out, binary, sign)?,
         .Install { to, binary, sign, no_build, folder } => {
+            if (to ?? "-").trim().is_empty() { fail Problem { message: "--to is empty", fix: "name a folder, or leave out --to" } }
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             if c.tool {
