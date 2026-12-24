@@ -43,9 +43,10 @@ if [ $# -gt 0 ]; then set -- --args "$@"; fi
 # The number tells this copy's ending from another's. An app that quits at once may be gone too soon.
 (
     tries=0; found=""
-    while [ -z "$found" ] && [ $tries -lt 20 ] && kill -0 $opened 2>/dev/null; do
+    while [ -z "$found" ] && [ $tries -lt 140 ] && kill -0 $opened 2>/dev/null; do
         found="$(sure)"; tries=$((tries + 1))
-        if [ -z "$found" ]; then /bin/sleep 0.02; fi
+        # On a busy Mac an app can take many seconds to start.
+        if [ -z "$found" ]; then if [ $tries -lt 20 ]; then /bin/sleep 0.02; else /bin/sleep 0.5; fi; fi
     done
     printf '%s' "$found" >"$number"
 ) & finder=$!

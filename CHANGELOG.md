@@ -4,6 +4,7 @@
 
 - The `.dmg` now has a file called "How to open.txt" under the two icons. It takes people through the first open of an app that Apple hasn't checked, which macOS blocks without saying what to do. `open_help = false` leaves it out, and an app signed with a Developer ID never gets it.
 - `bloodseal dmg` waits and tries again when macOS says that a disk is busy. This happens now and then, mostly on GitHub's Macs, and the build used to stop with `hdiutil: create failed - Resource busy`.
+- `bloodseal run` keeps looking for your app's own process on a busy Mac, where an app can take seconds to start. Before, it gave up early, and could then mix up copies of the app that quit at the same moment.
 
 ## 0.16.0
 

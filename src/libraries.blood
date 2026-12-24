@@ -372,9 +372,10 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, 
         if !common.is_empty() { l.archs = common }
         let copied = g.copied.clone()
         let taken = g.taken.clone()
+        let beside = g.beside.clone()
         let done: Result<(), Problem> = try connect_all(mut g, l)
         if done is .Err(e) {
-            take_back(mut g, copied, taken)?
+            take_back(mut g, copied, taken, beside)?
             left.push(Problem { message: "${shown_name(app, l.file)} stays as it was: ${e.message}", fix: e.fix.clone() })
         }
     }
@@ -409,8 +410,8 @@ priv fn connect_all(mut g: Gathering, first: Loader) needs { std.sys.Fs, std.sys
     if is_there(changed)? { std.sys.Fs.rename(changed, first.file) catch { e => fail io_problem("could not replace ${first.file}", e) } }
 }
 
-/// Undoes what a `connect_all` that failed did since `copied` and `taken` were all there was.
-priv fn take_back(mut g: Gathering, copied: Vec<Copied>, taken: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Undoes what a `connect_all` that failed did since `copied`, `taken` and `beside` were all there was.
+priv fn take_back(mut g: Gathering, copied: Vec<Copied>, taken: Vec<str>, beside: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let to = "${g.app}/$LIBRARIES"
     let kept = [c.name.split("/")[0].clone() for c in copied]
     for i in copied.len()..g.copied.len() {
@@ -426,6 +427,7 @@ priv fn take_back(mut g: Gathering, copied: Vec<Copied>, taken: Vec<str>) needs 
     }
     g.copied = copied.clone()
     g.taken = taken.clone()
+    g.beside = beside.clone()
 }
 
 /// Copies what `l` loads and points it there.

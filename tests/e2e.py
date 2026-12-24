@@ -2513,7 +2513,8 @@ int main(int n, char **said) {
     good, bad, worse = opened(0, go), opened(3, go), opened(4, go)
     time.sleep(3)
     go.touch()
-    assert ended(good) == (0, "")
+    status, said = ended(good)
+    assert (status, said) == (0, ""), said
     for child, code in ((bad, 3), (worse, 4)):
         status, said = ended(child)
         assert status == 1 and f"exit code {code}" in said, said
