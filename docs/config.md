@@ -110,7 +110,7 @@ With `kind = "tool"`, a build makes one signed program with no app around it, he
 
 These settings work for tools too: `name`, `id`, `version`, `min_macos`, `entry`, `command`, `sign_with`, `build_flags`, `before_build`, `licenses`, `homepage`, `about` and `downloads`. The others describe an app, and bloodseal stops when it finds one of them.
 
-- `bloodseal install` puts a copy of the tool in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. `--to` names another folder. It replaces an earlier version of the same tool, and never another program.
+- `bloodseal install` puts a copy of the tool in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. `--to` names another folder. It replaces an earlier version of the same tool, and never another program. `bloodseal uninstall` moves that copy to the Trash.
 - `bloodseal tar` packs the tool, your `LICENSE` file and the [licenses of others](#licenses-of-others) as `dist/count-macos-arm64.tar.gz`. There is no version in that name, so a link to your newest release on GitHub stays the same. It stops when the tool needs libraries that other Macs don't have, because a tool can't bring any along.
 - The formula it can write for Homebrew is described in [homebrew.md](homebrew.md#command-line-tools).
 
@@ -128,7 +128,7 @@ The app then holds a small script, `Contents/Resources/bin/lamp`, that starts it
 
 How people get the command:
 
-- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone. When you give the command another name, the next `bloodseal install` takes the old link away.
+- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone. When you give the command another name, the next `bloodseal install` takes the old link away. `bloodseal uninstall` takes away every link to the app's command in those three folders.
 - The cask from `bloodseal cask` has Homebrew make the link, and remove it with the app.
 - From a `.dmg` there is no link. Tell people to run this once:
 

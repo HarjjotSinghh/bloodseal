@@ -1,6 +1,6 @@
 # Building on GitHub
 
-This repository is also a GitHub Action. It installs bloodseal and the Blood release your app asks for, builds the `.dmg`, and runs `bloodseal doctor` on the result.
+This repository is also a GitHub Action. It installs bloodseal and the Blood release your app asks for, builds the `.dmg`, and checks the result with `bloodseal doctor` and `bloodseal inspect`.
 
 Run this in your app's folder:
 
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.29.0
+        uses: HarjjotSinghh/bloodseal@v0.30.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
           [ -z "$CHANGES" ] || NOTES="$(cat "$CHANGES"; echo; echo "$NOTES")"
@@ -47,6 +47,15 @@ If your settings have `homepage` and `about`, the release also gets the file for
 
 The `.dmg` is named after the version in `bloodseal.toml` or, when there is none, the one in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
+It also stops when `bloodseal inspect` finds a problem in the finished `.dmg`: something that people on other Macs would meet, such as a broken signature or a library that only the runner has. The job's log says what it is and how to fix it. Notes, such as the one about the first open, don't stop it. If you have a good reason to publish the file anyway, give the action `inspect: false`:
+
+```yaml
+      - id: seal
+        uses: HarjjotSinghh/bloodseal@v0.30.0
+        with:
+          inspect: false
+```
+
 For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
 
 ## Making a release
@@ -59,9 +68,10 @@ This raises the version for the next release, here from 1.2.0 to 1.3.0. Say `maj
 
 - in `bloodseal.toml`, when it is set there, along with a `build` that is a whole number;
 - in `package.blood`;
-- in code in your package's `src` folder that says `const VERSION: str = "1.2.0"`.
+- in code in your package's `src` folder that says `const VERSION: str = "1.2.0"`;
+- in your app's `README.md` and the `.md` files in its `docs` folder, where they name your own repository on GitHub with the version, such as `you/lamp@v1.2.0`. bloodseal takes the repository from the git remote `origin`.
 
-An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version. It gets today's date when the headings below it have dates, and follows the way they are written if that is a common one. When several apps in a workspace share one changelog, the first of them that you raise gets everything under "Unreleased". If other lines of your code still have the old version in quotes, you get to see where. If a file can't be saved, none of them changes. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
+An "Unreleased" heading in your `CHANGELOG.md` becomes the heading for the new version. It gets today's date when the headings below it have dates, and follows the way they are written if that is a common one. When several apps in a workspace share one changelog, the first of them that you raise gets everything under "Unreleased". If other lines of your code still have the old version in quotes, you get to see where. The same goes for lines in those pages that name your repository and the old version in another way, such as a link to a download. If a file can't be saved, none of them changes. Then come the git commands that commit the change, tag it and push it, which starts the release. bloodseal doesn't run them for you.
 
 ## Release notes
 
@@ -101,6 +111,7 @@ A `release.yml` written by bloodseal 0.19 or older doesn't do this yet. Move the
 | `sign` | none | Which certificate to use, like `--sign`. Only needed when the `.p12` file holds more than one. `"-"` makes an ad hoc signature. |
 | `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). Tools don't need it: they get their formula either way. |
+| `inspect` | `true` | `false` leaves out the check with `bloodseal inspect`, so that a problem in the finished file no longer stops the job. |
 
 It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. `changes` is the path of a file with what your changelog says about this version, and empty when it says nothing. A tool has `archive` in place of `dmg`, and `formula` in place of `cask`; `app` is the program itself. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
 
@@ -122,7 +133,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.29.0
+        uses: HarjjotSinghh/bloodseal@v0.30.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}

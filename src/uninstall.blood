@@ -1,0 +1,107 @@
+/// `bloodseal uninstall`: takes away what `bloodseal install` put on this Mac, and nothing else.
+namespace bloodseal
+
+/// Moves the app out of the folder `to`, and removes the links to its command. `built` is the app in
+/// `dist`. Gives what to tell the person.
+pub fn uninstall_app(c: Config, built: str, to: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = whole_path(from_home(to))?
+    let app = "$folder/${c.name}.app"
+    check_no_link(app, "app")?
+    if is_built(app, built)? { fail Problem { message: "$app is where the app was built", fix: "name the folder it was installed in with --to" } }
+    let links = links_into(app)?
+    if !is_there(app)? {
+        // Someone may have dragged the app to the Trash, which leaves the links.
+        if links.is_empty() || !is_folder(folder)? { fail Problem { message: "there is no ${c.name}.app in $folder", fix: "if it was installed somewhere else, name that folder with --to" } }
+        return remove_links(links)
+    }
+    let found = bundle_id(app)? ?? ""
+    if found != c.id { fail Problem { message: if found.is_empty() { "$app is not an app bloodseal can recognise" } else { "$app is a different app ($found)" }, fix: "name another folder with --to" } }
+    if bundle_text(app, MADE_FROM)? is .None { fail Problem { message: "$app was not built by bloodseal", fix: "drag it to the Trash in Finder if you want it gone" } }
+    check_closed(c.name, app, "uninstall")?
+    move_to_trash(app, folder)?
+    let said: Vec<str> = ["Moved $app to the Trash"]
+    for line in remove_links(links) { said.push(line.clone()) }
+    for line in data_left(c)? { said.push(line.clone()) }
+    said
+}
+
+/// Moves the installed tool out of `to`, or out of the folder where the terminal finds it when `to`
+/// is "". `built` is the tool in `dist`. Gives what to tell the person.
+pub fn uninstall_tool(c: Config, built: str, to: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let name = tool_name(c)
+    if !to.is_empty() {
+        let folder = whole_path(from_home(to))?
+        let place = "$folder/$name"
+        check_no_link(place, "tool")?
+        if is_built(place, built)? { fail Problem { message: "$place is where the tool was built", fix: "name the folder it was installed in with --to" } }
+        if !is_there(place)? { fail Problem { message: "there is no $name in $folder", fix: "name the folder it was installed in with --to" } }
+        if !is_marked(place, c.id)? { fail Problem { message: "$place is another program", fix: "name the folder it was installed in with --to" } }
+        move_to_trash(place, folder)?
+        return trashed_tool(c, place)?
+    }
+    let folders: Vec<str> = []
+    for entry in (std.sys.Env.var("PATH") ?? "").split(":") { if entry.starts_with("/") { folders.push(std.path.normalize(entry)) } }
+    for folder in command_folders() { folders.push(folder.clone()) }
+    for folder in folders {
+        let place = "$folder/$name"
+        // `install` puts the program itself there. A link is someone's own.
+        if is_link(place)? || !is_marked(place, c.id)? || is_built(place, built)? { continue }
+        move_to_trash(place, folder)?
+        return trashed_tool(c, place)?
+    }
+    fail Problem { message: "can't find $name where bloodseal install puts it", fix: "if it was installed somewhere else, name that folder with --to" }
+}
+
+priv fn trashed_tool(c: Config, place: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let said: Vec<str> = ["Moved $place to the Trash"]
+    for line in data_left(c)? { said.push(line.clone()) }
+    said
+}
+
+/// Whether `place` is what is in `dist`, also when a link or other capitals in its path lead there.
+priv fn is_built(place: str, built: str) -> bool needs { std.sys.Process } fails { Problem } {
+    place == built || ask("/bin/test", [place.clone(), "-ef", built.clone()], "")?.ok
+}
+
+priv fn is_link(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-L", path.clone()], "")?.ok }
+
+/// Stops when `path` is a link, because `install` never leaves one there.
+priv fn check_no_link(path: str, what: str) needs { std.sys.Process } fails { Problem } {
+    if is_link(path)? { fail Problem { message: "$path is a link, and bloodseal install puts the $what itself there", fix: "delete the link yourself if you don't need it" } }
+}
+
+/// Moves `path`, which is in `folder`, to the Trash. macOS has a program for that, which works
+/// without Finder and so without a question about controlling it.
+priv fn move_to_trash(path: str, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let fix = "drag it to the Trash in Finder, which asks for a password when it needs one"
+    if !is_writable(folder)? { fail Problem { message: "you can't take $path away, because you can't change $folder", fix } }
+    let ran = ask("/usr/bin/trash", [path.clone()], "")?
+    if ran.ok && !is_there(path)? { return }
+    // Its message has the reason between quotes, among numbers for programmers.
+    let parts = ran.err.split("\"")
+    fail Problem { message: "could not move $path to the Trash${if parts.len() > 1 { ": ${parts[1]}" } else { "" }}", fix }
+}
+
+/// Removes `links`, which lead to the app's command. Gives what to tell the person.
+priv fn remove_links(links: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let said: Vec<str> = []
+    for link in links {
+        if (try std.sys.Fs.remove(link)) is .Ok(_) { said.push("Took away $link, the link to its command") }
+        else { said.push("note: $link leads nowhere now; to take it away, run: sudo rm ${shell_word(link)}") }
+    }
+    said
+}
+
+/// Says where the app's saved data may be: the places that go by its id or its name.
+priv fn data_left(c: Config) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let left: Vec<str> = []
+    if !home.starts_with("/") { return left }
+    for place in ["Preferences/${c.id}.plist", "Application Support/${c.id}", "Application Support/${c.name}", "Caches/${c.id}", "HTTPStorages/${c.id}", "Containers/${c.id}", "Saved Application State/${c.id}.savedState"] {
+        if is_there("$home/Library/$place")? { left.push("  $home/Library/$place") }
+    }
+    if left.is_empty() { return left }
+    let said: Vec<str> = ["What it saved is still here. Delete it yourself if you no longer need it:"]
+    for line in left { said.push(line.clone()) }
+    said
+}

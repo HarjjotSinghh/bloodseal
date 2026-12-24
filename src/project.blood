@@ -88,6 +88,15 @@ pub fn github_owner(remote: str) -> str {
     ""
 }
 
+/// The GitHub repository in a remote's address, as `owner/name`, or "".
+pub fn github_repository(remote: str) -> str {
+    let owner = github_owner(remote)
+    if owner.is_empty() { return "" }
+    let address = remote.trim().strip_suffix("/") ?? remote.trim()
+    let name = std.path.file_name(address.strip_suffix(".git") ?? address) ?? ""
+    if address.ends_with("$owner/$name") || address.ends_with("$owner/$name.git") { "$owner/$name" } else { "" }
+}
+
 /// The start of an app id that its author already owns: the address of their GitHub pages,
 /// backwards. "" when `folder` is not in a repository from GitHub.
 pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {

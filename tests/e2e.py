@@ -1523,6 +1523,140 @@ def install(root):
     assert os.listdir(app / "Contents") and os.listdir(apps) == ["Tiny Tool.app"]
 
 
+@contextmanager
+def own_trash(root):
+    """A disk of the test's own. What is thrown away there never gets into the Trash of whoever runs this."""
+    disk = root / "disk"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "60m", "-fs", "APFS", "-volname", "bloodseal test", root / "disk.dmg")
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", disk, root / "disk.dmg")
+    try:
+        yield disk.resolve()
+    finally:
+        close_disk(disk)
+
+
+def uninstall(root):
+    """`bloodseal uninstall` moves the app that `install` put there to the Trash, with its links and nothing else."""
+    folder = project(root, 'command = "tiny"\n')
+    waits = root / "waits"
+    (root / "waits.c").write_text("#include <unistd.h>\nint main(void) { pause(); return 0; }\n")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "waits.c", "-o", waits)
+    with own_trash(root) as disk:
+        home, apps = disk / "home", disk / "My [Apps]"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        own.mkdir(parents=True)
+        env = {**ENV, "HOME": str(home), "PATH": f"/usr/bin:/bin:{own}"}
+
+        def seal(command, *more, code=0):
+            return run(SEAL, command, *more, "--to", apps, folder, code=code, env=env)
+        app, gone = apps / "Tiny Tool.app", trash / "Tiny Tool.app"
+        assert f"there is no Tiny Tool.app in {apps}" in seal("uninstall", code=1)
+        assert not (folder / "dist").exists()
+        seal("install", "--binary", waits)
+        (own / "again").symlink_to(app / "Contents/Resources/bin/tiny")
+        (own / "other").symlink_to("/nowhere/at/all")
+        # A name can have a line break in it, and what comes before it is another file here.
+        (own / "mine").write_text("x")
+        (own / "mine\nbin").symlink_to(app / "Contents/Resources/bin/tiny")
+        shutil.copytree(app, apps / "Other.app")
+        library = home / "Library"
+        saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool", library / "Containers/com.test.tiny"]
+        saved[0].parent.mkdir(parents=True)
+        saved[0].write_text("x")
+        for place in saved[1:]:
+            place.mkdir(parents=True)
+
+        # An app that is open stays, and so does all that belongs to it. A helper counts too.
+        helper = app / "Contents/Resources/helper"
+        shutil.copy(app / "Contents/MacOS/tiny-tool", helper)
+        for program in (app / "Contents/MacOS/tiny-tool", helper):
+            opened = subprocess.Popen([program])
+            try:
+                time.sleep(0.5)
+                said = seal("uninstall", code=1)
+                assert f"Tiny Tool is still running (process {opened.pid})" in said and "bloodseal uninstall again" in said, said
+            finally:
+                opened.kill()
+                opened.wait()
+        # So does an app that isn't this one, or that something else made.
+        info = app / "Contents/Info.plist"
+        plain = info.read_bytes()
+        for change, why in (({"CFBundleIdentifier": "com.someone.else"}, "is a different app (com.someone.else)"), ({"BloodsealMadeFrom": None}, "was not built by bloodseal")):
+            info.write_bytes(plistlib.dumps({k: v for k, v in {**plistlib.loads(plain), **change}.items() if v is not None}))
+            assert why in seal("uninstall", code=1)
+        info.write_bytes(plain)
+        apps.chmod(0o555)
+        try:
+            assert f"you can't change {apps}" in seal("uninstall", code=1)
+        finally:
+            apps.chmod(0o755)
+        assert "--to is empty" in run(SEAL, "uninstall", "--to", "", folder, code=1, env=env)
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "dist", folder, code=1, env=env)
+        (disk / "built").symlink_to(folder / "dist")
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", disk / "built", folder, code=1, env=env)
+        # Most Mac disks don't tell capitals apart.
+        if (folder / "DIST").exists():
+            assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "DIST", folder, code=1, env=env)
+        assert app.is_dir() and sorted(os.listdir(own)) == ["again", "mine", "mine\nbin", "other", "tiny"]
+
+        said = seal("uninstall")
+        assert f"Moved {app} to the Trash\n" in said and f"Took away {own}/tiny," in said and f"Took away {own}/again," in said, said
+        assert [l.strip() for l in said.splitlines()[-3:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
+        assert os.listdir(apps) == ["Other.app"] and sorted(os.listdir(own)) == ["mine", "other"]
+        assert (gone / "Contents/MacOS/tiny-tool").is_file() and (folder / "dist/Tiny Tool.app").is_dir()
+
+        # Links that stayed behind when someone dragged the app away.
+        seal("install", "--no-build")
+        shutil.rmtree(app)
+        own.chmod(0o555)
+        assert f"run: sudo rm '{own}/tiny'" in seal("uninstall")
+        own.chmod(0o755)
+        assert seal("uninstall") == f"Took away {own}/tiny, the link to its command\n"
+        app.symlink_to(folder / "dist/Tiny Tool.app")
+        assert "is a link" in seal("uninstall", code=1) and app.is_symlink()
+
+
+def tool_uninstalled(root):
+    """`uninstall` takes away the tool that `install` put there, and never another program."""
+    folder, program = tool_project(root)
+    with own_trash(root) as disk:
+        home, other, more = disk / "home", disk / "other", disk / "more"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        for place in (own, other, more):
+            place.mkdir(parents=True)
+
+        def seal(command, *path, to=None, code=0):
+            words = (["--binary", program] if command == "install" else []) + ([] if to is None else ["--to", to])
+            return run(SEAL, command, *words, folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+        assert "can't find count" in seal("uninstall", "/usr/bin", own, code=1)
+        seal("install", "/usr/bin", own)
+        seal("install", own, to=more)
+        # Neither another program nor someone's own link to the tool is what `install` put there.
+        (other / "count").write_text("mine")
+        (other / "count").chmod(0o755)
+        (home / "bin").mkdir()
+        (home / "bin/count").symlink_to(folder / "dist/count")
+        (home / "Library/Caches/com.test.tiny").mkdir(parents=True)
+        (own / "neighbor").write_text("x")
+        (disk / "built").symlink_to(folder / "dist")
+        said = seal("uninstall", folder / "dist", disk / "built", other, home / "bin", own)
+        assert f"Moved {own}/count to the Trash\n" in said and said.endswith(f"  {home}/Library/Caches/com.test.tiny\n"), said
+        assert os.listdir(own) == ["neighbor"] and (trash / "count").is_file() and (folder / "dist/count").is_file()
+        assert "can't find count" in seal("uninstall", folder / "dist", other, home / "bin", own, code=1)
+        # The folder it is in counts even when the terminal doesn't look there.
+        seal("install", "/usr/bin")
+        assert f"Moved {own}/count to the Trash" in seal("uninstall", "/usr/bin")
+
+        assert "is another program" in seal("uninstall", own, to=other, code=1) and (other / "count").read_text() == "mine"
+        assert "is a link" in seal("uninstall", own, to=home / "bin", code=1)
+        assert "is where the tool was built" in seal("uninstall", own, to=folder / "dist", code=1)
+        if (folder / "DIST").exists():
+            assert "is where the tool was built" in seal("uninstall", own, to=folder / "DIST", code=1)
+            assert "can't find count" in seal("uninstall", folder / "DIST", code=1) and (folder / "dist/count").is_file()
+        assert "there is no count in" in seal("uninstall", own, to=own, code=1)
+        assert f"Moved {more}/count to the Trash" in seal("uninstall", own, to=more) and os.listdir(more) == []
+
+
 def counted_builds(root):
     """build = "git" numbers the build after the commits, and never guesses."""
     folder = project(root, 'build = "git"\n')
@@ -3388,6 +3522,20 @@ puts JSON.generate(SEEN)
     assert cask.read_text() == "mine"
 
 
+def spoiling_action(root):
+    """A copy of the action whose bloodseal finds each packed file changed since its checksum was made."""
+    here = Path(SEAL).parent.parent
+    copy = root / "action"
+    (copy / "out").mkdir(parents=True)
+    shutil.copytree(here / "scripts", copy / "scripts")
+    (copy / "out/bloodseal").write_text(f"""#!/bin/sh
+if [ "$1" = inspect ]; then echo "$(printf '%064d' 0)  $(basename "$2")" >"$2.sha256"; fi
+exec '{here}/out/bloodseal' "$@"
+""")
+    (copy / "out/bloodseal").chmod(0o755)
+    return copy / "scripts/action.sh"
+
+
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
@@ -3406,7 +3554,8 @@ def github_action(root):
     def works(cask="", changes="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
-        assert "No problems found" in said
+        # Once from doctor, once from inspect.
+        assert said.count("No problems found") == 2, said
         if changes:
             made, = temp.glob("changes.*")
             assert made.read_text() == changes, made.read_text()
@@ -3450,6 +3599,30 @@ def github_action(root):
     assert "::warning" in works()
     (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
     works(changes="- Costs $HOME and `nothing`.\n")
+    for made in temp.iterdir():
+        made.unlink()
+
+    # A problem in the finished file stops the job before a later step hears of the file.
+    script = spoiling_action(root)
+    outputs.write_text("")
+    stops(f"problem with {dmg.name}; the lines above say which. To publish it anyway, set inspect: false")
+    stops("problem  tiny-tool-1.2.0-arm64.dmg.sha256 doesn't fit", INSPECT="true")
+    # A slip in the setting doesn't switch it off.
+    stops("set inspect: false", INSPECT="no")
+    assert outputs.read_text() == ""
+    for off in ("false", "False", "FALSE"):
+        outputs.write_text("")
+        said = run(script, env={**env, "INSPECT": off})
+        assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
+    # The text of the changelog stays for a later step.
+    for made in temp.iterdir():
+        made.unlink()
+    # The only line about a packed file is the one of the app's own script.
+    outputs.write_text("")
+    seal = script.parent.parent / "out/bloodseal"
+    seal.write_text(f"#!/bin/bash\nset -o pipefail\n'{SEAL}' \"$@\" | sed '/^Packed \\//d'\n")
+    stops("did not say which file it packed")
+    assert outputs.read_text() == ""
 
 
 def release_workflow(root):
@@ -3725,7 +3898,15 @@ def raises_the_version(root):
     def git(*words):
         return run("/usr/bin/git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false", *words)
 
+    # What the pages certainly say about the repository on GitHub goes along. The rest is for a person.
+    page = "uses: Ann/lamp@v1.2.0, ann/lamp/tap@v1.2.0\nhttps://github.com/Ann/lamp/releases/tag/v1.2.0\nSince 1.2.0, like Bo/lamp@v1.2.0\n"
+    raised = page.replace("nn/lamp@v1.2.0", "nn/lamp@v1.3.0").replace("lamp/tap@v1.2.0", "lamp/tap@v1.3.0")
+    pages = [folder / "README.md", folder / "docs/deep/use.md", folder / "docs/CHANGELOG.md", folder / "NOTES.md", top / "README.md"]
+    pages[1].parent.mkdir(parents=True)
+    for one in pages:
+        one.write_text(page)
     git("init", "-q")
+    git("remote", "add", "origin", "git@github.com:Ann/Lamp.git")
     git("add", "-A")
     git("commit", "-q", "-m", "First")
     git("tag", "v2.0.0")
@@ -3735,7 +3916,10 @@ def raises_the_version(root):
 
     said = run(SEAL, "bump", "minor", folder)
     line = next(l for l in said.splitlines() if l.startswith("Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, "))
-    assert sorted(line.split(", ")[2:]) == ["src/main.blood", "src/out/more.blood"], said
+    assert sorted(line.split(", ")[2:]) == ["README.md", "docs/deep/use.md", "src/main.blood", "src/out/more.blood"], said
+    assert [one.read_text() for one in pages] == [raised, raised, page, page, page]
+    noted = [l for l in said.splitlines() if l.endswith(" still has 1.2.0")]
+    assert noted == [f"note: {where} still has 1.2.0" for where in ("README.md:2", "docs/deep/use.md:2", f"{top.resolve()}/README.md:1", f"{top.resolve()}/README.md:2")], said
     assert (folder / "src/out/more.blood").read_text() == constant.replace("1.2.0", "1.3.0")
     assert (folder / "helper/src/lib.blood").read_text() == (folder / "tools/count.blood").read_text() == constant
     assert 'note: tools/count.blood:1 still has "1.2.0"' in said and "helper" not in said, said
@@ -3763,6 +3947,21 @@ def raises_the_version(root):
     said = run(SEAL, "bump", "patch", folder)
     assert "Version 1.2.0 is now 1.2.1 in bloodseal.toml" in said and "package.blood still says 1.3.1" in said, said
     assert 'build = "2026.12"' in said and "note" in said
+
+
+def raises_bloodseal(root):
+    """After a bump of bloodseal itself, its own check finds the new version everywhere."""
+    here = Path(__file__).resolve().parent.parent
+    for name in ("src", "docs", "scripts"):
+        shutil.copytree(here / name, root / name)
+    for name in ("package.blood", "bloodseal.toml", "README.md", "CHANGELOG.md"):
+        shutil.copy(here / name, root / name)
+    run("/usr/bin/git", "init", "-q", root)
+    run("/usr/bin/git", "-C", root, "remote", "add", "origin", "https://github.com/HarjjotSinghh/bloodseal.git")
+    assert run("/bin/sh", root / "scripts/check-version.sh") == ""
+    said = run(SEAL, "bump", "minor", root)
+    assert run("/bin/sh", root / "scripts/check-version.sh") == "", said
+    assert "README.md" in said and "docs/github.md" in said and "still has" not in said, said
 
 
 def raises_all_or_nothing(root):
@@ -4036,7 +4235,8 @@ def tool_on_github(root):
     env = {**ENV, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(outputs), "APP_FOLDER": str(folder),
            "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": "", "CASK": "true"}
     here = Path(SEAL).parent.parent
-    run(here / "scripts/action.sh", env=env)
+    said = run(here / "scripts/action.sh", env=env)
+    assert "count, a program for the terminal" in said, said
     dist = folder / "dist"
     packed = dist / "count-macos-arm64.tar.gz"
     assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nchanges=\nversion=1.2.0\n", outputs.read_text()
@@ -4048,6 +4248,9 @@ def tool_on_github(root):
     run(here / "scripts/action.sh", env=env)
     assert "\nformula=\n" in outputs.read_text(), outputs.read_text()
     settings.write_text(enough)
+    outputs.unlink()
+    said = run(spoiling_action(root), env=env, code=1)
+    assert f"::error title=bloodseal::people on other Macs would have a problem with {packed.name}" in said and not outputs.exists(), said
     said = run(SEAL, "github", folder)
     path = top / ".github/workflows/release.yml"
     assert "git tag v1.2.0" in said and stat.S_IMODE(path.stat().st_mode) == 0o644
@@ -4484,8 +4687,8 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+         disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 

@@ -57,7 +57,7 @@ bloodseal makes everything in a folder named `dist`. Add `dist/` to your `.gitig
 
 `bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. If the app crashes, bloodseal says what happened. With `--watch`, each file you save builds the app again and opens the new copy. [docs/run.md](docs/run.md) has the details.
 
-`bloodseal install` puts the app in your Applications folder, and `--to ~/Applications` installs it for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
+`bloodseal install` puts the app in your Applications folder, and `--to ~/Applications` installs it for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs. `bloodseal uninstall` moves the app to the Trash again, with the links to its command, and says where to find data the app may have saved.
 
 ### Sending it to people
 
@@ -95,6 +95,7 @@ A program without windows needs no app around it. For one of those, start with `
 ```sh
 bloodseal run -- --help   # builds it and runs it in this terminal
 bloodseal install         # builds it and puts it in a folder on your PATH
+bloodseal uninstall       # moves it from there to the Trash
 bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
 ```
 
@@ -108,7 +109,7 @@ GitHub can make the `.dmg` or the `.tar.gz` for a release, on its own Macs. Name
 bloodseal github
 ```
 
-Each tag you push, such as `v1.0.0`, then makes a release with that file. For the next one, `bloodseal bump minor` raises the version wherever your app has it and tells you what to type. If you keep a `CHANGELOG.md`, the release starts with what it says about the version; `bloodseal notes` shows you that text. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
+Each tag you push, such as `v1.0.0`, then makes a release with that file. For the next one, `bloodseal bump minor` raises the version wherever your app and its pages have it, and tells you what to type. If you keep a `CHANGELOG.md`, the release starts with what it says about the version; `bloodseal notes` shows you that text. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
 
 ## With Homebrew
 
@@ -126,7 +127,7 @@ about = "Switches a lamp on and off"
 People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.29.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.30.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.

@@ -144,19 +144,25 @@ pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs,
     "Type ${c.command} in the terminal to start it (linked in $best)"
 }
 
-/// Takes away the links to commands that an earlier version of the app at `app` had and this one
-/// doesn't. Gives what to tell the person.
-pub fn drop_old_links(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+/// The links to commands of the app at `app`, in the folders people keep commands in.
+pub fn links_into(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } fails { Problem } {
     let pattern = "$app/$COMMANDS/"
     for special in ["\\", "*", "?", "[", "]"] { pattern = pattern.replace(special, "\\$special") }
     // Such a folder may be a link itself, which `-H` follows.
     let args: Vec<str> = ["-H"]
     for f in command_folders() { args.push(f.clone()) }
-    for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*"] { args.push(a.clone()) }
+    for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*", "-print0"] { args.push(a.clone()) }
+    // It complains about folders that aren't there, which is fine. A name may have a line break in it,
+    // and half of such a name could be another file.
+    [link.clone() for link in ask("/usr/bin/find", args, "")?.out.split("\0") if !link.is_empty()]
+}
+
+/// Takes away the links to commands that an earlier version of the app at `app` had and this one
+/// doesn't. Gives what to tell the person.
+pub fn drop_old_links(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let said: Vec<str> = []
-    // It complains about folders that aren't there, which is fine.
-    for link in ask("/usr/bin/find", args, "")?.out.split("\n") {
-        if link.is_empty() || is_there(end_of_link(link)?)? { continue }
+    for link in links_into(app)? {
+        if is_there(end_of_link(link)?)? { continue }
         if (try std.sys.Fs.remove(link)) is .Ok(_) { said.push("Took away $link: the app no longer has that command") }
         else { said.push("note: $link leads to a command the app no longer has") }
     }

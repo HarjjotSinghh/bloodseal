@@ -27,6 +27,16 @@ pub fn check_folder(folder: str, what: str, own: str) needs { std.sys.Fs, std.sy
     if !is_writable(near)? { fail Problem { message: "you can't add $what to $near", fix: "use a folder of your own: bloodseal install --to $own" } }
 }
 
+/// Stops while the app at `app` runs: its files would change under it, and it may hold something that
+/// isn't saved. A helper inside the app counts too, because it can outlive the app itself.
+pub fn check_closed(name: str, app: str, command: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not open $app", e) }
+    let open = ask("/usr/bin/find", [whole, "-type", "f", "-perm", "+111", "-exec", "/usr/sbin/lsof", "-t", "-w", "-a", "-d", "txt", "--", "{}", "+"], "")?.out.trim()
+    if open.is_empty() { return }
+    let pid = open.split("\n")[0].clone()
+    fail Problem { message: "$name is still running (process $pid)", fix: "quit it, then run bloodseal $command again" }
+}
+
 /// Looks at where the app would go in `to`, and stops if it can't go there. `built` is the app in
 /// `dist`. Nothing is made or changed.
 pub fn find_place(c: Config, built: str, to: str) -> Place needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -35,14 +45,7 @@ pub fn find_place(c: Config, built: str, to: str) -> Place needs { std.sys.Env, 
     let app = "$folder/${c.name}.app"
     if app == built { fail Problem { message: "$app is where the app was built", fix: "name another folder with --to" } }
     if !check_replaceable(app, c.id)? { return Place { folder, app, before: "" } }
-    // Its files would change under it, and it may hold something that isn't saved. A helper inside
-    // the app counts too: it can outlive the app itself.
-    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not open $app", e) }
-    let open = ask("/usr/bin/find", [whole, "-type", "f", "-perm", "+111", "-exec", "/usr/sbin/lsof", "-t", "-w", "-a", "-d", "txt", "--", "{}", "+"], "")?.out.trim()
-    if !open.is_empty() {
-        let pid = open.split("\n")[0].clone()
-        fail Problem { message: "${c.name} is still running (process $pid)", fix: "quit it, then run bloodseal install again" }
-    }
+    check_closed(c.name, app, "install")?
     Place { folder, app, before: bundle_text(app, "CFBundleShortVersionString")? ?? "?" }
 }
 

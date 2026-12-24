@@ -1,12 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 - `bloodseal run` ends as soon as the app has quit. It took about a second longer, to look for the error code in the macOS log. Now the code comes from macOS directly, so accounts that may not read the log get it too.
 - `bundle_libraries = true` is much quicker with many libraries: a build with 300 small ones takes 8 seconds and no longer a minute. The app is the same.
 - `bloodseal run | head -1` ends and stops the app, the next time the app prints something. It used to wait forever with an app that prints a lot. The exit code is 141, as for other commands.
 - Vietnamese letters become plain ones in ids and file names, as other accented letters do: `Phở` gives `pho`, where it was `ph`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
 - `bloodseal build` takes less than half as long when your code hasn't changed: 0.6 seconds instead of 1.4 for the example app. It keeps the last program in `.blood/bloodseal`, where the compiler sees that nothing has to be linked again. Icon sizes that are the same picture are drawn once.
+
+## 0.30.0
+
+- The GitHub Action looks at the finished `.dmg` or `.tar.gz` with `bloodseal inspect` and stops before the release when people on other Macs would have a problem with it. Workflows that `bloodseal github` wrote get this with the new version of the action. `inspect: false` switches it off. [docs/github.md](docs/github.md) says more.
+- `bloodseal bump` also raises the version in your `README.md` and `docs` where they name your own GitHub repository with it, such as `you/lamp@v1.2.0`. Other lines there that name your repository and the old version get a note.
+- `bloodseal uninstall` takes away what `bloodseal install` put on this Mac. It moves the app to the Trash and deletes the links to its command, or moves the tool to the Trash. It leaves an app that is still open, another app with the same name and one that bloodseal didn't build. Data the app may have saved stays, and it says where that is.
+- `bloodseal dmg` tries again when `hdiutil` says that a file is missing although it is there, which happens now and then on a very busy Mac.
 
 ## 0.29.0
 

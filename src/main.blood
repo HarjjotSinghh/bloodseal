@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.29.0"
+pub const VERSION: str = "0.30.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open, or a tool they can install.")
@@ -66,6 +66,11 @@ pub enum Cli {
         @cli.Command(help: "Install the app that is already in dist") no_build: bool,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Move the app or tool that install put on this Mac to the Trash")
+    Uninstall {
+        @cli.Command(last_wins: true, value_name: "FOLDER", help: "Where it is (default: /Applications, or for a tool the folders on your PATH)") to: Option<str>,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
     @cli.Command(help: "Write the file that lets people install the .dmg with Homebrew")
     Cask {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the .dmg is (default: dist)") out: str,
@@ -80,7 +85,7 @@ pub enum Cli {
     Notes {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
-    @cli.Command(help: "Raise the version for the next release, in the settings, the code and the changelog")
+    @cli.Command(help: "Raise the version for the next release, in the settings, the code, the docs and the changelog")
     Bump {
         @cli.Command(positional: true, value_name: "STEP", help: "major, minor, patch, or the new version itself") step: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
@@ -293,6 +298,15 @@ priv fn run(command: Cli) -> u8 needs { Endings, Handover, std.sys.Clock, std.sy
             say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })
             for line in drop_old_links(done.app)? { say(line) }
             if !made.config.command.is_empty() { say(link_command(made.config, done.app)?) }
+            0
+        }
+        .Uninstall { to, folder } => {
+            if (to ?? "-").trim().is_empty() { fail Problem { message: "--to is empty", fix: "name a folder, or leave out --to" } }
+            let p = open_project(folder ?? ".")?
+            let c = load_config(p)?
+            // Only looking, so without making the folder.
+            let built = made_in(whole_path("${p.folder}/dist")?, c)
+            for line in if c.tool { uninstall_tool(c, built, to ?? "")? } else { uninstall_app(c, built, to ?? "/Applications")? } { say(line) }
             0
         }
         .Cask { out, folder } => {
