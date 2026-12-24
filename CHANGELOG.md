@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- `bloodseal github` writes the workflow that makes a GitHub release from each tag. It fits the app: its folder, its signing and its Homebrew settings.
+- The GitHub Action also hands back the app's `version`.
+
 ## 0.4.0
 
 - `bloodseal run` builds the app and opens it the way Finder does, with its output in your terminal. Ctrl-C stops it.

@@ -1,0 +1,76 @@
+/// `bloodseal github`: writes the workflow that makes a GitHub release from a tag.
+namespace bloodseal
+
+/// What the workflow needs to know about the app.
+pub struct Release {
+    /// The app's folder in its repository, `.` for the repository itself.
+    folder: str,
+    /// The Blood release to ask for, when `package.blood` doesn't name it.
+    blood: str,
+    certificate: bool,
+    cask: bool,
+    min_macos: str,
+}
+
+/// `'` around it, the way YAML wants it. The caller has refused line breaks and GitHub's own `$${{`.
+priv fn yaml_text(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+pub fn release_workflow(r: Release) -> str {
+    let settings = ""
+    if r.folder != "." { settings.push("          folder: ${yaml_text(r.folder)}\n") }
+    if !r.blood.is_empty() { settings.push("          blood: ${yaml_text(r.blood)}\n") }
+    if r.cask { settings.push("          cask: true\n") }
+    if r.certificate {
+        settings.push("          certificate: $${{ secrets.MAC_CERTIFICATE }}\n")
+        settings.push("          certificate-password: $${{ secrets.MAC_CERTIFICATE_PASSWORD }}\n")
+    }
+    let out = "# Pushing a tag such as v1.0.0 makes a release with the .dmg. Written by bloodseal github.\n"
+    out.push("name: Release\non:\n  push:\n    tags: [\"v*\"]\npermissions:\n  contents: write\njobs:\n  mac:\n")
+    // Only the newer Macs can build for the newer systems.
+    let runner = if is_newer(r.min_macos, "15.99") { "macos-26" } else { "macos-15" }
+    out.push("    runs-on: $runner\n    steps:\n")
+    out.push("      - uses: actions/checkout@v7\n      - id: seal\n        uses: HarjjotSinghh/bloodseal@v$VERSION\n")
+    if !settings.is_empty() { out.push("        with:\n$settings") }
+    out.push("      - run: |\n          [ \"$$TAG\" = \"v$$VERSION\" ] || { echo \"::error::the tag is $$TAG, but the app is version $$VERSION\"; exit 1; }\n")
+    let cask_file = if r.cask { " \"$$CASK\"" } else { "" }
+    out.push("          gh release create \"$$TAG\" --verify-tag --generate-notes \"$$DMG\" \"$$CHECKSUM\"$cask_file\n")
+    out.push("        env:\n          GH_TOKEN: $${{ github.token }}\n          TAG: $${{ github.ref_name }}\n")
+    out.push("          VERSION: $${{ steps.seal.outputs.version }}\n")
+    out.push("          DMG: $${{ steps.seal.outputs.dmg }}\n")
+    out.push("          CHECKSUM: $${{ steps.seal.outputs.checksum }}\n")
+    if r.cask { out.push("          CASK: $${{ steps.seal.outputs.cask }}\n") }
+    out
+}
+
+/// The top folder of the git repository that `folder` is in.
+priv fn repository(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let at = folder.clone()
+    for _ in 0..64 {
+        if is_there(if at == "/" { "/.git" } else { "$at/.git" })? { return at }
+        if at == "/" || at.is_empty() { break }
+        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
+    }
+    fail Problem { message: "$folder is not in a git repository", fix: "run git init in your project's top folder first" }
+}
+
+/// Writes the workflow and answers where. Never replaces one that is there.
+pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails { Problem } {
+    let top = repository(p.folder)?
+    let folder = if p.folder == top { "." } else { p.folder.strip_prefix(top) ?? "" }
+    if folder.starts_with("/") { folder = folder.strip_prefix("/") ?? "" }
+    if folder.contains("\n") || folder.contains("$${{") { fail Problem { message: "GitHub can't use a folder with this name: $folder", fix: "rename it" } }
+    let path = "$top/.github/workflows/release.yml"
+    if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal github again" } }
+    let blood = pinned_version(p)?
+    if blood.is_empty() { fail Problem { message: "package.blood doesn't say which Blood release the app is for", fix: "add a line such as toolchain: \"0.0.22\" to it" } }
+    let text = release_workflow(Release {
+        folder,
+        blood: if p.manifest.toolchain.is_empty() { blood } else { "" },
+        certificate: !c.sign_with.is_empty(),
+        cask: !c.homepage.is_empty() && !c.about.is_empty(),
+        min_macos: c.min_macos.clone(),
+    })
+    std.sys.Fs.make_dir_all("$top/.github/workflows") catch { e => fail io_problem("could not make the folder for the workflow", e) }
+    std.sys.write_text(path, text) catch { e => fail io_problem("could not write the workflow", e) }
+    path
+}

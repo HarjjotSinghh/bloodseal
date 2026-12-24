@@ -82,3 +82,5 @@ if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee -a "$work/
 for name in app:Built dmg:Packed checksum:"Checksum in" cask:Wrote; do
     echo "${name%%:*}=$(sed -n "s/^${name#*:} //p" "$work/said")" >>"${GITHUB_OUTPUT:-/dev/stdout}"
 done
+app="$(sed -n 's/^Built //p' "$work/said")"
+echo "version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" >>"${GITHUB_OUTPUT:-/dev/stdout}"

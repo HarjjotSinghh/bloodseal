@@ -65,14 +65,13 @@ If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program 
 
 ## On GitHub
 
-This repository is also a GitHub Action, so you can make the `.dmg` for a release without your own Mac:
+GitHub can make the `.dmg` for a release, on its own Macs. Run this once and commit the file it writes:
 
-```yaml
-- id: seal
-  uses: HarjjotSinghh/bloodseal@v0.4.0
+```sh
+bloodseal github
 ```
 
-[docs/github.md](docs/github.md) has a complete workflow that makes a release from a tag, and shows how to sign there.
+Each tag you push, such as `v1.0.0`, then makes a release with the `.dmg`. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
 
 ## With Homebrew
 

@@ -705,7 +705,7 @@ def github_action(root):
         outputs.write_text("")
         said = run(script, env={**env, **more})
         assert "No problems found" in said
-        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\ncask={cask}\n", outputs.read_text()
+        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\ncask={cask}\nversion=1.2.0\n", outputs.read_text()
         assert dmg.exists() and Path(f"{dmg}.sha256").exists()
         return said
 
@@ -733,7 +733,58 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+def release_workflow(root):
+    """`bloodseal github` writes a workflow GitHub can read, whose release step does what it says."""
+    top = root / "it's a repo"
+    folder = project(top / "apps")
+    path = top / ".github/workflows/release.yml"
+    assert "not in a git repository" in run(SEAL, "github", folder, code=1)
+    (top / ".git").mkdir()
+
+    def written(folder):
+        path.unlink(missing_ok=True)
+        said = run(SEAL, "github", folder)
+        assert "git tag v1.2.0" in said
+        read = json.loads(run("/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts YAML.load(File.read(ARGV[0])).to_json", path))
+        assert read["permissions"] == {"contents": "write"}
+        return said, read["jobs"]["mac"]
+    said, job = written(folder)
+    checkout, seal, release = job["steps"]
+    version = run(SEAL, "--version").split()[-1]
+    assert job["runs-on"] == "macos-15" and seal["uses"] == f"HarjjotSinghh/bloodseal@v{version}"
+    assert seal["with"] == {"folder": "apps/tiny app"} and "secrets" not in said
+    assert "already there" in run(SEAL, "github", folder, code=1)
+
+    # Every name the workflow uses is one the action has.
+    action = json.loads(run("/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts YAML.load(File.read(ARGV[0])).to_json", Path(SEAL).parent.parent / "action.yml"))
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + 'homepage = "https://github.com/a/tiny"\nabout = "Says hi"\nsign_with = "Developer ID"\nmin_macos = "26.1"\n')
+    package = folder / "package.blood"
+    package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
+    path.unlink()
+    assert "which Blood release" in run(SEAL, "github", folder, code=1)
+    (top / "workspace.blood").write_text('Workspace {\n    toolchain: "0.0.21"\n}\n')
+    said, job = written(folder)
+    checkout, seal, release = job["steps"]
+    assert "MAC_CERTIFICATE_PASSWORD" in said and job["runs-on"] == "macos-26"
+    assert seal["with"] == {"folder": "apps/tiny app", "blood": "0.0.21", "cask": True, "certificate": "${{ secrets.MAC_CERTIFICATE }}", "certificate-password": "${{ secrets.MAC_CERTIFICATE_PASSWORD }}"}
+    assert set(seal["with"]) <= set(action["inputs"])
+    used = {k: v for k, v in release["env"].items() if "steps.seal" in v}
+    assert {v.split(".outputs.")[1].split(" ")[0] for v in used.values()} <= set(action["outputs"])
+
+    # The release step, with a gh that says what it was asked.
+    tools = root / "tools"
+    tools.mkdir()
+    (tools / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
+    (tools / "gh").chmod(0o755)
+    env = {**ENV, "PATH": f"{tools}:/usr/bin:/bin", "VERSION": "1.2.0", "DMG": "/a b/x.dmg", "CHECKSUM": "/a b/x.dmg.sha256", "CASK": "/a b/x.rb"}
+    said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.2.0"})
+    assert "[release][create][v1.2.0][--verify-tag][--generate-notes][/a b/x.dmg][/a b/x.dmg.sha256][/a b/x.rb]" in said
+    said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.3.0"}, code=1)
+    assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
+
+
+CASES = [compiles_and_runs, github_action, release_workflow, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 

@@ -2,7 +2,13 @@
 
 This repository is also a GitHub Action. It installs bloodseal and the Blood release your app asks for, builds the `.dmg`, and runs `bloodseal doctor` on the result.
 
-Save this as `.github/workflows/release.yml` in your app's repository. Each time you push a tag such as `v1.0.0`, it makes a release with the `.dmg` and its checksum.
+Run this in your app's folder:
+
+```sh
+bloodseal github
+```
+
+It writes `.github/workflows/release.yml` at the top of your repository. Commit and push that file. From then on, each tag such as `v1.0.0` makes a release with the `.dmg` and its checksum. For a small app the file looks like this:
 
 ```yaml
 name: Release
@@ -17,16 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.4.0
-      - run: gh release create "$TAG" --verify-tag --generate-notes "$DMG" "$CHECKSUM"
+        uses: HarjjotSinghh/bloodseal@v0.5.0
+      - run: |
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
+          gh release create "$TAG" --verify-tag --generate-notes "$DMG" "$CHECKSUM"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.seal.outputs.version }}
           DMG: ${{ steps.seal.outputs.dmg }}
           CHECKSUM: ${{ steps.seal.outputs.checksum }}
 ```
 
-The `.dmg` is named after the version in `package.blood`, so change that before you tag.
+If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
+
+The `.dmg` is named after the version in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
 ## Settings
 
@@ -39,7 +50,7 @@ The `.dmg` is named after the version in `package.blood`, so change that before 
 | `blood` | from `package.blood` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). |
 
-It hands back `dmg`, `checksum` and `app`, each a full path, and `cask` if you asked for it. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
+It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
 
 The action needs an Apple silicon runner: `macos-15` or newer. GitHub doesn't charge public repositories for these.
 
@@ -59,7 +70,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.4.0
+        uses: HarjjotSinghh/bloodseal@v0.5.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
