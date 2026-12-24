@@ -1331,15 +1331,18 @@ int main(int count, char **words) {
     assert f"Type tiny in the terminal to start it (linked in {other})" in install(other, own)
     (other / "tiny").unlink()
 
-    # Someone else's command stays, wherever on the PATH it is.
+    # Someone else's command stays, wherever on the PATH it is. A shell passes over what it can't run.
     (other / "tiny").write_text("mine")
+    (own / "tiny").unlink()
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install(other, own)
+    (other / "tiny").chmod(0o755)
     assert f"note: {other}/tiny is another command" in install(other, own)
     assert f"Type tiny in the terminal to start it (linked in {own})" in install(own, other)
     (own / "tiny").unlink()
     assert f"note: {other}/tiny is another command" in install(own, other)
     assert not os.path.lexists(own / "tiny")
     (own / "tiny").symlink_to("/nowhere/at/all")
-    assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
+    assert "add /usr/local/bin to your PATH and run: " in install("/usr/bin", own)
     assert os.readlink(own / "tiny") == "/nowhere/at/all" and (other / "tiny").read_text() == "mine"
 
     # So does the command of another app with the same name. An older copy of this one gives way.
@@ -1432,6 +1435,14 @@ def library_search(root):
     run(app / "Contents/MacOS/tiny-tool")
     assert run("/usr/bin/lipo", "-archs", app / "Contents/Frameworks/libone.dylib").strip() == "arm64"
     # The app no longer looks in this Mac's folders, where it would find the original.
+    assert f"path {root}" not in run("/usr/bin/otool", "-l", app / "Contents/MacOS/tiny-tool")
+
+    # Not even when the program lists such a folder twice, which only some linkers allow.
+    twice = program("twice", arm, right, f"-Wl,-rpath,{root}/arm (new)", f"-Wl,-rpath,{root}/arm (neu)")
+    twice.write_bytes(twice.read_bytes().replace(b"arm (neu)", b"arm (new)"))
+    run("/usr/bin/codesign", "--force", "--sign", "-", twice)
+    assert run("/usr/bin/otool", "-l", twice).count(f"path {root}/arm (new)") == 2
+    build(twice)
     assert f"path {root}" not in run("/usr/bin/otool", "-l", app / "Contents/MacOS/tiny-tool")
 
     # A program for two processors needs both, in a build and in an app that was changed later.
@@ -1652,6 +1663,25 @@ def wanted_resources(root):
             assert "looks for gone.txt, nnn" in run(SEAL, *args, folder)
     finally:
         (folder / "assets").chmod(0o755)
+    # The folder apps are built in never goes into one, whatever its capitals. The command's folder is there anyway.
+    (folder / "look.blood").write_text('let a = "$here/../Resources/Dist/x"\nlet b = "$here/../Resources/bin/tiny"\nlet c = "$here/../Resources/-data/x"\n')
+    (folder / "-data").mkdir()
+    (folder / "bin").mkdir()
+    (folder / "assets").rmdir()
+    (folder / "dist").rename(folder / "Dist")
+    keep = settings.read_text()
+    settings.write_text(keep + 'command = "tiny"\n')
+    said = run(SEAL, "doctor", folder)
+    assert "looks for ./-data in" in said, said
+    shutil.rmtree(folder.parent / "assets/dist")
+    settings.unlink()
+    run(SEAL, "init", "--id", "org.example.tiny", folder)
+    assert 'resources = ["bin", "./-data"]\n' in settings.read_text(), settings.read_text()
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    settings.write_text(settings.read_text().replace('["bin", "./-data"]', '["Dist"]'))
+    assert "holds the folder the app is built in" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    settings.write_text(keep)
+    (folder.parent / "assets/dist").mkdir()
     # A name made while the app runs.
     (folder / "look.blood").write_text('let a = "$here/../Resources/$what"\n')
     assert "looks in the app's Resources" not in run(SEAL, "doctor", folder)

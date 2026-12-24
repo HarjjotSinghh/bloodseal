@@ -8,11 +8,14 @@ priv fn find(what: Vec<str>, folder: str) -> str needs { std.sys.Process } fails
     must("looking through the app's files", "/usr/bin/find", what, folder)?
 }
 
+/// Whether `path` is `folder` or in it. Capitals don't tell two folders on a Mac apart.
+pub fn holds(folder: str, path: str) -> bool { in_lowercase("$path/").starts_with(in_lowercase("$folder/")) }
+
 /// Copies the resources in the settings to the folder `to`, inside the app being built.
 pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     for r in c.resources {
         let from = own_file(p, "resource \"$r\"", r)?
-        if to.starts_with("$from/") { fail Problem { message: "resource \"$r\" holds the folder the app is built in", fix: "name the files you need, without that folder" } }
+        if holds(from, to) { fail Problem { message: "resource \"$r\" holds the folder the app is built in", fix: "name the files you need, without that folder" } }
         let odd = lines_in(find([from.clone(), "!", "-type", "f", "!", "-type", "d", "!", "-type", "l"], "")?)
         if !odd.is_empty() { fail Problem { message: "${odd[0]} is not a file, a folder or a link, so it can't go into an app", fix: "move it out of the resource \"$r\"" } }
         let name = std.path.file_name(std.path.normalize("${p.folder}/$r")) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }

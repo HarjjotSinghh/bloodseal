@@ -8,6 +8,9 @@
 
 - `bloodseal init` reads which files your code looks for in the app's `Resources` folder, such as `"../Resources/fonts"`, finds them in your project and writes the `resources` line. Without that line, such an app is built but can't find its fonts, and may close as soon as it opens.
 - `bloodseal doctor` and every build say when the code names a file that won't be in the app's `Resources` folder.
+- `bloodseal install` no longer takes a dead link, or a file that can't be run, for another command of the same name.
+- A program that lists one of your Mac's library folders twice no longer keeps the second one.
+- A build stops when a resource is the folder apps are built in, also when its name has other capitals.
 
 ## 0.9.0
 
