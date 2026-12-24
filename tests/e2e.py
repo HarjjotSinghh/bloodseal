@@ -1786,7 +1786,8 @@ int main(int n, char **said) {
 
 def crashed_app(root):
     """`run` says why the app crashed, from the report macOS writes."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny Crash")
+    name = "Tiny Crash With Many Words"
+    folder = project(root, "menu_bar_only = true\n", name=name)
     (root / "crash.c").write_text("""#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1799,6 +1800,7 @@ int main(int n, char **said) {
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "null")) *(volatile int *)0 = 1;
     if (!strcmp(how, "status")) return 3;
+    if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
     return 0;
 }
 """)
@@ -1807,11 +1809,11 @@ int main(int n, char **said) {
     reports = Path.home() / "Library/Logs/DiagnosticReports"
     there = set(reports.glob("tiny-crash-*.ips"))
     try:
-        for how, why in [("abort", "Tiny Crash crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
+        for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "the whole report is" in said, said
-        # One that just quits is no crash, whatever its status, and the reports from before say nothing.
-        for how in ["", "status"]:
+        # One that just quits is no crash, whatever its status or its helper's, and the reports from before say nothing.
+        for how in ["", "status", "helper"]:
             assert "crash" not in run(SEAL, "run", "--no-build", folder, "--", how)
     finally:
         for report in set(reports.glob("tiny-crash-*.ips")) - there:
