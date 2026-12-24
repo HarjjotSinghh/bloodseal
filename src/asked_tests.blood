@@ -10,6 +10,7 @@ test "help and the version answer to more than one name" {
     assert page.code == 0 && page.message.contains("doctor")
     assert answer([]).message == page.message && answer([]).code == 0
     assert answer(["help"]).message == page.message
+    assert answer(["help", "help"]).message == page.message
     assert answer(["help", "build"]).message == answer(["build", "--help"]).message
     assert answer(["-v"]).message == answer(["--version"]).message
     assert answer(["help", "biuld"]).code == 2

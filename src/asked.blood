@@ -19,7 +19,7 @@ pub fn words_after_dashes(words: Vec<str>) -> Vec<str> {
 /// The command in `words`, or what to print in place of one.
 pub fn read_command(words: Vec<str>) -> Cli fails { cli.Usage } {
     let first = if words.is_empty() { "help" } else { words[0].clone() }
-    if first == "help" { return parsed(if words.len() < 2 { ["--help"] } else { [words[1].clone(), "--help"] })? }
+    if first == "help" { return parsed(if words.len() < 2 || words[1] == "help" { ["--help"] } else { [words[1].clone(), "--help"] })? }
     if first == "-v" { return parsed(["--version"])? }
     for word in words {
         if word == "--" { break }
