@@ -100,7 +100,7 @@ pub fn github_repository(remote: str) -> str {
 }
 
 /// Where the repository around `folder` came from, or "".
-pub fn github_remote(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn github_remote(folder: str) -> str needs { std.sys.Process } fails { Problem } {
     // Without Apple's tools, git would only open a window that offers to install them.
     if tools_fault()? is .Some(_) { return "" }
     let remote = git(["remote", "get-url", "origin"], folder)?
