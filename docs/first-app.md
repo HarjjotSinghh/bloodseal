@@ -51,7 +51,7 @@ You have your own picture? Save it as `icon.png` and leave out the first line. A
 
 Open `bloodseal.toml` and change the `id`. It is how macOS tells apps apart, and it can't change once people have the app. Use a domain you own, backwards: `com.yourname.lamp`. Without a domain, `io.github.yourname.lamp` is fine.
 
-To see your changes as you make them, use `bloodseal run --watch`.
+After a change, run `bloodseal run` again. [Running your app](run.md) has more about it.
 
 ## 3. Send it to someone
 
@@ -60,7 +60,7 @@ bloodseal doctor    # looks for problems
 bloodseal dmg       # packs dist/lamp-0.1.0-arm64.dmg
 ```
 
-Macs block the first open of an app that Apple hasn't checked. The `.dmg` has a file that shows people [how to open it](../README.md#what-people-see-when-they-open-it).
+Macs block the first open of an app that Apple hasn't checked. Tell people [how to open it](../README.md#what-people-see-when-they-open-it) when you send the `.dmg`.
 
 ## 4. Keep it in git
 

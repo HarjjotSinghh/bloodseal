@@ -1,5 +1,7 @@
 # Changelog
 
+The newest release is 0.14.0. The parts above it, 0.15.0 to 0.29.0, describe [work on `main` that was never released](docs/unreleased.md).
+
 ## 0.29.0
 
 There are no releases 0.15.0 to 0.28.0. What was meant for them is in this one, and the [changelog](https://github.com/HarjjotSinghh/bloodseal/blob/main/CHANGELOG.md) has a part for each. Since 0.14.0, bloodseal also:
@@ -29,11 +31,11 @@ New in 0.29.0 itself:
 
 ## 0.27.0
 
-- `bloodseal bump minor` raises your app's version for the next release in every file that has it, and gives an "Unreleased" heading in your changelog the new number. It then shows the git commands for the release. `major`, `patch` and an exact version work too. [docs/github.md](docs/github.md#making-a-release) says what it changes.
+- `bloodseal bump minor` raises your app's version for the next release in every file that has it, and gives an "Unreleased" heading in your changelog the new number. It then shows the git commands for the release. `major`, `patch` and an exact version work too. [docs/github.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/github.md#making-a-release) says what it changes.
 
 ## 0.26.0
 
-- This repository now also holds `login`, a small Blood package for an "Open at login" switch. It reads what macOS says, switches it on and off, and opens the Login Items page of System Settings. It needs macOS 13. [docs/login.md](docs/login.md) has a full example.
+- This repository now also holds `login`, a small Blood package for an "Open at login" switch. It reads what macOS says, switches it on and off, and opens the Login Items page of System Settings. It needs macOS 13. [docs/login.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/login.md) has a full example.
 
 ## 0.25.0
 
@@ -49,23 +51,23 @@ New in 0.29.0 itself:
 
 ## 0.22.0
 
-- Apps and tool archives now come with `THIRD-PARTY-LICENSES.txt`, which has the licenses of the packages in your program, of Blood's own library and of copied Homebrew libraries. Most licenses ask for that. bloodseal finds the texts by itself and names the ones it can't find. `licenses = false` leaves the file out; [docs/config.md](docs/config.md#licenses-of-others) has the details.
+- Apps and tool archives now come with `THIRD-PARTY-LICENSES.txt`, which has the licenses of the packages in your program, of Blood's own library and of copied Homebrew libraries. Most licenses ask for that. bloodseal finds the texts by itself and names the ones it can't find. `licenses = false` leaves the file out; [docs/config.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/config.md#licenses-of-others) has the details.
 - bloodseal's own download is now packed with bloodseal, so it has the licenses and a signature under its own name.
 - On a busy Mac `bloodseal dmg` could stop with "detach failed - No such file or directory" after macOS had already closed the disk. It now carries on.
 
 ## 0.21.0
 
-- macOS can show your app's name, its copyright line and the reasons for its permissions in people's own language. Add a table such as `[translations.de]` to `bloodseal.toml`; [docs/config.md](docs/config.md#other-languages) shows how.
+- macOS can show your app's name, its copyright line and the reasons for its permissions in people's own language. Add a table such as `[translations.de]` to `bloodseal.toml`; [docs/config.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/config.md#other-languages) shows how.
 
 ## 0.20.0
 
-- Releases made by the workflow from `bloodseal github` start with what your `CHANGELOG.md` says about the version. It may be in the app's folder, or at the top of the workspace or repository. A workflow file you already have stays as it is; [docs/github.md](docs/github.md#release-notes) shows the two lines to add.
+- Releases made by the workflow from `bloodseal github` start with what your `CHANGELOG.md` says about the version. It may be in the app's folder, or at the top of the workspace or repository. A workflow file you already have stays as it is; [docs/github.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/github.md#release-notes) shows the two lines to add.
 - `bloodseal notes` prints that part of the changelog, and `bloodseal doctor` tells you when the changelog lists other versions but not this one.
 - The GitHub Action hands back `changes`, the path of a file with the same text.
 
 ## 0.19.0
 
-- This repository now also holds `updates`, a small Blood package for the apps and tools you make. With it, an app can ask GitHub whether there is a newer release and show people a link to its page. It asks once a day at most, sends nothing about the person, and never downloads or installs anything. [docs/updates.md](docs/updates.md) shows how to add it to an app with a window and to a command-line tool.
+- This repository now also holds `updates`, a small Blood package for the apps and tools you make. With it, an app can ask GitHub whether there is a newer release and show people a link to its page. It asks once a day at most, sends nothing about the person, and never downloads or installs anything. [docs/updates.md](https://github.com/HarjjotSinghh/bloodseal/blob/246ddc0c4a2ac1132cabb9704f3c12cae5d8a576/docs/updates.md) shows how to add it to an app with a window and to a command-line tool.
 
 ## 0.18.0
 
