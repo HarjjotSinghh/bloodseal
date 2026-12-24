@@ -1,6 +1,8 @@
 namespace bloodseal
 
-priv fn problem_from(body: str) -> str { crash_problem("Lamp", "/r.ips", "{\"bundleID\":\"a.b\"}\n$body").text() }
+priv fn lamp() -> Config { Config { name: "Lamp", id: "a.b", version: "1", build: "1" } }
+
+priv fn problem_from(body: str) -> str { crash_problem(lamp(), "/r.ips", "{\"bundleID\":\"a.b\"}\n$body").text() }
 
 test "a permission without a text" {
     let said = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["This app has crashed because it attempted to access privacy-sensitive data without a usage description.  The app's Info.plist must contain an NSMicrophoneUsageDescription key with a string value explaining to the user how the app uses this data."]}}"#)
@@ -9,6 +11,21 @@ test "a permission without a text" {
     // One that has no short name goes by its key, which the settings take too.
     let other = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["must contain an NSHomeKitUsageDescription key"]}}"#)
     assert other.contains(": NSHomeKitUsageDescription = \"...\"")
+}
+
+test "an app that was built before the settings had the text" {
+    let c = lamp()
+    c.permissions.push(Permission { key: "NSCameraUsageDescription", reason: "to see" })
+    let said = crash_problem(c, "/r.ips", "{}\n{\"termination\": {\"namespace\": \"TCC\", \"details\": [\"must contain an NSCameraUsageDescription key\"]}}")
+    assert said.fix.contains("without --no-build")
+}
+
+test "code that the signature doesn't cover" {
+    let body = r#"{"termination": {"namespace": "CODESIGNING", "indicator": "Invalid Page"}}"#
+    assert problem_from(body).contains("put \"com.apple.security.cs.allow-jit\" = true under [entitlements]")
+    let c = lamp()
+    c.entitlements.push(Extra { key: "com.apple.security.cs.allow-jit", value: "<true/>" })
+    assert crash_problem(c, "/r.ips", "{}\n$body").fix.starts_with("build it again")
 }
 
 test "a library that could not be loaded" {
@@ -28,5 +45,5 @@ test "a report that says little" {
     for body in ["", "no JSON", "[]", "{}", r#"{"termination": 3, "asi": [1]}"#, r#"{"termination": {"namespace": "TCC"}, "asi": {"a": 1, "b": [2]}}"#] {
         assert problem_from(body).ends_with("  fix: the whole report is /r.ips")
     }
-    assert crash_problem("Lamp", "/r.ips", "").message == "Lamp crashed"
+    assert crash_problem(lamp(), "/r.ips", "").message == "Lamp crashed"
 }
