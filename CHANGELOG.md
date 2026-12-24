@@ -6,7 +6,7 @@
 - `bloodseal init` and `bloodseal github` tell you when git doesn't ignore `dist` yet. `init` names only the lines it wrote as the ones to check.
 - `--no-build` prints a note when your code changed after the build it uses.
 - A build names an app in `dist` that was left there under an earlier name.
-- `bloodseal run` stops the app when only bloodseal is asked to end, as another program or `kill` does it. Before, only Ctrl-C and a closed terminal did.
+- `bloodseal run` stops the app when only bloodseal is asked to end, as another program or `kill` does it. Before, only Ctrl-C and a closed terminal did. Ctrl-C no longer leaves a small folder behind in the temporary files.
 - `bloodseal help`, `bloodseal help build` and `bloodseal -v` work, and `bloodseal` alone lists the commands. `--release` gets the answer that every build is already optimized.
 - Mistakes come with a way out: a misspelled setting with the one you may have meant, a missing closing quote, a missing version, a `--binary` that doesn't exist, a subfolder of the app, and `init --tool` when there are already settings for an app.
 - Accented letters become plain ones in ids and file names: `Süper Äpp` gives `super-app`, where it was `s-per-pp`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
