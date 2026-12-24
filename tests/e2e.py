@@ -202,9 +202,14 @@ icon = "pictures/note.png"
 default = true
 [[documents]]
 name = "Tiny list"
-extensions = ["json"]
+extensions = ["-tiny", "json", "pdf"]
 own_type = "com.test.tiny.list"
 icon = "pictures/note.png"
+[[documents]]
+name = "Tiny page"
+extensions = ["tinypage"]
+own_type = "com.test.tiny.page"
+based_on = ["public.content", "com.test.tiny.List", "public.jsno"]
 """)
     (folder / "pictures").mkdir()
     picture = folder / "pictures/note.png"
@@ -213,23 +218,28 @@ icon = "pictures/note.png"
     said = run(SEAL, "doctor", folder)
     assert "the icon pictures/note.png is 512 pixels wide" in said, said
     assert 'use types = ["public.json"]' in said and "tinysealednote" not in said, said
+    assert 'use types = ["com.adobe.pdf"]' in said and ".-tiny" not in said, said
+    assert said.count("macOS doesn't know") == 1 and "macOS doesn't know public.jsno, which com.test.tiny.page" in said, said
 
     run(SEAL, "build", "--binary", ready_program(), folder)
     app = folder / "dist/Tiny Tool.app"
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     assert info["CFBundleDocumentTypes"][0]["LSItemContentTypes"] == ["com.test.tiny.sealed-note"]
     assert info["UTExportedTypeDeclarations"][0] == {
-        "UTTypeIdentifier": "com.test.tiny.sealed-note", "UTTypeDescription": "Tiny sealed note", "UTTypeConformsTo": ["public.json"],
+        "UTTypeIdentifier": "com.test.tiny.sealed-note", "UTTypeDescription": "Tiny sealed note", "UTTypeConformsTo": ["public.json", "public.data"],
         "UTTypeIconFile": "document-1.icns", "UTTypeTagSpecification": {"public.filename-extension": ["tinysealednote"]}}
     assert {p.name for p in (app / "Contents/Resources").glob("*.icns")} == {"AppIcon.icns", "document-1.icns"}
 
-    note = root / "a.tinysealednote"
+    note, page = root / "a.tinysealednote", root / "a.tinypage"
     note.write_text("{}")
+    page.write_text("")
     register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     ask = "ObjC.import('AppKit'); function run([f]) { return $.NSWorkspace.sharedWorkspace.typeOfFileError(f, null).js }"
     run(register, "-f", app)
     try:
         assert run("/usr/bin/osascript", "-l", "JavaScript", "-e", ask, note).strip() == "com.test.tiny.sealed-note"
+        # macOS drops a type that is only public.content.
+        assert run("/usr/bin/osascript", "-l", "JavaScript", "-e", ask, page).strip() == "com.test.tiny.page"
     finally:
         run(register, "-u", app)
 
