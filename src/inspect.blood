@@ -39,7 +39,7 @@ priv struct Subject {
     /// An `.app`, or a program for the terminal.
     path: str,
     is_app: bool,
-    /// The folder it was unpacked to or the disk it is on, or "" when it is the named file itself.
+    /// The folder it was unpacked to or that its disk is in, or "" when it is the named file itself.
     within: str,
     /// Whether the .dmg around it carries Apple's ticket.
     ticket: bool,
@@ -242,7 +242,9 @@ priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.
     let name = std.path.file_name(found.path) ?? found.path
     let signature = signature_of(found.path, found.path)?
     good(mut all, if signature.id.is_empty() { "$name, a program for the terminal" } else { "$name, a program for the terminal, ${signature.id}" })
-    look_at_program(mut all, tool_demands(found.path)?, found.path, "", "link it into the program: a tool is a single file, so it can't bring libraries along")?
+    // In an archive or on a disk, libraries can come along with it.
+    let asks = if found.within.is_empty() { tool_demands(found.path)? } else { demands_from(found.within, folder_of(found.path), found.path)? }
+    look_at_program(mut all, asks, found.path, "", if found.within.is_empty() { "link it into the program: a tool is a single file, so it can't bring libraries along" } else { "link it into the program" })?
     all.push(told_signature(signature, "tool"))
     if first_open(signature, found.ticket, name) is .Some(finding) { all.push(finding) }
     if found.within.is_empty() { return }

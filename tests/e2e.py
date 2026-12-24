@@ -4192,6 +4192,18 @@ def inspects_downloads(root):
     run("/usr/bin/codesign", "--remove-signature", pack / "count")
     assert "problem  the tool is not signed" in look(pack / "count", code=1)
 
+    # A library that comes along with its program.
+    kit = root / "kit"
+    (kit / "bin").mkdir(parents=True)
+    (kit / "lib").mkdir()
+    run("/usr/bin/clang", old, "-dynamiclib", root / "lib.c", "-install_name", "@rpath/libf.dylib", "-o", kit / "lib/libf.dylib")
+    run("/usr/bin/clang", old, root / "main.c", kit / "lib/libf.dylib", "-Wl,-rpath,@executable_path/../lib", "-o", kit / "bin/zoom")
+    run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
+    assert "ok       every library it needs comes along" in look(root / "kit.tgz")
+    (kit / "lib/libf.dylib").unlink()
+    run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
+    assert "problem  it needs @rpath/libf.dylib, which other Macs won't have" in look(root / "kit.tgz", code=1)
+
     # Rosetta runs a program for Intel without a signature.
     run("/usr/bin/clang", old, "-arch", "x86_64", root / "mark.c", "-o", root / "intel")
     assert "note     the tool is not signed" in look(root / "intel")
