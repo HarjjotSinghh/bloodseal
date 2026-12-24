@@ -171,6 +171,8 @@ microphone = "O Lamp espera uma palma para acender a luz."
 - `name` is what Finder, the Dock and the menu bar show. The file itself is still called `Lamp.app`.
 - Permissions have the same names as in `[permissions]`. Only what the app has in its own language can be translated.
 - What you leave out stays in the app's own language. People who speak none of the languages get that one too.
+- A folder such as `de.lproj` among your `resources` stays. It can't hold an `InfoPlist.strings` for a language that has a table here, or for the app's own: that file is made from the settings.
+- In a `.dmg`, "How to open.txt" is in English and calls the app by its own name.
 - The app's own language is English. If yours is another one, say so with `CFBundleDevelopmentRegion = "de"` under `[info]`.
 - macOS now counts the app as one that speaks these languages, so its own parts of your windows, such as the box for opening a file, use them too. The texts in your code stay as they are.
 
@@ -213,7 +215,7 @@ CFBundleLocalizations = ["en", "de"]
 LAMP_MODE = "app"
 ```
 
-A key here also replaces two that bloodseal writes on its own: `CFBundleDevelopmentRegion` (`en`) and `NSHighResolutionCapable` (`true`). The `BloodsealMadeFrom` key in a finished app is a fingerprint of its settings, icon and resources. `dmg --no-build` and `doctor` use it to notice changes.
+A key here also replaces three that bloodseal writes on its own: `CFBundleDevelopmentRegion` (`en`), `NSHighResolutionCapable` (`true`), and `LSHasLocalizedDisplayName` (`true` when `[translations]` has a name). The `BloodsealMadeFrom` key in a finished app is a fingerprint of its settings, icon and resources. `dmg --no-build` and `doctor` use it to notice changes.
 
 ## Entitlements
 
