@@ -77,6 +77,8 @@ if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
         # On a busy Mac an app can take many seconds to start.
         if [ -z "$found" ]; then if [ $tries -lt 20 ]; then /bin/sleep 0.02; else /bin/sleep 0.5; fi; fi
     done
+    # The app leads its own process group. A copy of itself that it left behind says nothing about its ending.
+    if [ -n "$found" ]; then case "$(/bin/ps -o pgid= -p "$found")" in ""|"$found"|*" $found") ;; *) found="" ;; esac; fi
     printf '%s' "$found" >"$notes/number"
 ) & finder=$!
 code=0
