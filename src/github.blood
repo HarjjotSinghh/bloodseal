@@ -14,6 +14,8 @@ pub struct Release {
     history: bool = false,
     /// What people type to run it, when it is a command-line tool, or "".
     tool: str = "",
+    /// The repository of the Homebrew tap that gets the cask or formula, or "".
+    tap: str = "",
 }
 
 /// `'` around it, the way YAML wants it. The caller has refused line breaks and GitHub's own `$${{`.
@@ -51,14 +53,36 @@ pub fn release_workflow(r: Release) -> str {
     out.push("          CHANGES: $${{ steps.seal.outputs.changes }}\n")
     if r.cask { out.push("          $brew: $${{ steps.seal.outputs.${in_lowercase(brew)} }}\n") }
     // GitHub puts these above the notes it writes itself.
-    if !r.tool.is_empty() {
+    if r.tool.is_empty() {
+        out.push("          NOTES: |\n            This app needs an Apple silicon Mac with macOS ${r.min_macos} or later. Open the `.dmg` and drag the app to Applications.\n\n")
+        out.push("            Apple has not checked this app, so macOS blocks the first open. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.\n")
+    } else {
         out.push("          NOTES: |\n            `${r.tool}` needs an Apple silicon Mac with macOS ${r.min_macos} or later. Unpack the `.tar.gz`, and move `${r.tool}` to a folder your terminal looks in, such as `/usr/local/bin`.\n\n")
         out.push("            Apple has not checked it. If macOS blocks it after a download in a browser, run `xattr -d com.apple.quarantine ${r.tool}` once.\n")
-        return out
     }
-    out.push("          NOTES: |\n            This app needs an Apple silicon Mac with macOS ${r.min_macos} or later. Open the `.dmg` and drag the app to Applications.\n\n")
-    out.push("            Apple has not checked this app, so macOS blocks the first open. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.\n")
+    if !r.tap.is_empty() {
+        // Last, because the file names a download that is only there once the release is.
+        out.push("      - uses: HarjjotSinghh/bloodseal/tap@v$VERSION\n        with:\n          tap: ${r.tap}\n")
+        out.push("          file: $${{ steps.seal.outputs.${in_lowercase(brew)} }}\n          key: $${{ secrets.HOMEBREW_TAP_KEY }}\n")
+    }
     out
+}
+
+/// The repository of a tap that people call `you/tap` or `you/homebrew-tap`, the way Homebrew has it.
+pub fn tap_repository(said: str) -> str fails { Problem } {
+    let parts: Vec<str> = [part.clone() for part in said.split("/")]
+    let name = if parts.len() == 2 { std.text.strip_prefix(parts[1], "homebrew-") ?? parts[1].clone() } else { "" }
+    let fine = !name.is_empty() && !parts[0].is_empty() && !parts[0].starts_with("-") && only_has(parts[0], "-") && only_has(name, "-_.")
+    if !fine { fail Problem { message: "a tap can't be called $said", fix: "name its GitHub repository, such as --tap you/homebrew-tap" } }
+    "${parts[0]}/homebrew-$name"
+}
+
+/// Whether `text` has nothing but plain letters, digits and `marks` in it.
+priv fn only_has(text: str, marks: str) -> bool {
+    let left = text.clone()
+    for i in 0..marks.len() { left = left.replace(marks[i..i + 1], "") }
+    for i in 0..left.len() { if !is_letter_or_digit(std.text.byte(left, i)) { return false } }
+    true
 }
 
 /// The top folder of the git repository that `folder` is in.
@@ -72,8 +96,9 @@ pub fn repository(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
     fail Problem { message: "$folder is not in a git repository", fix: "run git init in your project's top folder first" }
 }
 
-/// Writes the workflow and answers where. Never replaces one that is there.
-pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Writes the workflow and answers where. Never replaces one that is there. `tap` is the repository
+/// that each release puts its cask or formula into, or "".
+pub fn write_workflow(p: Project, c: Config, tap: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let top = repository(p.folder)?
     let folder = if p.folder == top { "." } else { p.folder.strip_prefix(top) ?? "" }
     if folder.starts_with("/") { folder = folder.strip_prefix("/") ?? "" }
@@ -91,6 +116,7 @@ pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.
         min_macos: c.min_macos.clone(),
         history: c.counts_commits,
         tool: if c.tool { tool_name(c) } else { "" },
+        tap: tap.clone(),
     })
     std.sys.Fs.make_dir_all("$top/.github/workflows") catch { e => fail io_problem("could not make the folder for the workflow", e) }
     write_shared(path, text, "could not write the workflow")?

@@ -70,3 +70,20 @@ test "a release workflow for a tool" {
     let bare = release_workflow(Release { cask: false, ..whole.clone() })
     assert !bare.contains("FORMULA")
 }
+
+test "a release workflow that updates a tap" {
+    let app = Release { folder: ".", blood: "", certificate: false, cask: true, min_macos: "15.0", tap: "a/homebrew-tap" }
+    let last = "      - uses: HarjjotSinghh/bloodseal/tap@v$VERSION\n        with:\n          tap: a/homebrew-tap\n          file: $${{ steps.seal.outputs.cask }}\n          key: $${{ secrets.HOMEBREW_TAP_KEY }}\n"
+    assert release_workflow(app).ends_with("choose Open Anyway.\n$last")
+    assert release_workflow(Release { tool: "tally", ..app.clone() }).contains("          file: $${{ steps.seal.outputs.formula }}\n")
+    assert !release_workflow(Release { tap: "", ..app.clone() }).contains("bloodseal/tap")
+}
+
+test "names of taps" {
+    assert tap_repository("you/tap")? == "you/homebrew-tap" && tap_repository("you/homebrew-tap")? == "you/homebrew-tap"
+    assert tap_repository("Some-One/homebrew-a_b.c")? == "Some-One/homebrew-a_b.c"
+    for wrong in ["you", "/tap", "you/", "you/homebrew-", "-you/tap", "you/tap/x", "y ou/tap", "yöu/tap", "https://github.com/you/tap", "you/$${{ x }}"] {
+        let refused = try tap_repository(wrong)
+        assert refused is .Err(_)
+    }
+}

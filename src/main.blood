@@ -72,6 +72,7 @@ pub enum Cli {
     },
     @cli.Command(help: "Write a GitHub workflow that makes a release with the .dmg or .tar.gz from each tag")
     Github {
+        @cli.Command(last_wins: true, default: "", value_name: "REPOSITORY", help: "Also update this Homebrew tap, such as you/homebrew-tap") tap: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
     @cli.Command(help: "Print what CHANGELOG.md says about this version")
@@ -281,16 +282,20 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.s
             say("Next: publish the .dmg, then put this file in the Casks folder of your homebrew-tap repository.")
             0
         }
-        .Github { folder } => {
+        .Github { tap, folder } => {
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
-            say("Wrote ${write_workflow(p, c)?}")
+            let repository = if tap.is_empty() { "" } else { tap_repository(tap)? }
+            // Whoever names a tap wants something in it, so this is more than a note here.
+            if !tap.is_empty() && cask_fault(c) is .Some(fault) { fail fault }
+            say("Wrote ${write_workflow(p, c, repository)?}")
             // Only a cask uses the homepage, so whoever sets it wants one.
             if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) {
                 say("note: it makes no Homebrew ${if c.tool { "formula" } else { "cask" }}, because ${fault.message}")
                 say("  fix: ${fault.fix}. Then delete that file and run bloodseal github again")
             }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
+            if !tap.is_empty() { say("It updates $repository with a key from the secret HOMEBREW_TAP_KEY. To make one: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/homebrew.md#a-key-for-the-tap") }
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
             0
         }
