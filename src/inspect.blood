@@ -156,9 +156,13 @@ priv fn unpack(path: str, name: str, is_zip: bool, to: str) -> str needs { std.s
         if leads_out("", entry) { fail Problem { message: "$name would put a file outside the folder it is unpacked in: $entry", fix: "don't open it; pack it again from inside the folder" } }
     }
     std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make a folder to unpack in", e) }
+    let needed = unpacked_size(ask("/usr/bin/tar", ["-tvf", path.clone(), "--numeric-owner"], "")?.out)
+    let room = room_in(must("looking for room to unpack in", "/bin/df", ["-Pk", to.clone()], "")?)
+    if needed > room { fail Problem { message: "$name unpacks to ${told_size(needed)}, and this Mac has room for ${told_size(room)}", fix: "make room, if you expected it to be that big" } }
     // The way Finder unpacks a .zip. Neither of the two writes through a link in the archive.
     let done = if is_zip { ask("/usr/bin/ditto", ["-x", "-k", path.clone(), to.clone()], "")? } else { ask("/usr/bin/tar", ["-xzf", path.clone(), "-C", to.clone()], "")? }
     if done.err.contains("No password was provided") { fail Problem { message: "$name has a password", fix: "unpack it yourself, then run bloodseal inspect on what is in it" } }
+    if done.err.contains("No space left") { fail Problem { message: "this Mac has no room to unpack $name", fix: "make room and try again" } }
     // ditto calls a .zip without its end a success.
     if !done.ok || done.err.contains("Couldn't read") { fail damaged(name) }
     refuse_odd_names(to, name)?
@@ -172,6 +176,26 @@ priv fn unpack(path: str, name: str, is_zip: bool, to: str) -> str needs { std.s
         if !"$real/".starts_with("$to/") { fail far }
     }
     to.clone()
+}
+
+/// The bytes that the files in `listed` take, which is what `tar -tv` says: mode, links, owner, group
+/// and size before anything else. A small archive can hold terabytes of zeros.
+pub fn unpacked_size(listed: str) -> u64 {
+    let all: u64 = 0
+    for line in listed.split("\n") {
+        let words = [word.clone() for word in line.split(" ") if !word.is_empty()]
+        // More than any disk has, so there is no need to go on until the number overflows.
+        if all > 1_000_000_000_000_000_000 { return all }
+        if words.len() > 4 { all = all + (std.text.parse_u64(words[4]) ?? 0) }
+    }
+    all
+}
+
+/// The free bytes that `df -Pk` tells of one disk.
+pub fn room_in(df: str) -> u64 {
+    let lines = df.trim().split("\n")
+    let words = [word.clone() for word in lines[lines.len() - 1].split(" ") if !word.is_empty()]
+    if words.len() < 4 { 0 } else { (std.text.parse_u64(words[3]) ?? 0) * 1024 }
 }
 
 /// Stops at a name with a line break in the folder `within`. Everything here reads lists of files line

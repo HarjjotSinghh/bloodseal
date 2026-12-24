@@ -4269,6 +4269,12 @@ def inspects_downloads(root):
         with tarfile.open(root / f"bad{number}.tar.gz", "w:gz") as bad:
             bad.addfile(member)
         refused(root / f"bad{number}.tar.gz", "out of it, to " if target else "outside the folder")
+    # A few bytes that would fill any disk.
+    with open(root / "zeros", "w") as zeros:
+        zeros.truncate(10 ** 15)
+    run("/usr/bin/tar", "-czf", root / "huge.tar.gz", "-C", root, "zeros")
+    (root / "zeros").unlink()
+    refused(root / "huge.tar.gz", "unpacks to 1000000.0 GB", "has room for")
     # Half of this name is the path of an app on this Mac, which must not be judged in its place.
     trick = root / "trick"
     shutil.copytree(next(dist.glob("*.app")), trick / "x\n/Applications/Safari.app")

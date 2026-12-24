@@ -8,6 +8,14 @@ test "paths that lead out of an archive" {
     assert !leads_out("Lamp.app/x", "Versions/A") && leads_out("x", "..") && leads_out("x", "/Applications")
 }
 
+test "the room an archive needs" {
+    assert unpacked_size("-rw-r--r--  0 501    0     3000 Dec 24 21:58 a 7 b\ndrwxr-xr-x  0 501    0        0 Dec 24 21:58 d/\n-rw-r--r--  0 0 0 12 Dec 24  2025 c\n") == 3012
+    assert unpacked_size("") == 0
+    let most = "-rw-r--r--  0 0 0 9223372036854775807 Dec 24  2025 c\n"
+    assert unpacked_size("$most$most$most") == 9_223_372_036_854_775_807
+    assert room_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000 400 600 40% /System/Volumes/Data\n") == 614_400
+}
+
 test "the app to look at" {
     assert outermost(["/d/a/Deep.app", "/d/Zoo.app", "/d/Lamp.app"]) == "/d/Lamp.app"
     assert outermost(["/d/only"]) == "/d/only"
