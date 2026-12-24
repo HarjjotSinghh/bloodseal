@@ -466,11 +466,13 @@ def packages(root):
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
 echo "$PWD: $*" >>"{root}/asked"
+echo "$1 ${{BLOOD_TOOLCHAIN:-own}} ${{BLOOD_TOOLCHAIN_AUTO:-auto}}" >>"{root}/releases"
 case "$1 $2" in
     "pkg fetch") [ ! -e "{root}/offline" ] || {{ echo "pkg: no network" >&2; exit 1; }}; touch "{root}/fetched" ;;
     build*) [ -e "{root}/fetched" ] || {{ echo "error: run blood pkg fetch" >&2; exit 1; }}
         while [ "$1" != -o ]; do shift; done; cp "{ready_program()}" "$2" ;;
     --version*) echo "blood 0.0.22" ;;
+    help*) [ -e "{root}/installed" ] ;;
 esac
 """)
     fake.chmod(0o755)
@@ -480,13 +482,6 @@ esac
     (root / "offline").touch()
     said = run(SEAL, "build", folder, code=1, env=env)
     assert "blood pkg fetch could not get its packages: pkg: no network" in said and "try again if the download failed" in said, said
-    # Without a toolchain line, nothing makes Blood run as the release the packages are for.
-    package = folder / "package.blood"
-    pinned = package.read_text()
-    package.write_text(pinned.replace('    toolchain: "0.0.22"\n', ""))
-    said = run(SEAL, "build", folder, code=1, env=env)
-    assert "its packages are for Blood 0.0.20 and this is Blood 0.0.22" in said and '"0.0.20" to package.blood' in said, said
-    package.write_text(pinned)
     (root / "offline").unlink()
     assert "Built " in run(SEAL, "build", folder, env=env)
     # Packages that are here already are enough, network or not.
@@ -495,9 +490,34 @@ esac
     assert "Built " in said and "no network" not in said, said
     assert all(line.startswith(f"{folder}: ") for line in (root / "asked").read_text().splitlines() if "pkg" in line or ": build" in line)
 
-    # doctor and github read the lock too.
+    # Without a toolchain line, Blood is told to run as the release the packages are for.
+    asked = root / "releases"
+    assert "0.0.20" not in asked.read_text()
+    package = folder / "package.blood"
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
-    said = run(SEAL, "doctor", folder, env=env, code=1)
+    settings = folder / "bloodseal.toml"
+    before = settings.read_text()
+    settings.write_text(f'before_build = ["{fake}", "script"]\n' + before)
+    (root / "offline").unlink()
+    asked.unlink()
+    assert "with Blood 0.0.20, which its packages are for" in run(SEAL, "build", folder, env=env)
+    assert {"script 0.0.20 auto", "pkg 0.0.20 auto", "build 0.0.20 auto"} == {line for line in asked.read_text().splitlines() if "--version" not in line}
+    settings.write_text(before)
+    # Unless you said which one to run.
+    asked.unlink()
+    (root / "fetched").unlink()
+    (root / "offline").touch()
+    said = run(SEAL, "build", folder, code=1, env={**env, "BLOOD_TOOLCHAIN": "local"})
+    assert "its packages are for Blood 0.0.20 and this is Blood 0.0.22" in said and "unset BLOOD_TOOLCHAIN" in said, said
+    assert "0.0.20" not in asked.read_text()
+
+    # doctor and github read the lock too, and doctor downloads nothing.
+    asked.unlink()
+    assert "the app's packages are for Blood 0.0.20, which is not here yet" in run(SEAL, "doctor", folder, env=env)
+    assert "help 0.0.20 0" in asked.read_text()
+    (root / "installed").touch()
+    assert "ok       Blood 0.0.20, the version the app's packages are for" in run(SEAL, "doctor", folder, env=env)
+    said = run(SEAL, "doctor", folder, env={**env, "BLOOD_TOOLCHAIN": "local"}, code=1)
     assert "the app's packages are for Blood 0.0.20 and this is Blood 0.0.22" in said, said
     run("/usr/bin/git", "init", "-q", folder)
     run(SEAL, "github", folder, env=env)
@@ -627,6 +647,7 @@ def build_settings(root):
     folder = project(root, 'build_flags = ["--opt=z", "--lto=full"]\n')
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
 echo "$@ cpu=$BLOOD_CPU for=$MACOSX_DEPLOYMENT_TARGET" > "{root}/asked"
 while [ "$1" != "-o" ]; do shift; done
 /bin/cp "{ready_program()}" "$2"
@@ -1133,6 +1154,7 @@ def last_build_survives(root):
     before = (dist / "Tiny Tool.app").stat().st_ino
     fake = root / "blood"
     fake.write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
 while [ "$1" != "-o" ]; do shift; done
 /bin/cp "{ready_program()}" "$2"
 /bin/chmod +a "everyone deny add_subdirectory,delete_child" "{dist}"
@@ -1231,6 +1253,14 @@ def first_run(root):
         (folder / "bloodseal.toml").unlink()
     run(SEAL, "init", "--name", "ランプ", folder)
     assert 'id = "com.example.app"' in (folder / "bloodseal.toml").read_text()
+    # A clone from GitHub gives an id that is already the author's.
+    run("/usr/bin/git", "init", "-q", folder)
+    for remote, expected in (("https://github.com/Ann-Lee/lamp.git", "io.github.ann-lee.tiny"), ("https://example.org/ann/lamp.git", "com.example.tiny")):
+        run("/usr/bin/git", "-C", folder, "remote", "add", "origin", remote)
+        (folder / "bloodseal.toml").unlink()
+        run(SEAL, "init", folder)
+        assert f'id = "{expected}"' in (folder / "bloodseal.toml").read_text()
+        run("/usr/bin/git", "-C", folder, "remote", "remove", "origin")
     (folder / "bloodseal.toml").write_text(first)
     assert "placeholder" in run(SEAL, "doctor", folder, code=1)
     assert "no package.blood" in run(SEAL, "build", root, code=1)

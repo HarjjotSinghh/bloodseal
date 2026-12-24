@@ -28,6 +28,7 @@ pub struct Start {
 pub fn first_config(s: Start) -> str {
     let out = "# How bloodseal turns this program into a Mac app.\n# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md\n\n"
     out.push("name = ${toml.format_toml_string(s.name)}\n")
+    if s.id.starts_with("io.github.") { out.push("# From your GitHub name. With a domain of your own, use that backwards. Don't change it once people have the app.\n") }
     if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share the app: your domain backwards, then the app's name.\n") }
     out.push("id = ${toml.format_toml_string(s.id)}\n")
     if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
@@ -94,8 +95,9 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str need
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
     let picture = if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
+    let owned = if id.is_empty() { github_id(p.folder)? } else { "" }
     let start = Start {
-        id: if id.is_empty() { "$PLACEHOLDER_ID${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
+        id: if id.is_empty() { "${if owned.is_empty() { PLACEHOLDER_ID } else { owned }}${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,
         icon: picture,
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },

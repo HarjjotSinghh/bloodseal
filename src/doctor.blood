@@ -20,16 +20,6 @@ pub fn Finding.line(f: Finding) -> str {
     if f.fix.is_empty() { "$mark  ${f.text}" } else { "$mark  ${f.text}\n         fix: ${f.fix}" }
 }
 
-/// The version in `blood --version`'s answer: `blood 0.0.21 (#6a1e4800, ...)`.
-pub fn version_in(said: str) -> str {
-    let i: u64 = 0
-    for word in said.trim().split(" ") {
-        if i == 1 { return word.clone() }
-        i = i + 1
-    }
-    ""
-}
-
 /// Why Apple's developer tools can't be used, or `.None` when they can. Without them, several
 /// programs in /usr/bin are stand-ins that only offer to install them.
 pub fn tools_fault() -> Option<Problem> needs { std.sys.Process } fails { Problem } {
@@ -62,28 +52,26 @@ priv fn look_at_compiler(mut all: Vec<Finding>, p: Project) needs { std.sys.Env,
         bad(mut all, fault.message, fault.fix)
         return
     } }
-    // Asked outside the app, where Blood says its own version. In the app's folder it runs as the
-    // release that package.blood names, and since 0.0.20 `--version` doesn't say so.
-    let ran = ask(blood, ["--version"], "/") catch { e => {
-        let fault = no_compiler(e)
-        bad(mut all, fault.message, fault.fix)
+    let have = own_version(blood) catch { e => { bad(mut all, e.message, e.fix); return } }
+    let pinned = pinned_version(p)?
+    let want = if pinned.is_empty() { locked_version(p)? } else { pinned.clone() }
+    if have.is_empty() { bad(mut all, "$blood did not say which version it is", "check that BLOOD names the Blood compiler"); return }
+    if want.is_empty() { note(mut all, "Blood $have, but the app doesn't say which version it needs", "add toolchain: \"$have\" to ${pin_place(p)?}; Blood changes between releases"); return }
+    let fits = if pinned.is_empty() { "Blood $want, the version the app's packages are for" } else { "Blood $want, the version the app asks for" }
+    if want == have { good(mut all, fits); return }
+    let needs_it = if pinned.is_empty() { "the app's packages are for Blood $want" } else { "the app needs Blood $want" }
+    if !(std.sys.Env.var("BLOOD_TOOLCHAIN") ?? "").is_empty() {
+        bad(mut all, "$needs_it and this is Blood $have", if pinned.is_empty() { "unset BLOOD_TOOLCHAIN, or run blood pkg update and test the app" } else { "unset BLOOD_TOOLCHAIN, or change toolchain after testing with $have" })
         return
-    } }
-    let have = version_in(ran.out)
-    let want = pinned_version(p)?
-    let locked = locked_version(p)?
-    if !ran.ok || have.is_empty() { bad(mut all, "$blood did not say which version it is", "check that BLOOD names the Blood compiler") }
-    else if want.is_empty() && !locked.is_empty() && locked != have { bad(mut all, "the app's packages are for Blood $locked and this is Blood $have", "add toolchain: \"$locked\" to ${pin_place(p)?}, or run blood pkg update and test the app") }
-    else if want.is_empty() { note(mut all, "Blood $have, but the app doesn't say which version it needs", "add toolchain: \"$have\" to ${pin_place(p)?}; Blood changes between releases") }
-    else if want != have && (std.sys.Env.var("BLOOD_TOOLCHAIN") ?? "").is_empty() {
-        // Doctor only looks, so Blood may not download the release now.
-        let switched = ask("/usr/bin/env", ["BLOOD_TOOLCHAIN_AUTO=0", blood.clone(), "help"], p.folder)?
-        if switched.ok { good(mut all, "Blood $want, the version the app asks for") }
-        else if (std.sys.Env.var("BLOOD_TOOLCHAIN_AUTO") ?? "") == "0" { bad(mut all, "the app needs Blood $want, which is not installed", "run blood toolchain install $want") }
-        else { note(mut all, "the app needs Blood $want, which is not here yet", "nothing to do: Blood gets it at the next build") }
     }
-    else if want != have { bad(mut all, "the app needs Blood $want and this is Blood $have", "unset BLOOD_TOOLCHAIN, or change toolchain after testing with $have") }
-    else { good(mut all, "Blood $have, the version the app asks for") }
+    // Doctor only looks, so Blood may not download the release now.
+    let args: Vec<str> = ["BLOOD_TOOLCHAIN_AUTO=0"]
+    for s in release_settings(p, have)? { args.push(s.clone()) }
+    args.push(blood)
+    args.push("help")
+    if ask("/usr/bin/env", args, p.folder)?.ok { good(mut all, fits) }
+    else if (std.sys.Env.var("BLOOD_TOOLCHAIN_AUTO") ?? "") == "0" { bad(mut all, "$needs_it, which is not installed", "run blood toolchain install $want") }
+    else { note(mut all, "$needs_it, which is not here yet", "nothing to do: Blood gets it at the next build") }
 }
 
 priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs } {

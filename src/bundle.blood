@@ -262,25 +262,26 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     let entry = if c.entry.is_empty() { p.manifest.entry.clone() } else { c.entry.clone() }
     if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
     let blood = compiler_path()?
-    say("Building ${entry} with Blood")
+    let have = own_version(blood)?
+    let release = release_settings(p, have)?
+    say(if release.is_empty() { "Building ${entry} with Blood" } else { "Building ${entry} with Blood ${locked_version(p)?}, which its packages are for" })
     // `blood build` doesn't get missing packages, so an app just cloned would never build. This is
     // quick when they are here. A failure only counts when the build can't do without them.
     let missing = ""
     if is_there("${p.top}/package.lock")? {
-        let got = ask(blood, ["pkg", "fetch"], p.folder) catch { e => fail no_compiler(e) }
+        let fetch: Vec<str> = release.clone()
+        for w in [blood.clone(), "pkg", "fetch"] { fetch.push(w.clone()) }
+        let got = ask("/usr/bin/env", fetch, p.folder)?
         if !got.ok { missing = got.err.trim() }
     }
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
-    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
+    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}"]
+    for s in release { args.push(s.clone()) }
+    for w in [blood, "build", entry, "--release", "-o", to.clone()] { args.push(w.clone()) }
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
-        let _ = ask(blood, ["--version"], "/") catch { e => fail no_compiler(e) }
-        // Nothing else tells Blood which release the packages go with.
         let locked = locked_version(p)?
-        if !locked.is_empty() && pinned_version(p)?.is_empty() {
-            let have = version_in(ask(blood, ["--version"], "/")?.out)
-            if have != locked { fail Problem { message: "the app did not build: its packages are for Blood $locked and this is Blood $have", fix: "add toolchain: \"$locked\" to ${pin_place(p)?}, or run blood pkg update" } }
-        }
+        if release.is_empty() && !locked.is_empty() && locked != have && pinned_version(p)?.is_empty() { fail Problem { message: "the app did not build: its packages are for Blood $locked and this is Blood $have", fix: "unset BLOOD_TOOLCHAIN, or run blood pkg update" } }
         if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
         fail Problem { message: "the app did not build", fix: if c.before_build.is_empty() { "fix the errors above; blood check shows them too. When a script has to run first, name it in $CONFIG_FILE: before_build = [\"./setup.sh\"]" } else { "fix the errors above; blood check shows them too" } }
     }
@@ -302,7 +303,10 @@ priv fn prepare(p: Project, c: Config) needs { std.sys.Env, std.sys.Fs, std.sys.
     if own_script(p, c) is .Some(script) { if !is_there(script)? { fail no_script(script) } }
     let words = join(c.before_build, " ")
     say("Running $words")
-    let args: Vec<str> = ["BLOOD=${compiler_path()?}", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}"]
+    let blood = compiler_path()?
+    let args: Vec<str> = ["BLOOD=$blood", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}"]
+    // The script gets the same release as the build.
+    for s in release_settings(p, own_version(blood)?)? { args.push(s.clone()) }
     for w in c.before_build { args.push(w.clone()) }
     if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "$words, which before_build runs, did not work", fix: "see what it said above; it runs in ${p.folder}" } }
 }

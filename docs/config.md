@@ -20,7 +20,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
-| `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. |
+| `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. `bloodseal init` uses `io.github.you.lamp` when the app was cloned from your GitHub account. |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
 | `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. |

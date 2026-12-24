@@ -67,6 +67,11 @@ test "first settings" {
     assert parse_config(square, "1.0")?.mac_icon_shape
 }
 
+test "GitHub names" {
+    for remote in ["https://github.com/Ann-Lee/lamp.git\n", "git@github.com:Ann-Lee/lamp.git", "ssh://git@github.com/Ann-Lee/lamp"] { assert github_owner(remote) == "Ann-Lee" }
+    for remote in ["", "https://github.com/", "https://gitlab.com/ann/lamp.git", "https://github.com.example.org/ann/lamp", "/Users/ann/lamp.git"] { assert github_owner(remote) == "" }
+}
+
 test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }
 
 test "the disks still open from a build" {

@@ -75,6 +75,26 @@ priv fn commits(folder: str) -> str needs { std.sys.Process } fails { Problem } 
     count.out.trim()
 }
 
+/// The GitHub user or organization in a remote's address, or "".
+pub fn github_owner(remote: str) -> str {
+    let address = remote.trim()
+    for start in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+        let rest = address.strip_prefix(start) ?? ""
+        if rest.contains("/") { return rest.split("/")[0].clone() }
+    }
+    ""
+}
+
+/// The start of an app id that its author already owns: the address of their GitHub pages,
+/// backwards. "" when `folder` is not in a repository from GitHub.
+pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    // Without Apple's tools, git would only open a window that offers to install them.
+    if tools_fault()? is .Some(_) { return "" }
+    let remote = git(["remote", "get-url", "origin"], folder)?
+    let owner = if remote.ok { slug(github_owner(remote.out)) } else { "" }
+    if owner.is_empty() { "" } else { "io.github.$owner." }
+}
+
 /// Asks git about the repository around `folder`. In a git hook, these variables would point it at
 /// the repository the hook is for.
 priv fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
@@ -105,6 +125,30 @@ pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } 
 pub fn locked_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     let path = "${p.top}/package.lock"
     if is_there(path)? { version_locked_in(read_text(path)?) } else { "" }
+}
+
+/// The version in `blood --version`'s answer: `blood 0.0.21 (#6a1e4800, ...)`.
+pub fn version_in(said: str) -> str {
+    let i: u64 = 0
+    for word in said.trim().split(" ") {
+        if i == 1 { return word.clone() }
+        i = i + 1
+    }
+    ""
+}
+
+/// The version of the compiler `blood` itself. It is asked outside the app: in the app's folder
+/// Blood runs as the release that package.blood names, and since 0.0.20 `--version` doesn't say so.
+pub fn own_version(blood: str) -> str needs { std.sys.Process } fails { Problem } {
+    version_in((ask(blood, ["--version"], "/") catch { e => fail no_compiler(e) }).out)
+}
+
+/// What Blood has to be told to run as the release the app's packages are for. It finds a
+/// `toolchain` line itself, but not the release in package.lock. `have` is its own version.
+pub fn release_settings(p: Project, have: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    if !(std.sys.Env.var("BLOOD_TOOLCHAIN") ?? "").is_empty() || !pinned_version(p)?.is_empty() { return [] }
+    let locked = locked_version(p)?
+    if locked.is_empty() || locked == have { [] } else { ["BLOOD_TOOLCHAIN=$locked"] }
 }
 
 /// Blood's own packages carry the tag of the release they came with, and no other release takes them.
