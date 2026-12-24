@@ -32,6 +32,9 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
+| `homepage` | none | The app's web page. Only `bloodseal cask` uses this and the next two. See [homebrew.md](homebrew.md). |
+| `about` | none | What the app does, in 80 characters or fewer. |
+| `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
 
 Paths are relative to the app's folder and can't leave it, links included. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
 

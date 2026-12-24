@@ -45,6 +45,12 @@ pub struct Config {
     /// The certificate to sign with. Ad hoc when empty.
     sign_with: str = "",
     build_flags: Vec<str> = [],
+    /// The rest is for Homebrew. The app's web page:
+    homepage: str = "",
+    /// What the app does, in a few words.
+    about: str = "",
+    /// The address of the folder people download the `.dmg` from.
+    downloads: str = "",
 }
 
 /// The short names `[permissions]` takes, and the Info.plist key each stands for.
@@ -148,6 +154,9 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "category" { c.category = text_of(e.key, e.value)? }
         else if e.key == "copyright" { c.copyright = text_of(e.key, e.value)? }
         else if e.key == "sign_with" { c.sign_with = text_of(e.key, e.value)? }
+        else if e.key == "homepage" { c.homepage = text_of(e.key, e.value)? }
+        else if e.key == "about" { c.about = text_of(e.key, e.value)? }
+        else if e.key == "downloads" { c.downloads = text_of(e.key, e.value)? }
         else if e.key == "menu_bar_only" { c.menu_bar_only = flag_of(e.key, e.value)? }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }
@@ -196,9 +205,22 @@ priv fn check_config(c: Config) fails { Problem } {
     for scheme in c.url_schemes {
         if !is_scheme(scheme) { fail Problem { message: "$CONFIG_FILE: \"$scheme\" is not a link scheme", fix: "use a letter, then letters, digits, dots, hyphens or plus signs, without ://" } }
     }
+    if !c.homepage.is_empty() && !is_web_address(c.homepage) { fail Problem { message: "$CONFIG_FILE: homepage must be a web address that starts with https://", fix: "homepage = \"https://github.com/you/${program_name(c)}\"" } }
+    if !c.downloads.is_empty() && !is_web_address(c.downloads.replace("{version}", "1")) { fail Problem { message: "$CONFIG_FILE: downloads must be a web address that starts with https://", fix: "give the folder the .dmg is in, such as downloads = \"https://example.com/files\"; {version} stands for the version" } }
+    if letters(c.about) > 80 { fail Problem { message: "$CONFIG_FILE: about is longer than 80 characters", fix: "say what the app does in a few words" } }
     for f in c.build_flags {
         if !is_build_flag(f) { fail Problem { message: "$CONFIG_FILE: \"$f\" can't go in build_flags", fix: "use --opt=..., --lto=..., --pgo=..., --symbols or --frozen, each as one entry" } }
     }
+}
+
+/// How many characters `s` has.
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = std.text.byte(s, i)
+        if b < 128 || b >= 192 { n = n + 1 }
+    }
+    n
 }
 
 /// Whether `s` can start a link, as in `s://`.

@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import os, plistlib, shutil, struct, subprocess, sys, tempfile, traceback, zlib
+import json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -516,6 +516,108 @@ def odd_names(root):
     assert (folder / "dist/Löwe & Söhne $HOME.app/Contents/Info.plist").exists()
 
 
+def running(program):
+    listed = subprocess.run(["/bin/ps", "-axwwo", "pid=,comm="], capture_output=True, text=True, env={**os.environ, "LC_ALL": "en_US.UTF-8"}).stdout
+    listed = unicodedata.normalize("NFD", listed)
+    return [line.split(None, 1)[0] for line in listed.splitlines() if line.split(None, 1)[1:] == [unicodedata.normalize("NFD", str(program))]]
+
+
+def opens_the_app(root):
+    """`bloodseal run` opens the app like Finder does, brings its output back and can stop it."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü")
+    (root / "talks.c").write_text("""#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    printf("parent %d word [%s] mode [%s]\\n", getppid(), n > 1 ? said[1] : "", getenv("TINY_MODE"));
+    fflush(stdout);
+    fprintf(stderr, "a complaint\\n");
+    if (n > 1 && !strcmp(said[1], "deaf")) signal(SIGTERM, SIG_IGN);
+    if (n > 1 && strcmp(said[1], "--on now")) sleep(60);
+    return 3;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "talks.c", "-o", root / "talks")
+    env = {**ENV, "TINY_MODE": "a b"}
+    program = folder / "dist/Tiny $HOME [a+b] ü.app/Contents/MacOS/tiny-home-a-b"
+    assert "does not exist" in run(SEAL, "run", "--no-build", folder, code=1)
+    done = subprocess.run([SEAL, "run", "--binary", root / "talks", folder, "--", "--on now"], capture_output=True, text=True, env=env, timeout=60)
+    assert done.returncode == 0, done
+    # Parent 1 is macOS itself, so the permissions it asks for are the app's own.
+    assert "parent 1 word [--on now] mode [a b]\n" in done.stdout and "a complaint\n" in done.stderr, done
+    assert "word []" in run(SEAL, "run", "--no-build", env=env, cwd=folder)
+
+    def start(word):
+        there = set(running(program))
+        child = subprocess.Popen([SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+        assert f"word [{word}]" in child.stdout.readline()
+        return child, (set(running(program)) - there).pop()
+
+    def stop(child, pid):
+        os.killpg(child.pid, signal.SIGINT)
+        child.wait(10)
+        for _ in range(100):
+            if pid not in running(program):
+                return
+            time.sleep(0.1)
+        raise AssertionError("the app is still running")
+    # Ctrl-C stops the app it started, and no copy opened before or after it.
+    before, this, after = start("wait"), start("wait"), start("wait")
+    stop(*this)
+    assert sorted(running(program)) == sorted([before[1], after[1]])
+    stop(*before)
+    stop(*after)
+    stop(*start("deaf"))
+
+    # Nothing left waiting when macOS can't open it.
+    program.unlink()
+    assert "macOS did not open" in run(SEAL, "run", "--no-build", folder, code=1)
+    assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
+
+
+def homebrew(root):
+    folder = project(root, 'min_macos = "14.0"\n', name=r'Tiny \"Tool\" #{x}')
+    settings = folder / "bloodseal.toml"
+    def add(line):
+        settings.write_text(settings.read_text() + line + "\n")
+    assert "has no homepage" in run(SEAL, "cask", folder, code=1)
+    add('homepage = "https://github.com/someone/tiny"')
+    assert "has no about" in run(SEAL, "cask", folder, code=1)
+    add('about = "Says \\"hi\\" and quits"')
+    assert "run bloodseal dmg first" in run(SEAL, "cask", folder, code=1)
+    run(SEAL, "dmg", "--binary", ready_program(), folder)
+    dmg = next((folder / "dist").glob("*.dmg"))
+    run(SEAL, "cask", folder)
+    cask = folder / "dist/tiny-tool-x.rb"
+    text = cask.read_text()
+    run("/usr/bin/ruby", "-c", cask)
+    (root / "read.rb").write_text("""require "json"
+SEEN = {}
+def cask(token) SEEN["token"] = token; yield end
+def version(v = nil) v ? SEEN["version"] = v : SEEN["version"] end
+%w[sha256 url name desc homepage app caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
+%w[depends_on uninstall zap].each { |k| define_singleton_method(k) { |v| (SEEN[k] ||= {}).merge!(v) } }
+load ARGV[0]
+puts JSON.generate(SEEN)
+""")
+    seen = json.loads(run("/usr/bin/ruby", "-Ku", root / "read.rb", cask))
+    assert seen["url"] == f"https://github.com/someone/tiny/releases/download/v1.2.0/{dmg.name}", seen
+    assert seen["sha256"] == Path(f"{dmg}.sha256").read_text().split()[0]
+    assert seen["name"] == 'Tiny "Tool" #{x}' and seen["app"] == seen["name"] + ".app" and seen["desc"] == 'Says "hi" and quits'
+    assert seen["depends_on"] == {"macos": "sonoma", "arch": "arm64"}, seen
+    assert "Open Anyway" in seen["caveats"]
+
+    # Again is fine; a file bloodseal didn't write is left alone.
+    run(SEAL, "cask", folder)
+    assert cask.read_text() == text and not leftovers(folder / "dist")
+    cask.unlink()
+    cask.write_text("mine")
+    assert "is in the way" in run(SEAL, "cask", folder, code=1)
+    assert cask.read_text() == "mine"
+
+
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
@@ -528,11 +630,11 @@ def github_action(root):
     script = Path(SEAL).parent.parent / "scripts/action.sh"
     app, dmg = folder / "dist/Tiny Tool.app", folder / "dist/tiny-tool-1.2.0-arm64.dmg"
 
-    def works(**more):
+    def works(cask="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
         assert "No problems found" in said
-        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\n", outputs.read_text()
+        assert outputs.read_text() == f"app={app}\ndmg={dmg}\nchecksum={dmg}.sha256\ncask={cask}\n", outputs.read_text()
         assert dmg.exists() and Path(f"{dmg}.sha256").exists()
         return said
 
@@ -542,6 +644,9 @@ def github_action(root):
         assert not list(temp.iterdir()), "it left something behind"
     works()
     assert "adhoc" in signature(app)
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + 'homepage = "https://github.com/a/tiny"\nabout = "Says hi"\n')
+    works(cask=folder / "dist/tiny-tool.rb", CASK="true")
     certificate = subprocess.run(["/usr/bin/base64", "-i", root / "maker/certificate.p12"], capture_output=True, text=True, check=True).stdout
     keychains = run("/usr/bin/security", "list-keychains", "-d", "user", env=env)
     said = works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test")
@@ -557,7 +662,7 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 

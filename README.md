@@ -28,6 +28,7 @@ In the folder with your `package.blood`:
 ```sh
 bloodseal init      # writes bloodseal.toml; check the name and id in it
 bloodseal build     # makes dist/Lamp.app
+bloodseal run       # builds it and opens it, with its output in your terminal
 bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg
 bloodseal doctor    # looks for problems and changes nothing
 ```
@@ -56,6 +57,8 @@ note     not built yet
          fix: run bloodseal build
 ```
 
+`bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`.
+
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program you already compiled, pass `--binary path/to/program`.
 
 ## On GitHub
@@ -64,10 +67,21 @@ This repository is also a GitHub Action, so you can make the `.dmg` for a releas
 
 ```yaml
 - id: seal
-  uses: HarjjotSinghh/bloodseal@v0.3.0
+  uses: HarjjotSinghh/bloodseal@v0.4.0
 ```
 
 [docs/github.md](docs/github.md) has a complete workflow that makes a release from a tag, and shows how to sign there.
+
+## With Homebrew
+
+`bloodseal cask` writes the file that lets people install your app with `brew install --cask you/tap/lamp`. It needs two more settings:
+
+```toml
+homepage = "https://github.com/you/lamp"
+about = "Switches a lamp on and off"
+```
+
+[docs/homebrew.md](docs/homebrew.md) has the steps.
 
 ## Signing
 

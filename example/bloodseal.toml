@@ -5,3 +5,7 @@ name = "Lamp"
 id = "io.github.harjjotsinghh.lamp"
 icon = "icon.png"
 min_macos = "15.0"
+
+# For Homebrew.
+homepage = "https://github.com/HarjjotSinghh/bloodseal"
+about = "Example of an app packaged with bloodseal"
