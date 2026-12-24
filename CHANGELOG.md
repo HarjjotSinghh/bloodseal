@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0
+
+- `bundle_libraries = true` also covers the programs and libraries in your `resources`, such as an `ffmpeg` that your app starts. Their libraries go into the app, and the copies in the app load them from there.
+- Without that setting, every build and `bloodseal doctor` say when a program in the resources needs libraries that other Macs won't have. They also say when one needs a newer macOS than your app promises. Before, you only found out on another Mac.
+- The workflow from `bloodseal github` puts instructions at the top of each release: which Macs the app runs on, and how to open an app that Apple hasn't checked. To get this in a workflow you already have, move the file away and run `bloodseal github` again.
+
 ## 0.15.0
 
 - `bundle_libraries = true` copies frameworks too, such as SDL3's. Before, the build stopped at a program that links to one. Only the version your program uses goes into the app, without the headers. See [docs/config.md](docs/config.md#libraries).

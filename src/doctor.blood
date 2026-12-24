@@ -127,6 +127,9 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     else if is_there("$app/$LIBRARIES")? { good(mut all, "every library it needs is in the app or comes with macOS") }
     else { good(mut all, "it needs only libraries that come with macOS") }
     if minimum_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
+    let resources = resource_faults(app, c)?
+    if resources.libraries is .Some(fault) { note(mut all, fault.message, fault.fix) }
+    if resources.minimum is .Some(fault) { note(mut all, fault.message, fault.fix) }
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
     else if permission_fault(app, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
 }

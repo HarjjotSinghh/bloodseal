@@ -23,17 +23,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.14.0
+        uses: HarjjotSinghh/bloodseal@v0.16.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
-          gh release create "$TAG" --verify-tag --generate-notes "$DMG" "$CHECKSUM"
+          gh release create "$TAG" --verify-tag --notes "$NOTES" --generate-notes "$DMG" "$CHECKSUM"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.seal.outputs.version }}
           DMG: ${{ steps.seal.outputs.dmg }}
           CHECKSUM: ${{ steps.seal.outputs.checksum }}
+          NOTES: |
+            This app needs an Apple silicon Mac with macOS 15.0 or later. Open the `.dmg` and drag the app to Applications.
+
+            Apple has not checked this app, so macOS blocks the first open. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.
 ```
+
+`NOTES` goes at the top of the release, above the list of changes that GitHub writes. It tells people how to open an app that Apple hasn't checked. Change it as you like. Once you [notarize](signing.md) your app, the second paragraph can go.
 
 If your settings have `homepage` and `about`, the release also gets the file for [Homebrew](homebrew.md). If they have `sign_with`, the workflow signs with a certificate from your repository's [secrets](#signing).
 
@@ -70,7 +76,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.14.0
+        uses: HarjjotSinghh/bloodseal@v0.16.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}

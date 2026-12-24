@@ -336,8 +336,13 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
 
     if c.bundle_libraries {
         let from = if options.binary.is_empty() { p.folder.clone() } else { std.sys.Fs.resolve(options.binary) catch { e => fail io_problem("could not open the program", e) } }
-        let names = bundle_libraries(bundle, program, if options.binary.is_empty() { from } else { folder_of(from) }, p.folder)?
-        if !names.is_empty() { say("Copied ${join(names, ", ")} into the app") }
+        let home = if options.binary.is_empty() { from } else { folder_of(from) }
+        let done = bundle_libraries(bundle, program, home, p.folder, extras_of(p, c, bundle, home)?)?
+        if !done.names.is_empty() { say("Copied ${join(done.names, ", ")} into the app") }
+        for l in done.left {
+            say("note: ${l.message}")
+            say("  fix: ${l.fix}")
+        }
     }
 
     let plist = "$bundle/Contents/Info.plist"

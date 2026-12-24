@@ -83,7 +83,14 @@ priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.
     if !by.is_ad_hoc() { say("Signed by ${by.name}") }
     if outside_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
     if minimum_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
-    for advice in [permission_fault(b.app, c), wanted_fault(p, c)] {
+    let resources: Result<ResourceFaults, Problem> = try resource_faults(b.app, c)
+    let all: Vec<Option<Problem>> = [permission_fault(b.app, c), wanted_fault(p, c)]
+    if resources is .Ok(r) {
+        // With this setting the build has said already what it could not copy.
+        if !c.bundle_libraries { all.push(r.libraries) }
+        all.push(r.minimum)
+    }
+    for advice in all {
         if advice is .Some(fault) {
             say("note: ${fault.message}")
             say("  fix: ${fault.fix}")

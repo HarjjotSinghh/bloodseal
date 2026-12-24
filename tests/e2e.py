@@ -1437,6 +1437,86 @@ def bundled_frameworks(root):
     assert "the link Versions/B/Resources/data in One.framework leads out of the app" in build(code=1)
 
 
+def helpers_libraries(root):
+    """Programs and libraries among the resources get the libraries they load as well."""
+    folder = project(root, 'resources = ["tools", "plug.dylib"]\n')
+    old, away = "-mmacosx-version-min=14.0", root / "brew"
+    tools = folder / "tools/deep er"
+    tools.mkdir(parents=True)
+    away.mkdir()
+    (root / "deep.c").write_text("int deep(void) { return 7; }\n")
+    (root / "f.c").write_text("int deep(void); int f(void) { return deep(); }\n")
+    (root / "main.c").write_text("int f(void); int main(void) { return f() == 7 ? 0 : 1; }\n")
+    (root / "load.c").write_text("#include <dlfcn.h>\nint main(int n, char **a) { return n < 2 || dlopen(a[1], RTLD_NOW) ? 0 : 3; }\n")
+    run("clang", old, "-dynamiclib", root / "deep.c", "-install_name", "@rpath/libdeep.dylib", "-o", away / "libdeep.dylib")
+    run("clang", old, "-dynamiclib", root / "f.c", away / "libdeep.dylib", "-install_name", away / "libf.dylib", "-Wl,-rpath,@loader_path", "-o", away / "libf.dylib")
+    run("clang", old, root / "main.c", away / "libf.dylib", "-Wl,-headerpad_max_install_names", "-o", tools / "convert")
+    # A library names itself first in its list, by a path that isn't there.
+    run("clang", old, "-dynamiclib", root / "f.c", away / "libdeep.dylib", "-install_name", "/no/plug.dylib", f"-Wl,-rpath,{away}", "-Wl,-headerpad_max_install_names", "-o", folder / "plug.dylib")
+    run("clang", old, root / "load.c", "-o", root / "load")
+    originals = [(p, p.read_bytes()) for p in (tools / "convert", folder / "plug.dylib", away / "libf.dylib", away / "libdeep.dylib")]
+    app = folder / "dist/Tiny Tool.app"
+    inside = app / "Contents/Resources"
+
+    said = run(SEAL, "build", "--binary", root / "load", folder)
+    assert "note: plug.dylib, tools/deep er/convert in the resources can't run on other Macs, which don't have @rpath/libdeep.dylib" in said, said
+    assert "add bundle_libraries = true" in said and "warning" not in said
+    assert "in the resources can't run on other Macs" in run(SEAL, "doctor", folder)
+    run(SEAL, "dmg", "--no-build", folder)
+
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + "bundle_libraries = true\n")
+    home = signers(root / "home", "Tester")
+    for signer in ("Tester", "-"):
+        said = run(SEAL, "build", "--sign", signer, "--binary", root / "load", folder, env=home)
+        assert "Copied libdeep.dylib, libf.dylib into the app" in said and "note" not in said, said
+    assert sorted(p.name for p in (app / "Contents/Frameworks").iterdir()) == ["libdeep.dylib", "libf.dylib"]
+    assert not list(inside.rglob("*.before"))
+    assert [p.read_bytes() for p, _ in originals] == [b for _, b in originals]
+    said = run(SEAL, "doctor", folder)
+    assert "in the resources" not in said, said
+    # Without the originals, as on another Mac.
+    away.rename(root / "gone")
+    run(inside / "tools/deep er/convert")
+    run(app / "Contents/MacOS/tiny-tool", inside / "plug.dylib")
+    run(SEAL, "dmg", "--no-build", folder)
+    # What can't be copied stays as it was, and the app is still built.
+    said = run(SEAL, "build", "--binary", root / "load", folder)
+    assert "note: tools/deep er/convert stays as it was" in said and "which is not on this Mac" in said, said
+    assert (inside / "tools/deep er/convert").read_bytes() == originals[0][1]
+    assert not (app / "Contents/Frameworks").exists()
+    assert "says why it could not copy" in run(SEAL, "doctor", folder)
+    run(SEAL, "dmg", "--no-build", folder)
+
+
+def helpers_left_alone(root):
+    """Programs among the resources that need nothing from outside the app stay as they are."""
+    folder = project(root, 'resources = ["bin", "lib"]\nbundle_libraries = true\n')
+    old = "-mmacosx-version-min=14.0"
+    (folder / "bin").mkdir()
+    (folder / "lib").mkdir()
+    (root / "deep.c").write_text("int deep(void) { return 7; }\n")
+    (root / "main.c").write_text("int deep(void); int main(void) { return deep() == 7 ? 0 : 1; }\n")
+    run("clang", old, "-dynamiclib", root / "deep.c", "-install_name", "@rpath/libdeep.dylib", "-o", folder / "lib/libdeep.dylib")
+    run("clang", old, root / "main.c", folder / "lib/libdeep.dylib", "-Wl,-rpath,@executable_path/../lib", "-o", folder / "bin/tool")
+    # Its loader is the one that knows where this is.
+    run("clang", old, "-dynamiclib", "-undefined", "dynamic_lookup", root / "main.c", folder / "lib/libdeep.dylib", "-o", folder / "lib/module.so")
+    app = folder / "dist/Tiny Tool.app"
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "note" not in said and "Copied" not in said, said
+    for name in ("bin/tool", "lib/libdeep.dylib", "lib/module.so"):
+        assert (app / "Contents/Resources" / name).read_bytes() == (folder / name).read_bytes(), name
+    run(app / "Contents/Resources/bin/tool")
+    assert "in the resources" not in run(SEAL, "doctor", folder)
+    # One for a newer macOS than the app promises.
+    c_program(folder / "bin/new", "15.4")
+    (folder / "bin/new.c").unlink()
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert 'note: bin/new in the resources can need macOS 15.4, but the app says 15.0' in said and 'min_macos = "15.4"' in said, said
+    assert "can need macOS 15.4" in run(SEAL, "doctor", folder)
+    run(SEAL, "dmg", "--no-build", folder)
+
+
 def terminal_command(root):
     """`command` starts the app's program from the terminal, and the program still knows which app it is in."""
     name = "Ann's $HOME Tool"
@@ -2289,6 +2369,8 @@ def release_workflow(root):
     assert seal["with"] == {"folder": "apps/tiny app", "blood": "0.0.21", "cask": True, "certificate": "${{ secrets.MAC_CERTIFICATE }}", "certificate-password": "${{ secrets.MAC_CERTIFICATE_PASSWORD }}"}
     assert set(seal["with"]) <= set(action["inputs"])
     used = {k: v for k, v in release["env"].items() if "steps.seal" in v}
+    notes = release["env"]["NOTES"]
+    assert "macOS 26.1 or later. Open the `.dmg`" in notes and notes.count("\n\n") == 1 and notes.endswith("Open Anyway.\n"), notes
     assert {v.split(".outputs.")[1].split(" ")[0] for v in used.values()} <= set(action["outputs"])
 
     # The release step, with a gh that says what it was asked.
@@ -2296,16 +2378,16 @@ def release_workflow(root):
     tools.mkdir()
     (tools / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
     (tools / "gh").chmod(0o755)
-    env = {**ENV, "PATH": f"{tools}:/usr/bin:/bin", "VERSION": "1.2.0", "DMG": "/a b/x.dmg", "CHECKSUM": "/a b/x.dmg.sha256", "CASK": "/a b/x.rb"}
+    env = {**ENV, "PATH": f"{tools}:/usr/bin:/bin", "VERSION": "1.2.0", "DMG": "/a b/x.dmg", "CHECKSUM": "/a b/x.dmg.sha256", "CASK": "/a b/x.rb", "NOTES": "the notes"}
     said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.2.0"})
-    assert "[release][create][v1.2.0][--verify-tag][--generate-notes][/a b/x.dmg][/a b/x.dmg.sha256][/a b/x.rb]" in said
+    assert "[release][create][v1.2.0][--verify-tag][--notes][the notes][--generate-notes][/a b/x.dmg][/a b/x.dmg.sha256][/a b/x.rb]" in said
     said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.3.0"}, code=1)
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_left_alone, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

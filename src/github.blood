@@ -37,12 +37,15 @@ pub fn release_workflow(r: Release) -> str {
     if !settings.is_empty() { out.push("        with:\n$settings") }
     out.push("      - run: |\n          [ \"$$TAG\" = \"v$$VERSION\" ] || { echo \"::error::the tag is $$TAG, but the app is version $$VERSION\"; exit 1; }\n")
     let cask_file = if r.cask { " \"$$CASK\"" } else { "" }
-    out.push("          gh release create \"$$TAG\" --verify-tag --generate-notes \"$$DMG\" \"$$CHECKSUM\"$cask_file\n")
+    out.push("          gh release create \"$$TAG\" --verify-tag --notes \"$$NOTES\" --generate-notes \"$$DMG\" \"$$CHECKSUM\"$cask_file\n")
     out.push("        env:\n          GH_TOKEN: $${{ github.token }}\n          TAG: $${{ github.ref_name }}\n")
     out.push("          VERSION: $${{ steps.seal.outputs.version }}\n")
     out.push("          DMG: $${{ steps.seal.outputs.dmg }}\n")
     out.push("          CHECKSUM: $${{ steps.seal.outputs.checksum }}\n")
     if r.cask { out.push("          CASK: $${{ steps.seal.outputs.cask }}\n") }
+    // GitHub puts these above the notes it writes itself.
+    out.push("          NOTES: |\n            This app needs an Apple silicon Mac with macOS ${r.min_macos} or later. Open the `.dmg` and drag the app to Applications.\n\n")
+    out.push("            Apple has not checked this app, so macOS blocks the first open. Open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.\n")
     out
 }
 

@@ -1,0 +1,20 @@
+namespace bloodseal
+
+test "what a library says about itself" {
+    let library = nature_of("x:\nLoad command 3\n          cmd LC_ID_DYLIB\n      cmdsize 48\n         name /a b/libx.dylib (offset 24)\nLoad command 8\n          cmd LC_LOAD_DYLIB\n         name /other.dylib (offset 24)\nLoad command 9\n      cmd LC_BUILD_VERSION\n    minos 15.4\nLoad command 12\n          cmd LC_RPATH\n         path @loader_path (offset 12)\n")
+    assert !library.starts && library.own == "/a b/libx.dylib" && library.min_macos == "15.4"
+    assert library.folders == ["@loader_path"]
+    let program = nature_of("x:\n          cmd LC_LOAD_DYLINKER\n         name /usr/lib/dyld (offset 12)\n")
+    assert program.starts && program.own.is_empty() && program.folders.is_empty()
+}
+
+test "the way from a resource to the libraries" {
+    assert way_to_libraries("tool") == "@loader_path/../Frameworks"
+    assert way_to_libraries("bin/deep/tool") == "@loader_path/../../../Frameworks"
+    assert is_loose("bin/tool") && !is_loose("Helper.app/Contents/MacOS/helper") && is_loose("my.app")
+}
+
+test "long lists are cut" {
+    assert some_of(["a", "b", "c"]) == "a, b, c"
+    assert some_of(["a", "b", "c", "d"]) == "a, b and 2 more"
+}

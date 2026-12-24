@@ -88,10 +88,15 @@ priv fn depth(path: str) -> u64 {
     n
 }
 
+/// The programs and libraries in `folder`.
+pub fn programs_among(folder: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    programs_in(find([folder.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?)
+}
+
 /// Signs the programs and libraries among the resources in `folder`. With a certificate, all of
 /// them get the same signer as the app. Without one, a signature that is good is left alone.
 pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Process } fails { Problem } {
-    let programs = programs_in(find([folder.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?)
+    let programs = programs_among(folder)?
     if programs.is_empty() { return }
     let folders = lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?)
     for path in signing_order(programs, folders) {

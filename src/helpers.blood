@@ -1,0 +1,150 @@
+/// Programs and libraries among an app's resources, such as an `ffmpeg` the app starts: whether they can
+/// run on other Macs, and where they came from.
+namespace bloodseal
+
+/// What a program or library says about itself in `otool -l` output.
+pub struct Nature {
+    /// Whether it is a program to start, not a library.
+    starts: bool,
+    /// The name a library has for itself, or "".
+    own: str,
+    /// Where it looks for `@rpath` libraries.
+    folders: Vec<str>,
+    min_macos: str,
+}
+
+pub fn nature_of(otool: str) -> Nature {
+    let own = ""
+    let inside = false
+    for line in otool.split("\n") {
+        let words = line.trim()
+        if words.starts_with("cmd ") { inside = words == "cmd LC_ID_DYLIB" }
+        if !inside || !words.starts_with("name ") { continue }
+        let rest = std.text.strip_prefix(words, "name ") ?? ""
+        own = rest.split(" (offset ")[0].clone()
+    }
+    Nature { starts: otool.contains("cmd LC_LOAD_DYLINKER\n"), own, folders: search_folders(otool), min_macos: program_minimum(otool) }
+}
+
+priv fn look_at(file: str) -> Nature needs { std.sys.Process } fails { Problem } {
+    nature_of(must("reading a program in the resources", "/usr/bin/otool", ["-l", file.clone()], "")?)
+}
+
+/// Whether the file `inner`, a path inside the resources, is not in a bundle of its own. A bundle brings
+/// its libraries along and has rules for finding them.
+pub fn is_loose(inner: str) -> bool {
+    for kind in [".app/", ".framework/", ".xpc/", ".appex/", ".bundle/", ".plugin/"] { if inner.contains(kind) { return false } }
+    true
+}
+
+/// The programs and libraries of `app` that lie loose among its resources, each as its path in there.
+priv fn loose_programs(app: str, all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in all {
+        let inner = std.text.strip_prefix(path, "$app/Contents/Resources/") ?? ""
+        if !inner.is_empty() && is_loose(inner) { out.push(inner) }
+    }
+    out.sort()
+    out
+}
+
+/// Where the file `inner` of the app's resources was copied from, or "".
+priv fn origin(p: Project, c: Config, inner: str) -> str needs { std.sys.Fs } fails { Problem } {
+    for r in c.resources {
+        let name = std.path.file_name(std.path.normalize("${p.folder}/$r")) ?? ""
+        if inner != name && !inner.starts_with("$name/") { continue }
+        return "${own_file(p, "resource \"$r\"", r)?}${std.text.strip_prefix(inner, name) ?? ""}"
+    }
+    ""
+}
+
+/// The way from the folder of the resource `inner` to the app's own libraries.
+pub fn way_to_libraries(inner: str) -> str {
+    let up = "@loader_path"
+    for _ in inner.split("/") { up.push("/..") }
+    "$up/Frameworks"
+}
+
+/// The programs and libraries among the resources of `app`, for `bundle_libraries`. `program_home` is
+/// the folder the app's own program was in.
+pub fn extras_of(p: Project, c: Config, app: str, program_home: str) -> Vec<Loader> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let out: Vec<Loader> = []
+    let resources = "$app/Contents/Resources"
+    for inner in loose_programs(app, programs_among(resources)?) {
+        let file = "$resources/$inner"
+        let is = look_at(file)?
+        let home = folder_of(file)
+        let from = origin(p, c, inner)?
+        // First what is in the app already, then what is next to the original.
+        let homes: Vec<(str, str)> = [(home.clone(), if is.starts { home } else { "$app/Contents/MacOS" })]
+        if !from.is_empty() { homes.push((folder_of(from), if is.starts { folder_of(from) } else { program_home.clone() })) }
+        out.push(Loader { file: file.clone(), homes, folders: [], own: is.own.clone(), archs: archs_of(file)?, rpath: way_to_libraries(inner), may_fail: true })
+    }
+    out
+}
+
+/// What is wrong with the programs and libraries among the resources, when it keeps them from running on
+/// other Macs. It is only advice: the app may not need them everywhere.
+pub struct ResourceFaults {
+    libraries: Option<Problem>,
+    minimum: Option<Problem>,
+}
+
+pub fn resource_faults(app: str, c: Config) -> ResourceFaults needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all = programs_among("$app/Contents")?
+    let names = [std.path.file_name(path) ?? "" for path in all]
+    let program_home = "$app/Contents/MacOS"
+    let program = look_at("$program_home/${program_name(c)}")?
+    let needy: Vec<str> = []
+    let needs_what: Vec<str> = []
+    let newer: Vec<str> = []
+    let newest = ""
+    for inner in loose_programs(app, all) {
+        let file = "$app/Contents/Resources/$inner"
+        let is = look_at(file)?
+        let home = folder_of(file)
+        let base = if is.starts { folder_of(file) } else { "$app/Contents/MacOS" }
+        let folders = [filled_in("$f/", home, base, "") for f in is.folders]
+        if !is.starts { for f in program.folders { folders.push(filled_in("$f/", program_home, program_home, "")) } }
+        let outside: Vec<str> = []
+        for load in loaded_by(file)? {
+            if load.optional || load.path == is.own { continue }
+            // Whoever loads a library may know the way to the next one, so one that is somewhere in the
+            // app counts as found.
+            if load.path.starts_with("@") && names.contains(std.path.file_name(load.path) ?? "") { continue }
+            let found = false
+            for place in places_of(load.path, folders, home, base, "") {
+                if !found { found = (place.starts_with("$app/") && is_there(place)?) || macos_has(place)? }
+            }
+            if !found { outside.push(load.path.clone()) }
+        }
+        if !outside.is_empty() {
+            if needy.is_empty() { needs_what = outside.clone() }
+            needy.push(inner.clone())
+        }
+        if !is.min_macos.is_empty() && is_newer(is.min_macos, c.min_macos) {
+            newer.push(inner.clone())
+            if newest.is_empty() || is_newer(is.min_macos, newest) { newest = is.min_macos.clone() }
+        }
+    }
+    let faults = ResourceFaults { libraries: .None, minimum: .None }
+    if !needy.is_empty() {
+        faults.libraries = .Some(Problem {
+            message: "${some_of(needy)} in the resources can't run on other Macs, which don't have ${some_of(needs_what)}",
+            fix: if c.bundle_libraries { "run bloodseal build, which says why it could not copy that into the app" } else { "add bundle_libraries = true to $CONFIG_FILE to copy that into the app, or use a program that needs only macOS" },
+        })
+    }
+    if !newer.is_empty() {
+        faults.minimum = .Some(Problem {
+            message: "${some_of(newer)} in the resources can need macOS $newest, but the app says ${c.min_macos}",
+            fix: "use one built for macOS ${c.min_macos}, or set min_macos = \"$newest\"",
+        })
+    }
+    faults
+}
+
+/// The first few of `names`, and how many more there are.
+pub fn some_of(names: Vec<str>) -> str {
+    if names.len() <= 3 { return join(names, ", ") }
+    "${names[0]}, ${names[1]} and ${names.len() - 2} more"
+}
