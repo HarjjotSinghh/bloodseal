@@ -4168,6 +4168,17 @@ def inspects_downloads(root):
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
 
+    # The app's own signature is whole when a program among its files has none.
+    aid = app / "Contents/Resources/aid"
+    shutil.copy(root / "mark", aid)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "aid" not in look(app, code=1)
+    run("/usr/bin/codesign", "--remove-signature", aid)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app, code=1)
+    assert "problem  the program Contents/Resources/aid is not signed" in said and "ok       the signature is whole" in said, said
+    aid.unlink()
+
     # A name can't write a verdict of its own.
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info | {"CFBundleDisplayName": "Lamp\n\nNo problems found.\n\x1b[8m"}, fmt=plistlib.FMT_BINARY))

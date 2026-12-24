@@ -234,13 +234,25 @@ priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.F
     let program = if called.is_empty() { "" } else { in_app(whole, "$whole/Contents/MacOS/$called")? }
     let is_script = !program.is_empty() && !is_program(program)? && runs_as_script(program)?
     if program.is_empty() || !(is_script || is_program(program)?) { bad(mut all, "the app has no program in it, so it can't open", "build it again"); return }
+    let others: Vec<str> = []
+    for path in programs_among(whole)? { if path != program && is_program(path)? { others.push(path.clone()) } }
     if is_script {
         note(mut all, "the app starts with a script, $called, so bloodseal can't tell which macOS, processors and libraries it needs", "")
         look_at_mark(mut all, program)?
-    } else { look_at_programs(mut all, app, whole, program)? }
+    } else {
+        if !others.is_empty() { note(mut all, "the app holds ${others.len() + 1} programs; what follows about macOS, processors and libraries is about $called", "") }
+        look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
+    }
 
     let signature = signature_of(app, program)?
     all.push(told_signature(signature, "app"))
+    // In some folders, a whole signature takes a program for a file like any other.
+    if signature.trust != .Unsigned && signature.fault.is_empty() {
+        for path in others {
+            let told = told_signature(signature_of(path, path)?, "program ${path.strip_prefix("$whole/") ?? path}")
+            if told.level == .Bad { all.push(told) }
+        }
+    }
     let stapled = found.ticket || has_ticket(app)?
     if first_open(signature, stapled, "") is .Some(finding) { all.push(finding) }
 }
@@ -249,14 +261,6 @@ priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.F
 priv fn runs_as_script(path: str) -> bool needs { std.sys.Process } fails { Problem } {
     let kind = ask("/usr/bin/file", ["-b", path.clone()], "")?.out
     kind.contains("script") && kind.contains("executable")
-}
-
-/// Looks at `program`, the main one of the app `app`, which is really at `whole`.
-priv fn look_at_programs(mut all: Vec<Finding>, app: str, whole: str, program: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let others: u64 = 0
-    for path in programs_among(whole)? { if path != program && is_program(path)? { others = others + 1 } }
-    if others > 0 { note(mut all, "the app holds ${others + 1} programs; what follows about macOS, processors and libraries is about ${std.path.file_name(program) ?? program}", "") }
-    look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
 }
 
 priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
