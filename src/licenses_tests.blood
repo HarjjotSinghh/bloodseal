@@ -15,7 +15,7 @@ test "which packages are in the program" {
 }
 
 test "which files are licenses" {
-    for name in ["LICENSE", "license.txt", "LICENCE.md", "COPYING", "COPYING.LESSER", "LICENSE-MIT", "LICENSE.MIT", "LICENSE-2.0", "LICENSES.md", "NOTICE", "a/b/UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md", "UNLICENSE", "third_party_licenses.txt", "COPYRIGHT", "LICENSE.html", "LICENSES/MIT.txt", "pkg/a/LICENSES/GPL-3.0", "licenses/zlib"] {
+    for name in ["LICENSE", "license.txt", "LICENCE.md", "COPYING", "COPYING.LESSER", "LICENSE-MIT", "LICENSE.MIT", "LICENSE-2.0", "LICENSES.md", "NOTICE", "a/b/UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md", "UNLICENSE", "third_party_licenses.txt", "COPYRIGHT", "LICENSE.html", "LICENSE.htm", "LICENSE.adoc", "LICENSES/MIT.txt", "pkg/a/LICENSES/GPL-3.0", "licenses/zlib"] {
         assert is_license(name)
     }
     for name in ["license.c", "licenses.blood", "license_tests.blood", "notices.md5", "noticeboard.txt", "README.md", "a/LICENSE/b.c", "copying-files.py", "copyright.blood", "LICENSES/README.md", "licenses/list.json", "docs/MIT.txt", ""] {
