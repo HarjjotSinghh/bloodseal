@@ -29,3 +29,17 @@ pub fn check_binary(path: str) needs { std.sys.Fs, std.sys.Process } fails { Pro
     if !is_there(path)? { fail Problem { message: "--binary names $path, which does not exist", fix: "check the path; it starts from the folder you are in" } }
     if is_folder(path)? { fail Problem { message: "--binary names $path, which is a folder", fix: "name the program in it" } }
 }
+
+/// The other apps next to `app` that bloodseal built with the same id: what a new name leaves behind.
+pub fn left_behind(app: str, c: Config) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = folder_of(app)
+    let found: Vec<str> = []
+    let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look in $folder", e) }
+    for e in entries {
+        let other = "$folder/${e.name}"
+        // The file system may spell the name of this very app in another way.
+        if e.kind != .Dir || !e.name.ends_with(".app") || ask("/bin/test", [other.clone(), "-ef", app.clone()], "")?.ok { continue }
+        if (bundle_id(other)? ?? "") == c.id && bundle_text(other, MADE_FROM)? is .Some(_) { found.push(e.name.clone()) }
+    }
+    found
+}

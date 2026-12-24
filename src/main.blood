@@ -143,6 +143,7 @@ pub fn build_any(p: Project, c: Config, options: BuildOptions) -> str needs { st
     let built = if c.tool { build_tool(p, c, options)? } else { build_app(p, c, options)? }
     let at = built.app.clone()
     tell_built(built, p, c, options.signer)
+    if !c.tool { for other in left_behind(at, c)? { say("note: $other from before the app got its new name is still beside it. Delete it if nobody needs it") } }
     at
 }
 
