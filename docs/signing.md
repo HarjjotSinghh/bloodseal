@@ -5,7 +5,7 @@ Every app needs a signature to run on Apple silicon. There are three kinds that 
 | Kind | What you need | What you get |
 | --- | --- | --- |
 | Ad hoc | Nothing. This is the default. | The app runs. Each build counts as a new app when macOS decides about permissions. |
-| Your own certificate | A few clicks in Keychain Access, free | macOS on your Mac keeps the app's permissions between builds. Other Macs treat the app like an unsigned one. |
+| Your own certificate | `bloodseal certificate`, free | macOS on your Mac keeps the app's permissions between builds. Other Macs treat the app like an unsigned one. |
 | Developer ID | A paid Apple developer account | Apple can check the app (notarize it), and then it opens on other Macs without the warning. |
 
 ## Choosing the certificate
@@ -32,9 +32,19 @@ A Developer ID signature gets a timestamp from Apple's server, so it needs a net
 
 ## Making your own certificate
 
-1. Open Keychain Access. In the menu, choose Keychain Access, Certificate Assistant, Create a Certificate.
-2. Give it a name, and set Certificate Type to Code Signing.
-3. Build with `--sign` and that name. macOS asks once whether `codesign` may use the key.
+```sh
+bloodseal certificate              # or: bloodseal certificate "A name you like"
+```
+
+This adds a certificate called "My Mac apps" to your keychain. It is good for ten years, costs nothing and uses no account. Then put this line in `bloodseal.toml`, above any `[table]`:
+
+```toml
+sign_with = "My Mac apps"
+```
+
+The first time you build, macOS asks for your Mac's password so that `codesign` can use the key. Choose Always Allow. One certificate does for all your apps.
+
+The key stays in your keychain, and bloodseal keeps no copy. If you lose it, make another one: macOS then asks for the app's permissions once more. To remove the certificate, delete it in Keychain Access.
 
 ## Notarizing
 

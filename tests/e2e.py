@@ -416,6 +416,35 @@ def signing(root):
     assert "no certificate for signing" in run(SEAL, "doctor", folder, code=1)
 
 
+def own_certificate(root):
+    """`bloodseal certificate` makes one that signs, in a pretend home with a keychain of its own."""
+    home = signers(root / "home", "Someone else")
+    keychain = root / "home/test.keychain-db"
+    run("/usr/bin/security", "default-keychain", "-s", keychain, env=home)
+    assert str(keychain) in run("/usr/bin/security", "default-keychain", env=home)
+    folder = project(root, '[permissions]\nmicrophone = "To hear you"\n')
+    assert "bloodseal certificate" in run(SEAL, "doctor", folder, env=home)
+    temp = root / "temp"
+    temp.mkdir()
+    env = {**home, "TMPDIR": str(temp)}
+    for name, called in (("", "My Mac apps"), ("Größe & co; 1", "Größe & co; 1")):
+        said = run(SEAL, "certificate", *([name] if name else []), env=env)
+        assert f'Added the certificate "{called}"' in said and f'sign_with = "{called}"' in said, said
+        assert "already in your keychain" in run(SEAL, "certificate", called, env=env)
+        # macOS would ask on the screen before the first use. This is the answer.
+        run("/usr/bin/security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", keychain, env=home)
+        assert f"Signed by {called}" in run(SEAL, "dmg", "--sign", called, "--binary", ready_program(), folder, env=home)
+        assert f"Authority={called}" in signature(folder / "dist/Tiny Tool.app")
+    ends = run("/bin/sh", "-c", "security find-certificate -c 'My Mac apps' -p | openssl x509 -noout -enddate", env=home)
+    assert int(ends.split()[-2]) >= time.gmtime().tm_year + 9, ends
+    assert not list(temp.iterdir())
+    for name in ("Developer ID Application: Me", "a$b", "-- x "):
+        run(SEAL, "certificate", "--", name, code=1, env=env)
+    (root / "nowhere").mkdir()
+    assert "keychain" in run(SEAL, "certificate", "Lost", code=1, env={**env, "HOME": str(root / "nowhere")})
+    assert not list(temp.iterdir())
+
+
 def certificate_names(root):
     """Two certificates with one name, and a name that `security` can't show."""
     home = signers(root / "home", "Twin", "Twin", "山田太郎")
@@ -1302,7 +1331,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

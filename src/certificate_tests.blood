@@ -1,0 +1,15 @@
+namespace bloodseal
+
+test "a certificate's name is safe to hand to openssl and to sign with" {
+    for good in ["My Mac apps", "Ann's apps; 2", "山田太郎", CERTIFICATE_NAME] { assert certificate_name_fault(good) == "" }
+    for bad in ["", " ", "a ", "-", "a\"b", "a\\b", "a$$b", "a#b", "a\nb", "Developer ID Application: Me"] { assert certificate_name_fault(bad) != "" }
+    assert certificate_name_fault("é".repeat(64)) == ""
+    assert certificate_name_fault("é".repeat(65)) != ""
+}
+
+test "the request names the certificate and allows only signing code" {
+    let text = certificate_request("My Mac apps")
+    assert text.starts_with("[req]\n")
+    assert text.contains("\nCN = My Mac apps\n")
+    assert text.contains("\nextendedKeyUsage = critical, codeSigning\n")
+}

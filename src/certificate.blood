@@ -1,0 +1,65 @@
+/// `bloodseal certificate`: a certificate of the person's own, so that this Mac knows each build of
+/// an app as the same app and keeps the permissions it was given.
+namespace bloodseal
+
+pub const CERTIFICATE_NAME: str = "My Mac apps"
+
+/// What is wrong with `name` as the name of a certificate, or "".
+pub fn certificate_name_fault(name: str) -> str {
+    let long: u64 = 0
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        // `"`, `#`, `$$` and `\` mean something of their own to openssl or in bloodseal.toml.
+        if b < 32u8 || b == 34u8 || b == 35u8 || b == 36u8 || b == 92u8 { return "it can't have quotes, backslashes, $$, # or line breaks in it" }
+        // Letters outside English take several bytes, and only the first is counted.
+        if b < 128u8 || b >= 192u8 { long = long + 1 }
+    }
+    if name.trim().is_empty() || name.trim() != name { return "it can't be empty, or start or end with a space" }
+    if long > 64 { return "it can have 64 characters at most" }
+    if name == AD_HOC { return "bloodseal reads - as no certificate" }
+    if (Signer { hash: "-", name: name.clone() }).is_from_apple() { return "only Apple's own certificates start like that" }
+    ""
+}
+
+/// The settings openssl makes the certificate from.
+pub fn certificate_request(name: str) -> str {
+    """
+    [req]
+    distinguished_name = who
+    x509_extensions = signs_code
+    prompt = no
+    utf8 = yes
+    string_mask = utf8only
+    [who]
+    CN = $name
+    [signs_code]
+    basicConstraints = critical, CA:false
+    keyUsage = critical, digitalSignature
+    extendedKeyUsage = critical, codeSigning
+
+    """
+}
+
+/// Adds a certificate called `name` to the person's keychain. Answers false when there is one already.
+pub fn make_certificate(name: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let fault = certificate_name_fault(name)
+    if !fault.is_empty() { fail Problem { message: "a certificate can't be called \"$name\": $fault", fix: "try bloodseal certificate \"$CERTIFICATE_NAME\"" } }
+    for s in all_signers()? { if s.name == name && s.fault.is_empty() { return false } }
+    // Only this person can look into the folder. The key is in it until the keychain has it.
+    let work = must("making a private folder", "/usr/bin/mktemp", ["-d", "${std.sys.temp_dir()}/bloodseal.XXXXXXXX"], "")?.trim()
+    let result = try add_certificate(name, work)
+    std.sys.Fs.remove_tree(work) catch { e => fail Problem { message: "could not remove $work: ${e.kind}", fix: "delete that folder: the certificate's key is in it" } }
+    if move result is .Err(e) { fail e }
+    true
+}
+
+priv fn add_certificate(name: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let request = "$work/request.cnf"
+    std.sys.write_text(request, certificate_request(name)) catch { e => fail io_problem("could not write the certificate's settings", e) }
+    let both = "$work/both.pem"
+    let _ = must("making the certificate", "/usr/bin/openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650", "-config", request, "-keyout", both.clone(), "-out", "$work/certificate.pem"], "")?
+    let certificate = read_text("$work/certificate.pem")?
+    let key = read_text(both)?
+    std.sys.write_text(both, "$key$certificate") catch { e => fail io_problem("could not write the certificate", e) }
+    let _ = must("adding the certificate to your keychain", "/usr/bin/security", ["import", both, "-T", "/usr/bin/codesign"], "")?
+}

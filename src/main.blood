@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.6.0"
+pub const VERSION: str = "0.7.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -59,6 +59,10 @@ pub enum Cli {
     @cli.Command(help: "Write a GitHub workflow that makes a release with the .dmg from each tag")
     Github {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Make a certificate of your own, so your Mac remembers what your apps may do")
+    Certificate {
+        @cli.Command(positional: true, value_name: "NAME", help: "What to call it (default: My Mac apps)") name: Option<str>,
     },
     @cli.Command(help: "Look for anything that would stop the app from opening, and say how to fix it")
     Doctor {
@@ -183,6 +187,13 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say("Wrote ${write_workflow(p, c)?}")
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
+            0
+        }
+        .Certificate { name } => {
+            let called = name ?? CERTIFICATE_NAME
+            say(if make_certificate(called)? { "Added the certificate \"$called\" to your keychain. It is good for ten years." } else { "The certificate \"$called\" is already in your keychain." })
+            say("Next: put sign_with = \"$called\" in bloodseal.toml, above any [table], and build.")
+            say("The first time, macOS asks for your Mac's password so that codesign can use the key. Choose Always Allow.")
             0
         }
         .Doctor { out, sign, folder } => {

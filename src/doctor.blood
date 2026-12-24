@@ -119,6 +119,10 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
 }
 
 priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let wanted = asked ?? c.sign_with
+    if (wanted.is_empty() || wanted == AD_HOC) && !c.permissions.is_empty() {
+        note(mut all, "without a certificate, macOS forgets the app's permissions with every new build", "run bloodseal certificate, then add the sign_with line it gives you")
+    }
     if c.sign_with.is_empty() && asked is .None { return }
     let found: Result<Signer, Problem> = try find_signer(asked, c)
     match found {

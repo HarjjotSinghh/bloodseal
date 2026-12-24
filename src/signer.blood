@@ -71,7 +71,7 @@ pub fn pick_signer(all: Vec<Signer>, wanted: str) -> Signer fails { Problem } {
     }
     if !found.is_empty() { fail Problem { message: "the certificate ${found[0].name} ${found[0].fault}", fix: "renew it, or sign with another one" } }
     let names = join(["\"${s.name}\"" for s in all if s.fault.is_empty()], ", ")
-    let fix = if names.is_empty() { "add a certificate for signing code to your keychain, or leave out the signer" } else { "use one of $names" }
+    let fix = if names.is_empty() { "make one with bloodseal certificate, or leave out the signer" } else { "use one of $names" }
     fail Problem { message: "no certificate for signing matches \"$wanted\"", fix }
 }
 
@@ -83,6 +83,11 @@ pub fn find_signer(asked: Option<str>, c: Config) -> Signer needs { std.sys.Proc
     }
     let wanted = asked ?? c.sign_with
     if wanted.is_empty() || wanted == AD_HOC { return Signer {} }
+    pick_signer(all_signers()?, wanted)?
+}
+
+/// Every certificate for signing code in the person's keychains.
+pub fn all_signers() -> Vec<Signer> needs { std.sys.Process } fails { Problem } {
     let all = signers_in(ask("/usr/bin/security", ["find-identity", "-p", "codesigning"], "")?.out)
     let unnamed = false
     for s in all { if s.name == UNNAMED { unnamed = true } }
@@ -90,7 +95,7 @@ pub fn find_signer(asked: Option<str>, c: Config) -> Signer needs { std.sys.Proc
         let said = ask("/usr/bin/security", ["find-certificate", "-a", "-Z"], "")?.out
         all = [Signer { hash: s.hash.clone(), name: if s.name == UNNAMED { certificate_name(said, s.hash) } else { s.name.clone() }, fault: s.fault.clone() } for s in all]
     }
-    pick_signer(all, wanted)?
+    all
 }
 
 /// What `security find-identity` calls a certificate whose name is all in Japanese, for example.

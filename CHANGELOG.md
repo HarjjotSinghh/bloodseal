@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- `bloodseal certificate` makes a certificate of your own and adds it to your keychain. With `sign_with`, macOS on your Mac then keeps the app's permissions from build to build. See [docs/signing.md](docs/signing.md#making-your-own-certificate).
+- `bloodseal doctor` says when an app asks for permissions that macOS will forget with every new build.
+
 ## 0.6.0
 
 - `bloodseal install` builds the app and puts it in your Applications folder, or in another folder with `--to`. It replaces an earlier version of the same app, once that is closed.

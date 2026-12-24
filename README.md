@@ -97,7 +97,7 @@ If you have a certificate for signing code, name it in `bloodseal.toml` or on th
 bloodseal dmg --sign "Developer ID Application"
 ```
 
-Part of the name is enough if only one certificate matches. bloodseal then adds the entitlements your app's permissions need, and signs the `.dmg` too. With a certificate from Apple it also turns on the hardened runtime. A certificate you made yourself in Keychain Access works as well. Other people's Macs won't trust it, but yours will remember the app's permissions between builds.
+Part of the name is enough if only one certificate matches. bloodseal then adds the entitlements your app's permissions need, and signs the `.dmg` too. With a certificate from Apple it also turns on the hardened runtime. `bloodseal certificate` makes one of your own, which works as well. Other people's Macs won't trust it, but yours will remember the app's permissions between builds.
 
 [docs/signing.md](docs/signing.md) has the details, and the steps to have Apple check the app.
 
