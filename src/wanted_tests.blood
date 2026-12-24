@@ -1,0 +1,25 @@
+namespace bloodseal
+
+test "what the code looks for in Resources" {
+    let all = Wanted { names: [] }
+    read_wanted(mut all, "for d in [\"$$up/../Resources/fonts\", \"$$up/fonts\"] {\nlet a = \"$$app/Contents/Resources/sounds/on.wav\"\nlet b = \"../Resources/fonts/b.ttf\"")
+    assert all.names == ["fonts", "sounds"]
+    assert !all.others
+    // The icon, comments and other folders with such a name say nothing.
+    read_wanted(mut all, "/// In \"../Resources/old\".\nlet i = \"$$up/Resources/AppIcon.icns\"\nlet m = \"$$up/MyResources/x\"\nlet r = resources")
+    assert all.names.len() == 2
+    assert !all.others
+}
+
+test "names that can't be read from the code" {
+    for line in ["\"$$up/../Resources/$$what\"", "\"$$up/../Resources/font-$$size.ttf\"", "\"$$app/Contents/Resources\"", "\"$$up/../Resources/\""] {
+        let all = Wanted { names: [] }
+        read_wanted(mut all, line)
+        assert all.names.is_empty()
+        assert all.others
+    }
+}
+
+test "the resources line" {
+    assert resources_line(["../assets/fonts", "a \"b\""]) == "resources = [\"../assets/fonts\", \"a \\\"b\\\"\"]"
+}

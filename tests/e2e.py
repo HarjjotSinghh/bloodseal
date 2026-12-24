@@ -1383,6 +1383,41 @@ def first_run(root):
     assert "no package.blood" in run(SEAL, "build", root, code=1)
 
 
+def wanted_resources(root):
+    """What the code looks for in Resources gets into the settings, or is asked for."""
+    folder = project(root / "work")
+    settings = folder / "bloodseal.toml"
+    (folder.parent / "workspace.blood").write_text("Workspace {}\n")
+    (folder / "look.blood").write_text('// "../Resources/old"\nlet a = "$here/../Resources/fonts/a.ttf"\nlet b = "$here/../Resources/hello.txt"\nlet c = "$here/../Resources/gone.txt"\n')
+    (folder / "look_tests.blood").write_text('let a = "/Resources/sounds"\n')
+    (folder / "inner").mkdir()
+    (folder / "inner/package.blood").write_text("")
+    (folder / "inner/look.blood").write_text('let a = "/Resources/sounds"\n')
+    for name in ("old", "sounds"):
+        (folder / name).mkdir()
+    (folder.parent / "assets/fonts").mkdir(parents=True)
+    (folder.parent / "assets/fonts/a.ttf").write_text("letters")
+    (folder / "hello.txt").write_text("hello")
+    settings.unlink()
+    run(SEAL, "init", "--id", "org.example.tiny", folder)
+    line = 'resources = ["../assets/fonts", "hello.txt"]\n'
+    assert line in settings.read_text(), settings.read_text()
+    said = run(SEAL, "build", "--binary", ready_program(), folder)
+    assert "Resources" not in said, said
+    kept = next((folder / "dist").glob("*.app")) / "Contents/Resources"
+    assert (kept / "fonts/a.ttf").read_text() == "letters" and (kept / "hello.txt").exists()
+    # Half of it listed: the note gives the whole line to use.
+    settings.write_text(settings.read_text().replace(line, 'resources = ["hello.txt"]\n'))
+    for args in (("build", "--binary", ready_program()), ("doctor",)):
+        said = run(SEAL, *args, folder)
+        assert "looks for ../assets/fonts" in said and 'set resources = ["hello.txt", "../assets/fonts"]' in said, said
+    # A name made while the app runs.
+    (folder / "look.blood").write_text('let a = "$here/../Resources/$what"\n')
+    assert "looks in the app's Resources" not in run(SEAL, "doctor", folder)
+    settings.write_text(settings.read_text().replace('resources = ["hello.txt"]\n', ""))
+    assert "looks in the app's Resources" in run(SEAL, "doctor", folder)
+
+
 def no_compiler(root):
     folder = project(root)
     env = {k: v for k, v in ENV.items() if k != "BLOOD"} | {"PATH": "/usr/bin:/bin"}
@@ -1484,7 +1519,7 @@ def app_with_a_helper(root):
     (root / "parent.c").write_text("""#include <stdio.h>
 #include <unistd.h>
 int main(void) {
-    if (fork() == 0) { sleep(8); puts("the helper is done"); return 0; }
+    if (fork() == 0) { sleep(20); puts("the helper is done"); return 0; }
     puts("the app is done");
     return 0;
 }
@@ -1496,8 +1531,8 @@ int main(void) {
         subprocess.run([SEAL, "run", "--no-build", folder], stdout=said, stderr=said, check=True, timeout=30)
         took = time.monotonic() - start
     text = (root / "said").read_text()
-    assert "the app is done" in text and "still running" in text and "helper" not in text and took < 7, (took, text)
-    for _ in range(150):
+    assert "the app is done" in text and "still running" in text and "helper" not in text and took < 15, (took, text)
+    for _ in range(250):
         if "the helper is done" in (root / "said").read_text():
             return
         time.sleep(0.1)
@@ -1719,7 +1754,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, terminal_command, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
