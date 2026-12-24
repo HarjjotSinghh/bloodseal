@@ -1,0 +1,233 @@
+/// How the opened `.dmg` looks: the app on the left, Applications on the right. Finder reads this
+/// from a file called `.DS_Store` in the folder it shows. Apple doesn't document the format, but
+/// it has stayed the same for many years.
+///
+/// The file is a set of blocks whose sizes are powers of two, each starting at a multiple of its
+/// own size. One block lists the others, and one holds the records, sorted by name. All numbers
+/// are big-endian, and positions count from the fifth byte of the file.
+namespace bloodseal
+
+/// One thing Finder remembers about `name`, which is "." for the folder itself.
+pub struct Record {
+    name: str,
+    /// Four letters that say what is remembered, such as `Iloc` for an icon's place.
+    code: str,
+    /// Four letters for the kind of value.
+    kind: str,
+    value: Vec<u8>,
+}
+
+/// Where each block starts, and its size as a power of two.
+const LIST_AT: u64 = 2048
+const LIST_POWER: u64 = 11
+const TREE_AT: u64 = 32
+const TREE_POWER: u64 = 5
+const RECORDS_AT: u64 = 4096
+const RECORDS_POWER: u64 = 12
+
+/// `text` in UTF-16, the way Finder counts and compares it.
+pub fn utf16(text: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in text.chars() {
+        if c < 65536 { out.push(c.to_u16()) }
+        else {
+            let rest = c - 65536
+            out.push((55296 + rest / 1024).to_u16())
+            out.push((56320 + rest % 1024).to_u16())
+        }
+    }
+    out
+}
+
+priv fn in_small_letter(unit: u16) -> u16 { if unit >= 65 && unit <= 90 { unit + 32 } else { unit } }
+
+/// Finder looks records up by name without minding A or a, then by code.
+priv fn finder_order(a: Record, b: Record) -> Ordering {
+    let x = utf16(a.name)
+    let y = utf16(b.name)
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let order = in_small_letter(x[i]).cmp(in_small_letter(y[i]))
+        if order != Ordering.Equal { return order }
+    }
+    if x.len() != y.len() { return x.len().cmp(y.len()) }
+    a.code.cmp(b.code)
+}
+
+priv fn fill_to(mut out: std.bytes.Bytes, size: u64) {
+    for _ in out.len()..size { out.push_byte(0) }
+}
+
+/// The whole `.DS_Store` file for `records`.
+pub fn finder_file(move records: Vec<Record>) -> Vec<u8> fails { Problem } {
+    records.sort_by({ (a: Record, b: Record) -> Ordering => finder_order(a, b) })
+    let page = std.bytes.Bytes.new()
+    page.push_u32_be(0) // no blocks below this one
+    page.push_u32_be(records.len().to_u32())
+    for r in records {
+        let name = utf16(r.name)
+        page.push_u32_be(name.len().to_u32())
+        for unit in name { page.push_u16_be(unit) }
+        page.push_str(r.code)
+        page.push_str(r.kind)
+        if r.kind == "blob" { page.push_u32_be(r.value.len().to_u32()) }
+        page.push_bytes(r.value)
+    }
+    let size: u64 = 1 << RECORDS_POWER
+    if page.len() > size { fail Problem { message: "could not set up the .dmg's window: the app's name is too long", fix: "use a shorter name" } }
+    fill_to(mut page, size)
+
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(1)
+    out.push_str("Bud1")
+    out.push_u32_be(LIST_AT.to_u32())
+    out.push_u32_be(1 << LIST_POWER.to_u32())
+    out.push_u32_be(LIST_AT.to_u32())
+
+    // The tree: its top block, how many levels are below that, and how much there is in all.
+    fill_to(mut out, 4 + TREE_AT)
+    out.push_u32_be(2)
+    out.push_u32_be(0)
+    out.push_u32_be(records.len().to_u32())
+    out.push_u32_be(1)
+    out.push_u32_be(size.to_u32())
+
+    // The list of blocks. A block's size goes in the low bits of its position, which are free
+    // because every block starts at a multiple of 32.
+    fill_to(mut out, 4 + LIST_AT)
+    out.push_u32_be(3)
+    out.push_u32_be(0)
+    out.push_u32_be((LIST_AT + LIST_POWER).to_u32())
+    out.push_u32_be((TREE_AT + TREE_POWER).to_u32())
+    out.push_u32_be((RECORDS_AT + RECORDS_POWER).to_u32())
+    for _ in 3..256 { out.push_u32_be(0) }
+    out.push_u32_be(1)
+    out.push_byte(4)
+    out.push_str("DSDB")
+    out.push_u32_be(1)
+    // The free space, by size: one block of each size the three above and the header left over.
+    for power in 0..32 {
+        let taken = power <= TREE_POWER || power == LIST_POWER || power == RECORDS_POWER || power == 31
+        out.push_u32_be(if taken { 0 } else { 1 })
+        if !taken { out.push_u32_be(1 << power.to_u32()) }
+    }
+
+    fill_to(mut out, 4 + RECORDS_AT)
+    out.push_bytes(page.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn blob(name: str, code: str, move value: Vec<u8>) -> Record { Record { name: name.clone(), code: code.clone(), kind: "blob", value } }
+
+/// The middle of the icon called `name`, in points from the top left of the window's inside.
+priv fn icon_place(name: str, x: u32, y: u32) -> Record {
+    let at = std.bytes.Bytes.new()
+    at.push_u32_be(x)
+    at.push_u32_be(y)
+    at.push_u32_be(4294967295)
+    at.push_u32_be(4294901760)
+    blob(name, "Iloc", std.bytes.Bytes.into_vec(move at))
+}
+
+/// A property list with `inside`, in the binary form that Finder expects.
+priv fn binary_plist(inside: str, work: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let file = "$work/window.plist"
+    std.sys.write_text(file, "$PLIST_START$inside$PLIST_END") catch { e => fail io_problem("could not write the window's settings", e) }
+    let _ = must("setting up the window", "/usr/bin/plutil", ["-convert", "binary1", file.clone()], "")?
+    std.sys.Fs.read(file) catch { e => fail io_problem("could not read the window's settings", e) }
+}
+
+/// `name` spelled the way a Mac disk keeps it, with each accent after its letter. Finder looks
+/// for that spelling, and an app it can't find is missing from the window.
+priv fn as_on_disk(name: str, work: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    // iconv garbles emoji. They stay the same on the disk, so they sit this out: a control
+    // character, which no name has, keeps the place of each.
+    let sent = ""
+    let kept: Vec<str> = []
+    let plain = true
+    for c in name.chars() {
+        if c >= 128 { plain = false }
+        if c < 65536 { sent.push_char(c) }
+        else {
+            sent.push("\u{1}")
+            kept.push(std.text.from_scalar(c))
+        }
+    }
+    if plain { return name.clone() }
+    let file = "$work/name.txt"
+    std.sys.write_text(file, sent) catch { e => fail io_problem("could not write the app's name", e) }
+    let parts = must("spelling the app's name", "/usr/bin/iconv", ["-f", "UTF-8", "-t", "UTF-8-MAC", file], "")?.split("\u{1}")
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(kept[i - 1]) }
+        out.push(parts[i])
+    }
+    out
+}
+
+/// Sizes in points. The height has room for a name on two lines, and for the path bar that some
+/// people keep at the bottom of every Finder window.
+struct Layout {
+    icon: u32,
+    text: u32,
+    width: u32,
+    height: u32,
+    /// The middle of each icon.
+    app_x: u32,
+    applications_x: u32,
+    y: u32,
+}
+
+/// Finder cuts a name that doesn't fit on two lines, and gives bigger icons longer lines. A name
+/// of 60 letters fits under the big ones.
+pub fn window_layout(file_name: str) -> Layout {
+    let width: u64 = 0
+    // Letters outside the Latin ones can be twice as wide.
+    for c in file_name.chars() { width = width + if c < 768 { 1 } else { 2 } }
+    if width <= 32 { Layout { icon: 128, text: 13, width: 500, height: 300, app_x: 130, applications_x: 370, y: 110 } }
+    else { Layout { icon: 192, text: 12, width: 580, height: 360, app_x: 155, applications_x: 425, y: 138 } }
+}
+
+priv fn push_off(mut out: str, keys: Vec<str>) {
+    for key in keys { out.push("<key>$key</key><false/>") }
+}
+
+priv fn push_numbers(mut out: str, keys: Vec<str>, value: u32) {
+    for key in keys { out.push("<key>$key</key><real>$value</real>") }
+}
+
+/// Where the window opens and which of its parts show.
+priv fn window_settings(l: Layout) -> str {
+    let out = "<key>WindowBounds</key><string>{{200, 200}, {${l.width}, ${l.height}}}</string>"
+    push_off(mut out, ["ShowSidebar", "ContainerShowSidebar", "ShowToolbar", "ShowStatusBar", "ShowPathbar", "ShowTabView", "PreviewPaneVisibility"])
+    out
+}
+
+/// How the icons look. The background is Finder's own, light or dark.
+priv fn icon_settings(l: Layout) -> str {
+    let out = "<key>viewOptionsVersion</key><integer>1</integer><key>arrangeBy</key><string>none</string><key>labelOnBottom</key><true/><key>showIconPreview</key><true/><key>backgroundType</key><integer>0</integer>"
+    push_off(mut out, ["showItemInfo"])
+    push_numbers(mut out, ["iconSize"], l.icon)
+    push_numbers(mut out, ["textSize"], l.text)
+    // The most Finder takes. With more it ignores all of these settings.
+    push_numbers(mut out, ["gridSpacing"], 100)
+    push_numbers(mut out, ["backgroundColorRed", "backgroundColorGreen", "backgroundColorBlue"], 1)
+    push_numbers(mut out, ["gridOffsetX", "gridOffsetY", "scrollPositionX", "scrollPositionY"], 0)
+    out
+}
+
+/// Sets up the window for `disk`, the folder that becomes the `.dmg`. It holds the app `name` and
+/// the Applications shortcut.
+pub fn arrange_window(disk: str, name: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let app = "$name.app"
+    let l = window_layout(app)
+    let records: Vec<Record> = [
+        icon_place(as_on_disk(app, work)?, l.app_x, l.y),
+        icon_place("Applications", l.applications_x, l.y),
+        blob(".", "bwsp", binary_plist(window_settings(l), work)?),
+        blob(".", "icvp", binary_plist(icon_settings(l), work)?),
+        Record { name: ".", code: "icvl", kind: "type", value: std.bytes.of_str("icnv") },
+        Record { name: ".", code: "vSrn", kind: "long", value: [0, 0, 0, 1] },
+    ]
+    let file = finder_file(move records)?
+    std.sys.Fs.write("$disk/.DS_Store", file) catch { e => fail io_problem("could not write the window's settings", e) }
+}

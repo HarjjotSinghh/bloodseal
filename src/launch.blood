@@ -40,7 +40,8 @@ while kill -0 $opened 2>/dev/null; do
     /bin/sleep 0.1
 done
 if [ $stopping -gt 0 ]; then code=0; fi
-# When it worked, all open has to say is that the app quit before it could start waiting.
+# The app did open, and quit before open could start waiting for it.
+if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
 if [ $code -ne 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
 wait $out $err 2>/dev/null
 /bin/rm -r "$pipes"

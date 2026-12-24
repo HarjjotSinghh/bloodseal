@@ -384,6 +384,77 @@ def disk_image(root):
     assert sorted(p.suffix for p in (root / "third").iterdir()) == [".dmg", ".sha256"]
 
 
+def finder_records(data):
+    """What a .DS_Store says, as (name, code, value), read the way Finder walks it."""
+    def numbers(at, count=1):
+        return struct.unpack_from(f">{count}I", data, at)
+
+    def block(number):
+        place = places[number]
+        start, size = place & ~31, 1 << (place & 31)
+        assert start % size == 0 and 4 + start + size <= len(data), f"block {number} is at {start} with {size} bytes"
+        return 4 + start
+
+    assert data[:8] == b"\0\0\0\1Bud1"
+    at, size, again = numbers(8, 3)
+    assert at == again and 4 + at + size <= len(data)
+    count = numbers(4 + at)[0]
+    places = numbers(4 + at + 8, count)
+    after = 4 + at + 8 + 4 * 256  # the list of blocks always has room for 256
+    assert numbers(after)[0] == 1 and data[after + 4:after + 9] == b"\4DSDB"
+    top, levels, total, nodes, page = numbers(block(numbers(after + 9)[0]), 5)
+    assert (levels, nodes, page) == (0, 1, 4096)
+    spot = block(top)
+    below, here = numbers(spot, 2)
+    assert below == 0 and here == total
+    spot += 8
+    records = []
+    for _ in range(total):
+        letters = 2 * numbers(spot)[0]
+        name = data[spot + 4:spot + 4 + letters].decode("utf-16-be")
+        spot += 4 + letters
+        code, kind = data[spot:spot + 4].decode(), data[spot + 4:spot + 8].decode()
+        spot += 8
+        size = 4
+        if kind == "blob":
+            size = numbers(spot)[0]
+            spot += 4
+        records.append((name, code, data[spot:spot + size]))
+        spot += size
+    return records
+
+
+def dmg_window(root):
+    """The .dmg opens as a small window with the app on the left and Applications on the right."""
+    for number, name in enumerate(["Tiny Tool", "😀 Löwe & Söhne 가", "A Remarkably Long Application Name For Checking Finder Labels"]):
+        folder = project(root / str(number), name=name)
+        run(SEAL, "dmg", "--binary", ready_program(), folder)
+        mount = root / f"mount {number}"
+        mount.mkdir()
+        run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, next((folder / "dist").glob("*.dmg")))
+        try:
+            # Finder needs the app's name letter for letter as the disk spells it.
+            shown = [n for n in os.listdir(mount) if not n.startswith(".")]
+            records = finder_records((mount / ".DS_Store").read_bytes())
+        finally:
+            run("/usr/bin/hdiutil", "detach", "-force", mount)
+        app = next(n for n in shown if n.endswith(".app"))
+        assert sorted(shown) == sorted([app, "Applications"])
+        order = [(n.lower().encode("utf-16-be"), code) for n, code, _ in records]
+        assert order == sorted(order)
+        said = {(n, code): value for n, code, value in records}
+        assert {n for n, code in said if code == "Iloc"} == set(shown)
+        window, icons = plistlib.loads(said[".", "bwsp"]), plistlib.loads(said[".", "icvp"])
+        assert not window["ShowToolbar"] and not window["ShowSidebar"] and not window["ShowStatusBar"]
+        assert said[".", "icvl"] == b"icnv" and icons["arrangeBy"] == "none"
+        width, height = [float(n) for n in window["WindowBounds"].strip("{}").split("{")[-1].split(",")]
+        half = icons["iconSize"] / 2
+        (left, top), (right, level) = [struct.unpack(">2I", said[n, "Iloc"][:8]) for n in (app, "Applications")]
+        assert top == level and half < left and left + half < right - half and right + half < width and half < top
+        assert top + half + 40 < height - 32, "no room for the names under the icons"
+        assert icons["iconSize"] == (192 if number == 2 else 128)
+
+
 def other_files_are_safe(root):
     """A .dmg or checksum bloodseal didn't make for this app is never replaced."""
     folder = project(root)
@@ -663,11 +734,13 @@ def github_action(root):
 
 
 CASES = [compiles_and_runs, github_action, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
-         disk_image, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
+         disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
 
 def main():
+    # A shell that starts this in the background makes it ignore Ctrl-C, and every program below it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     failed = 0
     cases = [c for c in CASES if c.__name__ in sys.argv[2:]] or CASES
     with tempfile.TemporaryDirectory(prefix="bloodseal-test-") as top:

@@ -60,6 +60,7 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) ->
     let disk = "$work/disk"
     let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), "$disk/${c.name}.app"], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
+    arrange_window(disk, c.name, work)?
     let made = "$work/$name"
     let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
     if !by.is_ad_hoc() {

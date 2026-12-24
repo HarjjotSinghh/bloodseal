@@ -33,6 +33,8 @@ bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg
 bloodseal doctor    # looks for problems and changes nothing
 ```
 
+The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it.
+
 The settings file is short:
 
 ```toml
