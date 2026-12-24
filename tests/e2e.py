@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tarfile, tempfile, time, traceback, unicodedata, zlib
+import json, os, plistlib, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -3037,7 +3037,146 @@ def tool_on_github(root):
     assert said.endswith("[--generate-notes][/a b/x][/c][/f]"), said
 
 
-CASES = [tool_from_blood, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+@contextmanager
+def fake_github(root):
+    """Answers for api.github.com on this Mac. curl gets here because the program's surroundings name
+    it as the proxy and trust its certificate, so the program itself has nothing in it for tests."""
+    pem = root / "github.pem"
+    run("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=api.github.com",
+        "-addext", "subjectAltName=DNS:api.github.com", "-keyout", root / "github.key", "-out", pem)
+    secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    secure.load_cert_chain(pem, root / "github.key")
+    door = socket.create_server(("127.0.0.1", 0))
+    github = {"status": 200, "body": "", "wait": 0, "asked": []}
+
+    def words(line):
+        text = b""
+        while b"\r\n\r\n" not in text:
+            more = line.recv(4096)
+            if not more:
+                break
+            text += more
+        return text.decode()
+
+    def serve(line):
+        try:
+            with line:
+                assert words(line).startswith("CONNECT api.github.com:443 ")
+                line.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+                with secure.wrap_socket(line, server_side=True) as inside:
+                    github["asked"].append(words(inside))
+                    time.sleep(github["wait"])
+                    inside.sendall(f"HTTP/1.1 {github['status']} x\r\nConnection: close\r\n\r\n{github['body']}".encode())
+        except OSError:
+            pass  # curl hung up, as it should when an answer is slow or too long.
+
+    def listen():
+        while True:
+            try:
+                line, _ = door.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(line,), daemon=True).start()
+
+    threading.Thread(target=listen, daemon=True).start()
+    github["env"] = {"HTTPS_PROXY": f"http://127.0.0.1:{door.getsockname()[1]}", "CURL_CA_BUNDLE": str(pem)}
+    try:
+        yield github
+    finally:
+        door.close()
+
+
+def newer_release(root):
+    """An app that adds the updates package from a git address hears about a newer release, once a day."""
+    shared = root / "shared"
+    shutil.copytree(Path(__file__).resolve().parent.parent / "updates", shared / "updates", ignore=shutil.ignore_patterns(".blood"))
+    git = ["git", "-C", shared, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    run("git", "init", "-q", shared)
+    run(*git, "add", ".")
+    run(*git, "commit", "-qm", "x")
+    run(*git, "tag", "v1.0.0")
+
+    folder = project(root, icon=None)
+    (folder / "src/main.blood").write_text("""namespace tiny
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let have = updates.own_version() ?? "1.0"
+        let now = std.sys.Env.arg(0) is .Some(_)
+        let found = (if now { updates.newer("you/tiny", have)? } else { updates.newer_daily("you/tiny", have, "com.test.tiny")? }) catch { e => {
+            std.sys.Stdio.eprintln("no answer: ${e.message}")
+            return 1
+        } }
+        if found is .Some(r) { std.sys.Stdio.eprintln("$have to ${r.version}: ${r.page} ${r.notes}") } else { std.sys.Stdio.eprintln("$have is the newest") }
+        0
+    }
+}
+""")
+    blood = {**ENV, "BLOOD_PKG_CACHE": str(root / "cache")}
+    run(BLOOD, "pkg", "add", f"file://{shared}", "--tag", "v1.0.0", "--path", "updates", "--caps", "Clock,Env,Fs,Process", cwd=folder, env=blood)
+    run(BLOOD, "check", cwd=folder, env=blood)
+    tool = root / "tiny"
+    run(BLOOD, "build", "--frozen", "tiny.main", "-o", tool, cwd=folder, env=blood)
+    run(SEAL, "build", "--binary", tool, folder)
+    app = folder / "dist/Tiny Tool.app/Contents/MacOS/tiny-tool"
+
+    def release(tag, **more):
+        return json.dumps({"tag_name": tag, "draft": False, "prerelease": False, "body": "Brighter.", **more})
+
+    with fake_github(root) as github:
+        env = {**os.environ, "HOME": str(root / "home"), **github["env"]}
+        for name in ("https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+            env.pop(name, None)
+        (root / "home").mkdir()
+        # This would send the request elsewhere if curl read it.
+        (root / "home/.curlrc").write_text('user-agent = "me"\nproxy = "http://127.0.0.1:1"\n')
+
+        github["body"] = release("v1.10.0")
+        page = "https://github.com/you/tiny/releases/tag/v1.10.0"
+        assert run(app, "now", env=env) == f"1.2.0 to 1.10.0: {page} Brighter.\n"
+        assert run(tool, "now", env=env) == f"1.0 to 1.10.0: {page} Brighter.\n"
+        asked = github["asked"][0].split("\r\n")
+        assert asked[0] == "GET /repos/you/tiny/releases/latest HTTP/1.1", asked
+        assert sorted(asked[1:]) == ["", "", "Accept: application/vnd.github+json", "Host: api.github.com", "User-Agent: updates"], asked
+        for body in (release("v1.2.0"), release("v1.1.9"), release("nightly"), release("v2.0", draft=True), release("v2.0", prerelease=True)):
+            github["body"] = body
+            said = run(app, "now", env=env)
+            assert said == "1.2.0 is the newest\n", (body, said)
+
+        # Everything that can go wrong is a plain failure, soon.
+        for status, body, words in [(404, "{}", "has no releases on GitHub"), (403, "{}", "too many requests"), (429, "{}", "too many requests"), (500, "", "error 500"),
+                                    (200, "<html>", "not about a release"), (200, "", "not about a release"), (200, " " * 3_000_000, "too long")]:
+            github.update(status=status, body=body)
+            said = run(app, "now", env=env, code=1)
+            assert words in said, said
+        github.update(status=200, body=release("v3.0"), wait=9)
+        started = time.monotonic()
+        said = run(app, "now", env=env, code=1)
+        assert "took too long" in said and time.monotonic() - started < 8, said
+        github["wait"] = 0
+        assert "could not reach GitHub" in run(app, "now", env={**env, "HTTPS_PROXY": "http://127.0.0.1:1"}, code=1)
+        # A certificate the Mac doesn't trust.
+        assert "could not reach GitHub" in run(app, "now", env={k: v for k, v in env.items() if k != "CURL_CA_BUNDLE"}, code=1)
+
+        # One request a day, whether it went well or not.
+        memory = root / "home/Library/Caches/com.test.tiny/updates.json"
+        asked = len(github["asked"])
+        for _ in range(2):
+            assert "1.2.0 to 3.0: " in run(app, env=env)
+        assert len(github["asked"]) == asked + 1 and memory.exists()
+        def a_day_later():
+            look = json.loads(memory.read_text())
+            memory.write_text(json.dumps({**look, "at": look["at"] - 86_400}))
+        a_day_later()
+        assert "could not reach GitHub" in run(app, env={**env, "HTTPS_PROXY": "http://127.0.0.1:1"}, code=1)
+        # The release it heard about before still holds.
+        assert "1.2.0 to 3.0: " in run(app, env=env) and len(github["asked"]) == asked + 1
+        a_day_later()
+        github["body"] = release("v3.1")
+        assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
+
+
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
