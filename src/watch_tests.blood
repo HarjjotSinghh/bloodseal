@@ -16,3 +16,17 @@ test "changes are named from the app's folder" {
     assert told(["/w/shared/a.blood", "/w/b"], p) == "shared/a.blood and 1 more file"
     assert told(["/x/a.png", "/w/b", "/w/c"], p) == "/x/a.png and 2 more files"
 }
+
+test "a file that changes after each build stops counting" {
+    let own = Own {}
+    assert others(mut own, ["/w/log.txt"], true) == ["/w/log.txt"]
+    assert others(mut own, ["/w/log.txt", "/w/a.png"], true) == ["/w/log.txt", "/w/a.png"]
+    assert others(mut own, ["/w/log.txt"], true).is_empty()
+    assert own.ignored == ["/w/log.txt"]
+    // The rest still counts, and so does this one's neighbour.
+    assert others(mut own, ["/w/log.txt", "/w/a.png"], false) == ["/w/a.png"]
+    // Someone who saves now and then isn't the app.
+    for quick in [true, true, false, true, true] { assert others(mut own, ["/w/b.txt"], quick) == ["/w/b.txt"] }
+    // Code always counts.
+    for _ in 0..5 { assert others(mut own, ["/w/main.blood", "/w/bloodseal.toml"], true).len() == 2 }
+}

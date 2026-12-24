@@ -3,17 +3,22 @@
 namespace bloodseal
 
 /// Starts the script in `$2` and up beside bloodseal, with the same output. `$1` is a folder for
-/// two notes: the number of the script's process and, once the app has quit, how the script ended.
+/// its notes, here: the number of the script's process and, once the app has quit, how the script ended.
 /// Ctrl-C and a closed terminal reach every process here. Only bloodseal answers them, by stopping
-/// the script itself.
+/// the script itself. A request to end that reaches the whole group does stop the script, so the
+/// shell around it stays to write the second note.
 priv const BESIDE: str = r#"
 notes="$1"; shift
 trap '' INT HUP
 (
-    /bin/sh "$@" & child=$!
+    # The script gets this output. This shell's own words about an ended process go nowhere.
+    exec 3>&2 2>/dev/null
+    trap : TERM
+    /bin/sh "$@" 2>&3 3>&- & child=$!
     echo $child >"$notes/pid"
-    wait $child
-    echo $? >"$notes/code"
+    wait $child; code=$?
+    while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
+    echo $code >"$notes/code"
 ) &
 while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
 "#
@@ -21,16 +26,17 @@ while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
 /// Asks the script with the notes in `$1` to stop the app, and waits until it has.
 priv const STOP: str = r#"
 trap '' INT HUP
-kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
+[ -s "$1/code" ] || kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
 tries=0
-while [ ! -s "$1/code" ] && [ $tries -lt 100 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done
+while [ ! -s "$1/code" ] && [ $tries -lt 150 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done
 [ -s "$1/code" ]
 "#
 
 /// Prints a line for each file in the folder `$1`: when it changed, its size and its path. Hidden
-/// files don't count, nor does what builds make.
+/// files don't count, nor do an editor's copies and what builds make. A link counts as the file it
+/// leads to. One that leads to a folder doesn't count: that may be anything, even the whole disk.
 priv const PROJECT_FILES: str = r#"
-/usr/bin/find "$1" -mindepth 1 \( -name '.*' -o -type d \( -name dist -o -name out -o -name node_modules \) \) -prune -o \( -type f -o -type l \) -exec /usr/bin/stat -f '%Fm %z %Sp%t%N' {} +
+/usr/bin/find "$1" -mindepth 1 \( -name '.*' -o -name '*~' -o -name '#*#' -o -type d \( -name dist -o -name out -o -name node_modules \) \) -prune -o \( -type f -o -type l \) -exec /usr/bin/stat -L -f '%Fm %z %Sp%t%N' {} + | LC_ALL=C /usr/bin/awk '!/^[0-9.]+ [0-9]+ d/'
 "#
 
 /// The same for one file or everything in a folder, whatever the names, links followed.
@@ -42,6 +48,12 @@ priv const ALL_FILES: str = r#"
 /// build: an editor or git may write several in a row.
 priv const PAUSE: u64 = 500_000_000
 priv const SETTLED: u64 = 200_000_000
+
+/// How many times to wait for that. A file that never stays the same can't hold up a build.
+priv const PATIENCE: i64 = 15
+
+/// A change within this time after the app has opened comes from the app or its build, or so it seems.
+priv const AT_ONCE: u64 = 3_000_000_000
 
 /// An open copy of the app.
 priv struct Running {
@@ -65,9 +77,13 @@ pub fn watch(folder: str, args: Vec<str>, sign: Option<str>) needs { std.sys.Env
     let first = source_in(folder)?
     let _ = find_signer(sign, first.config)?
     let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
-    let ended = try rounds(first, args, sign, signals)
+    let app: Option<Running> = .None
+    let ended = try rounds(first, args, sign, signals, mut app)
+    // After an error the app may still be open, with nobody left to stop it.
+    let left = try quit(mut app)
     let closed = try std.sys.Signals.close(move signals)
     ended?
+    left?
     if closed is .Err(e) { fail io_problem("could not stop listening for Ctrl-C", e) }
 }
 
@@ -78,18 +94,23 @@ priv fn source_in(folder: str) -> Source needs { std.sys.Fs, std.sys.Process } f
     Source { project, config }
 }
 
-priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sys.SignalWatcher) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
+/// Builds, opens and waits, over and over. Returns when the app quit by itself or someone asked
+/// bloodseal to stop. The copy that is still open then is in `app`.
+priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sys.SignalWatcher, mut app: Option<Running>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
     let source = first.clone()
-    let app: Option<Running> = .None
     let opened = false
+    let own = Own {}
     loop {
         let seen = files_of(source)?
-        let built = try build_once(mut source, mut seen, sign)
+        let built = try build_once(mut source, mut seen, sign, signals)
         // The compiler gets Ctrl-C too, so a build that failed may be no failure.
-        if stopped(signals, 0)? { return quit(app)? }
+        if stopped(signals, 0)? { return }
+        // The app may have quit during the build.
+        if has_ended(mut app)? { return }
         match built {
-            .Ok(at) => {
-                quit(app)?
+            .Ok(done) => {
+                let .Some(at) = done else { return }
+                quit(mut app)?
                 app = .Some(open_beside(at, source.config, args, opened)?)
                 if !opened { say("Watching for changes. Ctrl-C stops ${source.config.name}.") }
                 opened = true
@@ -99,29 +120,37 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
                 say(if app is .Some(_) { "The last copy that did build stays open. Waiting for changes." } else { "Waiting for changes." })
             }
         }
+        let since = std.time.Timer.start()
         // Until something has changed.
         loop {
             let started = std.time.Timer.start()
             let now = files_of(source)?
             // A project with very many files shouldn't keep the disk busy.
             let took = started.elapsed_ns()
-            if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return quit(app)? }
-            if app is .Some(copy) {
-                if is_there("${copy.notes}/code")? {
-                    if ended_well(copy)? { return }
-                    app = .None
-                    say("Waiting for changes.")
-                }
+            // On a busy Mac an app can take many seconds to open.
+            if app is .Some(copy) { if !is_there("${copy.notes}/open")? { since = std.time.Timer.start() } }
+            if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return }
+            if app is .Some(_) {
+                if has_ended(mut app)? { return }
+                if app is .None { say("Waiting for changes.") }
             }
             if now == seen { continue }
-            loop {
-                if stopped(signals, SETTLED)? { return quit(app)? }
+            let quick = since.elapsed_ns() < AT_ONCE
+            for _ in 0..PATIENCE {
+                if stopped(signals, SETTLED)? { return }
                 let again = files_of(source)?
                 if again == now { break }
                 now = again
             }
-            let names = changed(seen, now)
-            if names.is_empty() { continue }
+            let known = own.ignored.len()
+            let names = others(mut own, changed(seen, now), quick)
+            for i in known..own.ignored.len() {
+                say("note: ${told([own.ignored[i].clone()], source.project)} changes after each build, so the app or the build seems to write it. It doesn't count from now on.")
+            }
+            if names.is_empty() {
+                seen = now
+                continue
+            }
             say("")
             say("${told(names, source.project)} changed, building again")
             break
@@ -129,15 +158,59 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
     }
 }
 
-/// One build. `source` gets the settings as they are now, and `seen` the files as they were just
-/// before the compiler read them: what `before_build` makes is no change, and what someone saves
-/// during the build is.
-priv fn build_once(mut source: Source, mut seen: str, sign: Option<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// One build, or `None` when someone asked bloodseal to stop before it. `source` gets the settings
+/// as they are now, and `seen` the files as they were just before the compiler read them: what
+/// `before_build` makes is no change, and what someone saves during the build is.
+priv fn build_once(mut source: Source, mut seen: str, sign: Option<str>, signals: std.sys.SignalWatcher) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     source = source_in(source.project.folder)?
     let signer = find_signer(sign, source.config)?
-    if !source.config.before_build.is_empty() { prepare(source.project, source.config)? }
-    seen = files_of(source)?
-    build_any(source.project, source.config, BuildOptions { signer, prepared: true })?
+    if !source.config.before_build.is_empty() {
+        let prepared = try prepare(source.project, source.config)
+        seen = files_of(source)?
+        prepared?
+        if stopped(signals, 0)? { return .None }
+        // It can take long enough for someone to change the settings meanwhile.
+        source = source_in(source.project.folder)?
+        signer = find_signer(sign, source.config)?
+    } else {
+        seen = files_of(source)?
+    }
+    .Some(build_any(source.project, source.config, BuildOptions { signer, prepared: true })?)
+}
+
+/// The files that the app or the build writes itself. Without a look at them, an app that keeps a
+/// file in its project would be opened again and again.
+pub struct Own {
+    /// Changed at once after the last build, and after the last two.
+    once: Vec<str> = [],
+    twice: Vec<str> = [],
+    /// Changed at once after three builds in a row, and no longer count.
+    ignored: Vec<str> = [],
+}
+
+/// The files in `names` that count as changes. `quick` is for a change at once after a build. Code
+/// and settings always count, however fast someone saves them.
+pub fn others(mut own: Own, names: Vec<str>, quick: bool) -> Vec<str> {
+    let left: Vec<str> = []
+    let once: Vec<str> = []
+    let twice: Vec<str> = []
+    for name in names {
+        if own.ignored.contains(name) { continue }
+        if quick && !name.ends_with(".blood") && !name.ends_with("/bloodseal.toml") {
+            if own.twice.contains(name) {
+                own.ignored.push(name.clone())
+                continue
+            }
+            if own.once.contains(name) { twice.push(name.clone()) }
+            once.push(name.clone())
+        }
+        left.push(name.clone())
+    }
+    if !left.is_empty() {
+        own.once = once
+        own.twice = twice
+    }
+    left
 }
 
 /// Whether someone asked bloodseal to stop, now or in the next `wait` nanoseconds.
@@ -151,16 +224,29 @@ priv fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Runnin
     let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
     let before = before_a_crash(c)?
     let all: Vec<str> = ["-c", BESIDE.clone(), "bloodseal", notes.clone()]
-    for a in launch_args(app, c, args, "$notes/number", behind) { all.push(a.clone()) }
+    for a in launch_args(app, c, args, notes, behind) { all.push(a.clone()) }
     let _ = show("/bin/sh", all, "")?
     Running { config: c.clone(), app: app.clone(), notes, before }
 }
 
 /// Stops the open copy, if there is one.
-priv fn quit(app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    let .Some(copy) = app else { return }
-    if !ask("/bin/sh", ["-c", STOP.clone(), "bloodseal", copy.notes.clone()], "")?.ok { say("note: ${copy.config.name} did not quit; close it yourself") }
+priv fn quit(mut app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let .Some(copy) = app.clone() else { return }
+    app = .None
+    if !ask("/bin/sh", ["-c", STOP.clone(), "bloodseal", copy.notes.clone()], "")?.ok {
+        // The script still writes to its notes when the app does quit.
+        say("note: ${copy.config.name} did not quit; close it yourself")
+        return
+    }
     std.sys.Fs.remove_tree(copy.notes) catch { e => fail io_problem("could not tidy up", e) }
+}
+
+/// Whether the open copy has quit without an error. `app` is empty after any end.
+priv fn has_ended(mut app: Option<Running>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let .Some(copy) = app.clone() else { return false }
+    if !is_there("${copy.notes}/code")? { return false }
+    app = .None
+    ended_well(copy)?
 }
 
 /// Whether the copy that has just quit did so without an error. Says so when it didn't.
