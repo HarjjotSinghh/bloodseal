@@ -17,6 +17,7 @@ if "/" in BLOOD:
 ENV = {**os.environ, "BLOOD": BLOOD}
 # The file in a .dmg that says how to open the app.
 HELP = "How to open.txt"
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 CERTIFICATE = Path(__file__).resolve().parent.parent / "scripts/test-certificate.sh"
 
 
@@ -233,15 +234,14 @@ based_on = ["public.content", "com.test.tiny.List", "public.jsno"]
     note, page = root / "a.tinysealednote", root / "a.tinypage"
     note.write_text("{}")
     page.write_text("")
-    register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     ask = "ObjC.import('AppKit'); function run([f]) { return $.NSWorkspace.sharedWorkspace.typeOfFileError(f, null).js }"
-    run(register, "-f", app)
+    run(LSREGISTER, "-f", app)
     try:
         assert run("/usr/bin/osascript", "-l", "JavaScript", "-e", ask, note).strip() == "com.test.tiny.sealed-note"
         # macOS drops a type that is only public.content.
         assert run("/usr/bin/osascript", "-l", "JavaScript", "-e", ask, page).strip() == "com.test.tiny.page"
     finally:
-        run(register, "-u", app)
+        run(LSREGISTER, "-u", app)
 
     # A new picture makes the app out of date, and a resource can't take its place.
     png(picture, 1024, 1024)
@@ -4110,6 +4110,11 @@ def main():
                 if fault:
                     failed += 1
                     print(fault)
+        # macOS remembers each app it has seen, even one that is long gone.
+        seen = subprocess.run([LSREGISTER, "-dump"], capture_output=True, text=True, errors="replace").stdout
+        apps = sorted(set(re.findall(rf"^path: +({re.escape(str(Path(top).resolve()))}/.+?)(?: \(0x\w+\))?$", seen, re.M)))
+        if apps:
+            subprocess.run([LSREGISTER, "-u", *apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f"{len(cases) - failed} of {len(cases)} passed")
     return 1 if failed else 0
 
