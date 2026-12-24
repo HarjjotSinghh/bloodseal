@@ -2961,6 +2961,27 @@ def no_program_here(root):
     assert 'name = "Lamp"' in text and "command =" not in text, text
 
 
+def first_settings(root):
+    """What init takes from the project: its repository, and a picture in one of the usual places."""
+    top = root / "work"
+    folder = top / "app"
+    (folder / "logo").mkdir(parents=True)
+    (folder / "package.blood").write_text('Package { name: "app", src: ".", entry: "app.main" }\n')
+    (folder / "main.blood").write_text("namespace app\n\npub fn main() -> u8 { 0 }\n")
+    png(folder / "logo/icon.png", 1024, 1024)
+    run("/usr/bin/git", "init", "-q", top)
+    run("/usr/bin/git", "-C", top, "remote", "add", "origin", "git@github.com:ann/night-light.git")
+    settings = folder / "bloodseal.toml"
+    run(SEAL, "init", folder)
+    text = settings.read_text()
+    assert 'name = "Night Light"' in text and 'id = "io.github.ann.night-light"' in text and 'icon = "logo/icon.png"' in text, text
+    assert "# package.blood has no version to follow" in text, text
+    settings.unlink()
+    run(SEAL, "init", "--tool", folder)
+    text = settings.read_text()
+    assert '# homepage = "https://github.com/ann/night-light"' in text and "command =" not in text, text
+
+
 def first_steps(root):
     """What newcomers run into says what to do next."""
     guide = (Path(__file__).resolve().parent.parent / "docs/first-app.md").read_text()
@@ -4605,7 +4626,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, no_program_here, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, no_program_here, first_settings, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 

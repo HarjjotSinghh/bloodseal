@@ -53,6 +53,8 @@ pub struct Start {
     tool: bool = false,
     /// What people type to run the tool, when its name doesn't say.
     command: str = "",
+    /// The address of its repository on GitHub, or "".
+    page: str = "",
 }
 
 pub fn first_config(s: Start) -> str {
@@ -61,7 +63,7 @@ pub fn first_config(s: Start) -> str {
     if s.id.starts_with("io.github.") { out.push("# From your GitHub name. With a domain of your own, use that backwards. Don't change it once people have the ${if s.tool { "tool" } else { "app" }}.\n") }
     if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share it: your domain backwards, then its name. Without a domain: io.github.yourname, then its name.\n") }
     out.push("id = ${toml.format_toml_string(s.id)}\n")
-    if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
+    if !s.version.is_empty() { out.push("# package.blood has no version to follow, so raise this one for each release.\nversion = ${toml.format_toml_string(s.version)}\n") }
     if s.tool {
         out.push("# A program for the terminal, with no app around it.\nkind = \"tool\"\n")
         if !s.command.is_empty() { out.push("# What people type to run it.\ncommand = ${toml.format_toml_string(s.command)}\n") }
@@ -71,7 +73,7 @@ pub fn first_config(s: Start) -> str {
     if s.square_icon { out.push("# Gives the square picture the rounded shape of other Mac icons.\nmac_icon_shape = true\n") }
     if !s.resources.is_empty() { out.push("# Your code looks for these in the app's Resources folder.\n${resources_line(s.resources)}\n") }
     out.push("min_macos = \"$DEFAULT_MIN_MACOS\"\n")
-    if s.tool { out.push("# With these two, bloodseal tar also writes the file Homebrew installs the tool from.\n# about = \"What it does, in a few words\"\n# homepage = \"https://github.com/you/your-tool\"\n") }
+    if s.tool { out.push("# With these two, bloodseal tar also writes the file Homebrew installs the tool from.\n# about = \"What it does, in a few words\"\n# homepage = \"${if s.page.is_empty() { "https://github.com/you/your-tool" } else { s.page }}\"\n") }
     out
 }
 
@@ -81,8 +83,9 @@ pub const ICON_HINT: str = "# icon = \"icon.png\"  # square, 1024 by 1024 pixels
 /// The first file that looks like the app's icon and can be one: in the app's folder, then in the
 /// folders above it, up to the workspace's. An `.icns` was made for a Mac, so it comes first.
 pub fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
-    let places: Vec<str> = ["", "assets/", "icon/", "icons/", "resources/", "brand/", "docs/"]
-    let names: Vec<str> = ["AppIcon.icns", "icon.icns", "icon.png", "AppIcon.png", "icon-1024.png"]
+    let places: Vec<str> = ["", "assets/", "icon/", "icons/", "resources/", "brand/", "logo/", "docs/"]
+    let known = known_as(p.manifest.name)
+    let names: Vec<str> = ["AppIcon.icns", "icon.icns", "${if known.is_empty() { "app" } else { known }}.icns", "icon.png", "AppIcon.png", "icon-1024.png"]
     let up = ""
     for _ in 0..32 {
         for place in places {
@@ -160,6 +163,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool)
     let remote = github_remote(p.folder)?
     let called = if name.is_empty() { first_name(p, remote) } else { name.clone() }
     let picture = if tool { "" } else if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
+    let repository = github_repository(remote)
     let owned = if id.is_empty() { github_id(remote) } else { "" }
     let start = Start {
         id: if id.is_empty() { "${if owned.is_empty() { PLACEHOLDER_ID } else { owned }}${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
@@ -170,6 +174,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool)
         // Blood calls the program after the package, so people may know it by that name.
         command: if tool { own_command(p.manifest.name, called) } else { "" },
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
+        page: if repository.is_empty() { "" } else { "https://github.com/$repository" },
         name: called,
     }
     let typed = if start.command.is_empty() { slug(start.name) } else { start.command.clone() }
