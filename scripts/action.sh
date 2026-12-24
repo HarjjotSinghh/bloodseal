@@ -98,9 +98,15 @@ unset CERTIFICATE CERTIFICATE_PASSWORD
 
 "$seal" dmg ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
 "$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER"
-if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee -a "$work/said"; fi
-for name in app:Built dmg:Packed checksum:"Checksum in" cask:Wrote; do
-    echo "${name%%:*}=$(sed -n "s/^${name#*:} //p" "$work/said")" >>"${GITHUB_OUTPUT:-/dev/stdout}"
-done
-app="$(sed -n 's/^Built //p' "$work/said")"
-echo "version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" >>"${GITHUB_OUTPUT:-/dev/stdout}"
+if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee "$work/said-cask"; else : >"$work/said-cask"; fi
+# usage: last WORDS FILE   The rest of the last line that starts with WORDS. A script that
+# `before_build` runs may print such lines too, always before bloodseal's own.
+last() { sed -n "s/^$1 //p" "$2" | tail -n 1; }
+app="$(last Built "$work/said")"
+{
+    echo "app=$app"
+    echo "dmg=$(last Packed "$work/said")"
+    echo "checksum=$(last "Checksum in" "$work/said")"
+    echo "cask=$(last Wrote "$work/said-cask")"
+    echo "version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+} >>"${GITHUB_OUTPUT:-/dev/stdout}"

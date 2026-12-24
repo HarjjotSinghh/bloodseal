@@ -17,11 +17,21 @@ pub fn disks_from(info: str, work: str) -> Vec<str> {
     devices
 }
 
+/// Closes the disk at `at`, a device or a folder. Something like Spotlight may be looking at the
+/// disk just then, and on macOS 26 even `-force` can say it is busy, so this tries for a while.
+priv fn close_disk(at: str) needs { std.sys.Process } fails { Problem } {
+    for _ in 0..5 {
+        if ask("/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?.ok { return }
+        let _ = ask("/bin/sleep", ["1"], "")?
+    }
+    let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?
+}
+
 /// Closes the disks still open from files in `work`. On a busy Mac hdiutil sometimes makes an APFS
 /// image and leaves it open, and then nothing else may use the file.
 pub fn close_disks(work: str) needs { std.sys.Process } fails { Problem } {
     for device in disks_from(must("looking for open disks", "/usr/bin/hdiutil", ["info"], "")?, work) {
-        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", device.clone()], "")?
+        close_disk(device)?
     }
 }
 
@@ -33,10 +43,7 @@ priv fn mark_disk_icon(image: str, at: str) needs { std.sys.Fs, std.sys.Process 
     std.sys.Fs.make_dir_all(at) catch { e => fail io_problem("could not make a folder for the disk", e) }
     let _ = must("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "")?
     let marked = try must("setting the disk's icon", "/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", HAS_ICON, at.clone()], "")
-    // Something like Spotlight may be looking at the disk just then.
-    if !ask("/usr/bin/hdiutil", ["detach", "-quiet", at.clone()], "")?.ok {
-        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?
-    }
+    if !ask("/usr/bin/hdiutil", ["detach", "-quiet", at.clone()], "")?.ok { close_disk(at)? }
     if marked is .Err(e) { fail e.clone() }
 }
 

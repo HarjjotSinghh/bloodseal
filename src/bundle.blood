@@ -252,7 +252,7 @@ pub fn minimum_fault(program_min: str, c: Config) -> str {
 }
 
 /// The compiler as a path that still works from another folder.
-priv fn compiler_path() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+pub fn compiler_path() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
     let program = compiler()
     if !program.contains("/") { return program }
     std.sys.Fs.resolve(program) catch { e => fail io_problem("could not find the compiler in BLOOD", e) }
@@ -274,7 +274,13 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
-        let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
+        let _ = ask(blood, ["--version"], "/") catch { e => fail no_compiler(e) }
+        // Nothing else tells Blood which release the packages go with.
+        let locked = locked_version(p)?
+        if !locked.is_empty() && pinned_version(p)?.is_empty() {
+            let have = version_in(ask(blood, ["--version"], "/")?.out)
+            if have != locked { fail Problem { message: "the app did not build: its packages are for Blood $locked and this is Blood $have", fix: "add toolchain: \"$locked\" to ${pin_place(p)?}, or run blood pkg update" } }
+        }
         if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
         fail Problem { message: "the app did not build", fix: if c.before_build.is_empty() { "fix the errors above; blood check shows them too. When a script has to run first, name it in $CONFIG_FILE: before_build = [\"./setup.sh\"]" } else { "fix the errors above; blood check shows them too" } }
     }

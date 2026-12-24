@@ -35,6 +35,15 @@ def run(*args, code=0, env=ENV, cwd=None):
     return said
 
 
+def close_disk(at):
+    # Something in macOS may still be looking at the disk, and then even -force says it is busy.
+    for _ in range(10):
+        if subprocess.run(["/usr/bin/hdiutil", "detach", "-force", str(at)], capture_output=True).returncode == 0:
+            return
+        time.sleep(1)
+    run("/usr/bin/hdiutil", "detach", "-force", at)
+
+
 def project(root, extra="", icon=(1024, 1024), name="Tiny Tool"):
     folder = root / "tiny app"
     (folder / "src").mkdir(parents=True)
@@ -471,6 +480,13 @@ esac
     (root / "offline").touch()
     said = run(SEAL, "build", folder, code=1, env=env)
     assert "blood pkg fetch could not get its packages: pkg: no network" in said and "try again if the download failed" in said, said
+    # Without a toolchain line, nothing makes Blood run as the release the packages are for.
+    package = folder / "package.blood"
+    pinned = package.read_text()
+    package.write_text(pinned.replace('    toolchain: "0.0.22"\n', ""))
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "its packages are for Blood 0.0.20 and this is Blood 0.0.22" in said and '"0.0.20" to package.blood' in said, said
+    package.write_text(pinned)
     (root / "offline").unlink()
     assert "Built " in run(SEAL, "build", folder, env=env)
     # Packages that are here already are enough, network or not.
@@ -479,14 +495,34 @@ esac
     assert "Built " in said and "no network" not in said, said
     assert all(line.startswith(f"{folder}: ") for line in (root / "asked").read_text().splitlines() if "pkg" in line or ": build" in line)
 
-    # Without a toolchain line, the lock says which release the packages go with.
-    package = folder / "package.blood"
+    # doctor and github read the lock too.
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
     said = run(SEAL, "doctor", folder, env=env, code=1)
     assert "the app's packages are for Blood 0.0.20 and this is Blood 0.0.22" in said, said
     run("/usr/bin/git", "init", "-q", folder)
     run(SEAL, "github", folder, env=env)
     assert "blood: '0.0.20'" in (folder / ".github/workflows/release.yml").read_text()
+
+
+def blood_versions(root):
+    """Blood runs as the release that the package.blood around it names, so the folder counts."""
+    folder = project(root)
+    package = folder / "package.blood"
+    other = root / "other"
+    other.mkdir()
+    old = "0.0.1"  # on its own, or scripts/use-blood.sh would change it
+    (other / "package.blood").write_text(package.read_text().split("    toolchain")[0] + f'    toolchain: "{old}"\n}}\n')
+    offline = {**ENV, "BLOOD_TOOLCHAIN_AUTO": "0"}
+    said = run(SEAL, "doctor", folder, env=offline, cwd=other)
+    assert "the version the app asks for" in said, said
+
+    # A release that isn't here is only looked for at the next build.
+    shutil.copy(other / "package.blood", package)
+    assert "the app needs Blood 0.0.1, which is not here yet" in run(SEAL, "doctor", folder)
+    assert "run blood toolchain install 0.0.1" in run(SEAL, "doctor", folder, code=1, env=offline)
+    assert "can't run the Blood compiler" in run(SEAL, "doctor", folder, code=1, env={**ENV, "BLOOD": str(root / "gone")})
+    # Unless Blood was told to stay as it is.
+    assert "the app needs Blood 0.0.1 and this is Blood" in run(SEAL, "doctor", folder, code=1, env={**ENV, "BLOOD_TOOLCHAIN": "local"})
 
 
 def signing(root):
@@ -795,7 +831,7 @@ def disk_image(root):
         assert (mount / ".VolumeIcon.icns").read_bytes() == (mount / "Tiny Tool.app/Contents/Resources/AppIcon.icns").read_bytes()
         assert has_own_icon(mount)
     finally:
-        run("/usr/bin/hdiutil", "detach", "-force", mount)
+        close_disk(mount)
     assert not leftovers(folder / "dist")
     assert str(root) not in run("/usr/bin/hdiutil", "info"), "a disk is still open"
     run(SEAL, "dmg", "--no-build", folder)  # packing twice replaces the first
@@ -809,7 +845,7 @@ def disk_image(root):
         assert not (mount / ".VolumeIcon.icns").exists() and not has_own_icon(mount)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", mount / "Tiny Tool.app")
     finally:
-        run("/usr/bin/hdiutil", "detach", "-force", mount)
+        close_disk(mount)
     folder = root / "tiny app"
 
     # Only the .dmg goes to --out. The app stays where doctor and --no-build look for it.
@@ -953,7 +989,7 @@ def full_disk(root):
         assert "making the .dmg failed" in said and "No space left on device" in said, said
         assert not leftovers(mount) and not list(mount.glob("*.dmg*"))
     finally:
-        run("/usr/bin/hdiutil", "detach", "-force", mount)
+        close_disk(mount)
 
 
 def finder_records(data):
@@ -1009,7 +1045,7 @@ def dmg_window(root):
             shown = [n for n in os.listdir(mount) if not n.startswith(".")]
             records = finder_records((mount / ".DS_Store").read_bytes())
         finally:
-            run("/usr/bin/hdiutil", "detach", "-force", mount)
+            close_disk(mount)
         app = next(n for n in shown if n.endswith(".app"))
         assert sorted(shown) == sorted([app, "Applications"])
         assert app == unicodedata.normalize("NFD", f"{name}.app")
@@ -1132,7 +1168,7 @@ def other_disks(root):
         assert os.listdir(disk / "Apps") == ["Tiny Tool.app"]
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", disk / "Apps/Tiny Tool.app")
     finally:
-        run("/usr/bin/hdiutil", "detach", "-force", disk)
+        close_disk(disk)
 
 
 def installed_places(root):
@@ -1417,7 +1453,10 @@ puts JSON.generate(SEEN)
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
-    folder = project(root)
+    folder = project(root, 'before_build = ["./setup.sh"]\n')
+    # It prints lines like bloodseal's own, which must not end up in the outputs.
+    (folder / "setup.sh").write_text("#!/bin/sh\nprintf '%s\\n' 'Built pkg' 'Packed pkg' 'Checksum in pkg' 'Wrote pkg/.stamp'\n")
+    (folder / "setup.sh").chmod(0o755)
     home, temp, outputs = root / "home", root / "temp", root / "outputs"
     (home / "Library/Preferences").mkdir(parents=True)
     temp.mkdir()
@@ -1527,7 +1566,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

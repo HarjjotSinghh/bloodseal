@@ -23,6 +23,9 @@ Fixed:
 - `bloodseal init --icon` looks for the picture in the folder you are in, then in the app's, and refuses one that can't be the app's icon.
 - A resource called `AppIcon.icns`, in any capitals, gets a clear message.
 - `bloodseal doctor --sign` gives advice for the signer you named.
+- `bloodseal doctor` no longer calls it a problem when the app names another Blood release than yours. Blood switches to that release by itself, and doctor now says whether it is on this Mac already.
+- When the build fails because the app's packages belong to another Blood release, bloodseal says which `toolchain` line to add.
+- A `.dmg` is made even when something in macOS keeps its disk busy for a few seconds.
 
 ## 0.5.0
 
