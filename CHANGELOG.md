@@ -7,6 +7,7 @@
 - `bloodseal install` builds the app and puts it in your Applications folder, or in another folder with `--to`. It replaces an earlier version of the same app, once that is closed.
 - `bloodseal zip` packs the app in a `.zip`, with a checksum. It makes the same checks as `bloodseal dmg`.
 - `build = "git"` numbers each build after the commits in your repository.
+- `before_build = ["../scripts/deps.sh"]` runs a script before each build, for apps that get packages or build a C library first. See [docs/config.md](docs/config.md#before-each-build).
 - `icon` and `resources` can lead to anywhere in the app's workspace, such as `icon = "../../assets/icon.png"`.
 - `bloodseal init` finds an icon in more places, up to the workspace's folder, and passes over anything that can't be an app icon.
 - On APFS disks, which Macs use, a new build now takes the old one's place in a single step. Stopping bloodseal at any moment leaves a whole app behind.

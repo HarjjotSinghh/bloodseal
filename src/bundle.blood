@@ -276,8 +276,29 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     if !show("/usr/bin/env", args, p.folder)? {
         let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
         if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
-        fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" }
+        fail Problem { message: "the app did not build", fix: if c.before_build.is_empty() { "fix the errors above; blood check shows them too. When a script has to run first, name it in $CONFIG_FILE: before_build = [\"./setup.sh\"]" } else { "fix the errors above; blood check shows them too" } }
     }
+}
+
+/// The program in `before_build`, when it is one of the app's own files and not on the `PATH`.
+pub fn own_script(p: Project, c: Config) -> Option<str> {
+    if c.before_build.is_empty() || !c.before_build[0].contains("/") { return .None }
+    let script = c.before_build[0].clone()
+    .Some(if script.starts_with("/") { script } else { std.path.normalize("${p.folder}/$script") })
+}
+
+pub fn no_script(script: str) -> Problem { Problem { message: "before_build names $script, which does not exist", fix: "check the path in $CONFIG_FILE; it starts from the app's folder" } }
+
+/// Runs what the app needs before each build, such as a script that gets its packages. It is told
+/// which compiler is used and the oldest macOS the app is for.
+priv fn prepare(p: Project, c: Config) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if c.before_build.is_empty() { return }
+    if own_script(p, c) is .Some(script) { if !is_there(script)? { fail no_script(script) } }
+    let words = join(c.before_build, " ")
+    say("Running $words")
+    let args: Vec<str> = ["BLOOD=${compiler_path()?}", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}"]
+    for w in c.before_build { args.push(w.clone()) }
+    if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "$words, which before_build runs, did not work", fix: "see what it said above; it runs in ${p.folder}" } }
 }
 
 /// Builds, signs and checks the app, then puts it in place of the last build.
@@ -286,6 +307,8 @@ pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { 
     let app = "$out/${c.name}.app"
     // Asked now, so that nobody waits for a build that can't be saved.
     let _ = check_replaceable(app, c.id)?
+    // First of all: it may make the icon or the resources too.
+    if options.binary.is_empty() { prepare(p, c)? }
     let work = make_work_folder(out)?
     let result = try assemble(p, c, options, work, app)
     tidy_up(work, result is .Err(_))?

@@ -49,6 +49,8 @@ pub struct Config {
     /// The certificate to sign with. Ad hoc when empty.
     sign_with: str = "",
     build_flags: Vec<str> = [],
+    /// A program to run before each build, then its words.
+    before_build: Vec<str> = [],
     /// The rest is for Homebrew. The app's web page:
     homepage: str = "",
     /// What the app does, in a few words.
@@ -166,6 +168,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }
         else if e.key == "build_flags" { c.build_flags = texts_of(e.key, e.value)? }
+        else if e.key == "before_build" { c.before_build = texts_of(e.key, e.value)? }
         else if e.key == "info" { c.info = info_of(e.value)? }
         else if e.key == "entitlements" { c.entitlements = entitlements_of(e.value)? }
         else if e.key == "documents" {
@@ -216,6 +219,7 @@ priv fn check_config(c: Config) fails { Problem } {
     if !c.homepage.is_empty() && !is_web_address(c.homepage) { fail Problem { message: "$CONFIG_FILE: homepage must be a web address that starts with https://", fix: "homepage = \"https://github.com/you/${program_name(c)}\"" } }
     if !c.downloads.is_empty() && !is_web_address(c.downloads.replace("{version}", "1")) { fail Problem { message: "$CONFIG_FILE: downloads must be a web address that starts with https://", fix: "give the folder the .dmg is in, such as downloads = \"https://example.com/files\"; {version} stands for the version" } }
     if letters(c.about) > 80 { fail Problem { message: "$CONFIG_FILE: about is longer than 80 characters", fix: "say what the app does in a few words" } }
+    if !c.before_build.is_empty() && c.before_build[0].trim().is_empty() { fail Problem { message: "$CONFIG_FILE: before_build names no program", fix: "before_build = [\"./setup.sh\"]" } }
     for f in c.build_flags {
         if !is_build_flag(f) { fail Problem { message: "$CONFIG_FILE: \"$f\" can't go in build_flags", fix: "use --opt=..., --lto=..., --pgo=..., --symbols or --frozen, each as one entry" } }
     }

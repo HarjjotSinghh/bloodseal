@@ -34,6 +34,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
+| `before_build` | none | A program to run before each build, then its words, such as `["../scripts/deps.sh"]`. See [below](#before-each-build). |
 | `homepage` | none | The app's web page. Only `bloodseal cask` uses this and the next two. See [homebrew.md](homebrew.md). |
 | `about` | none | What the app does, in 80 characters or fewer. |
 | `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
@@ -41,6 +42,18 @@ microphone = "Lamp listens for a clap to switch the light on."
 Paths start from the app's folder. In a workspace they can lead to anywhere in it, so `icon = "../../assets/icon.png"` works; without a `workspace.blood` they can't leave the app's folder. Links count as what they lead to. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
 
 In TOML, a plain setting has to come before the first `[table]`. A setting that ended up under a table by mistake is an error.
+
+## Before each build
+
+Some apps have a script that must run before `blood build`: it gets packages, builds a C library or draws the icon. Name it, and bloodseal runs it each time it builds, on GitHub too:
+
+```toml
+before_build = ["../scripts/deps.sh"]
+```
+
+The list holds a program and the words it gets. There is no shell in between, so `&&` and `*` have no meaning; put them in a script. A path starts from the app's folder, and the program runs there. A name without a `/` is looked up on the `PATH`. `BLOOD` holds the compiler that bloodseal uses, and `MACOSX_DEPLOYMENT_TARGET` holds `min_macos`.
+
+It runs before every build, so let it leave at once when there is nothing to do. When it fails, the build stops. `--binary` and `--no-build` skip it.
 
 ## Permissions
 
