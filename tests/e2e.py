@@ -191,6 +191,57 @@ MODE = "a <b> & c"
     assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
 
 
+def own_file_types(root):
+    """The app's own kind of file has its name, its picture and its type, and macOS agrees."""
+    folder = project(root, """[[documents]]
+name = "Tiny sealed note"
+extensions = ["tinysealednote"]
+own_type = "com.test.tiny.sealed-note"
+based_on = ["public.json"]
+icon = "pictures/note.png"
+default = true
+[[documents]]
+name = "Tiny list"
+extensions = ["json"]
+own_type = "com.test.tiny.list"
+icon = "pictures/note.png"
+""")
+    (folder / "pictures").mkdir()
+    picture = folder / "pictures/note.png"
+    assert "the icon pictures/note.png does not exist" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    png(picture, 512, 512)
+    said = run(SEAL, "doctor", folder)
+    assert "the icon pictures/note.png is 512 pixels wide" in said, said
+    assert 'use types = ["public.json"]' in said and "tinysealednote" not in said, said
+
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    app = folder / "dist/Tiny Tool.app"
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert info["CFBundleDocumentTypes"][0]["LSItemContentTypes"] == ["com.test.tiny.sealed-note"]
+    assert info["UTExportedTypeDeclarations"][0] == {
+        "UTTypeIdentifier": "com.test.tiny.sealed-note", "UTTypeDescription": "Tiny sealed note", "UTTypeConformsTo": ["public.json"],
+        "UTTypeIconFile": "document-1.icns", "UTTypeTagSpecification": {"public.filename-extension": ["tinysealednote"]}}
+    assert {p.name for p in (app / "Contents/Resources").glob("*.icns")} == {"AppIcon.icns", "document-1.icns"}
+
+    note = root / "a.tinysealednote"
+    note.write_text("{}")
+    register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    ask = "ObjC.import('AppKit'); function run([f]) { return $.NSWorkspace.sharedWorkspace.typeOfFileError(f, null).js }"
+    run(register, "-f", app)
+    try:
+        assert run("/usr/bin/osascript", "-l", "JavaScript", "-e", ask, note).strip() == "com.test.tiny.sealed-note"
+    finally:
+        run(register, "-u", app)
+
+    # A new picture makes the app out of date, and a resource can't take its place.
+    png(picture, 1024, 1024)
+    assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
+    (folder / "Document-1.icns").write_bytes(b"icns")
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text().replace("[[documents]]", 'resources = ["Document-1.icns"]\n[[documents]]', 1))
+    assert "has the name bloodseal gives the icon" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+
+
 def licenses(root):
     """What others wrote and the app contains comes with its licenses, from wherever they are kept."""
     folder = project(root)
@@ -3782,7 +3833,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, watches_the_files, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
