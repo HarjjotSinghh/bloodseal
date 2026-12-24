@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `bloodseal github` refuses a made-up id, one that starts with `com.example.`, because the first release with it would fail. `dmg`, `zip`, `tar` and `cask` print a note about it. If you have no domain, `io.github.yourname.app` works too.
+- `bloodseal init` and `bloodseal github` tell you when git doesn't ignore `dist` yet. `init` names only the lines it wrote as the ones to check.
+- `--no-build` prints a note when your code changed after the build it uses.
+- A build names an app in `dist` that was left there under an earlier name.
+- `bloodseal run` stops the app when only bloodseal is asked to end, as another program or `kill` does it. Before, only Ctrl-C and a closed terminal did.
+- `bloodseal help`, `bloodseal help build` and `bloodseal -v` work, and `bloodseal` alone lists the commands. `--release` gets the answer that every build is already optimized.
+- Mistakes come with a way out: a misspelled setting with the one you may have meant, a missing closing quote, a missing version, a `--binary` that doesn't exist, a subfolder of the app, and `init --tool` when there are already settings for an app.
+- Accented letters become plain ones in ids and file names: `Süper Äpp` gives `super-app`, where it was `s-per-pp`. If your app's name has such letters, its program, `.dmg`, `.zip` and Homebrew cask get new names with the next build. Update a download link or a cask that has the old one.
+
 ## 0.28.0
 
 - `bloodseal inspect FILE` looks inside a finished `.dmg`, `.zip`, `.tar.gz`, `.app` or program and says what people on other Macs will meet: the macOS and processors it needs, whose signature it has, what happens at the first open, libraries that only your Mac has, and a checksum that doesn't fit. It needs no project, runs nothing in the file and doesn't change it.
