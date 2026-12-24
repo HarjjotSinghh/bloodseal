@@ -13,16 +13,19 @@ pub struct Project {
 pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem } {
     let whole = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not open the app's folder", e) }
     let path = "$whole/package.blood"
-    if !is_there(path)? { fail Problem { message: "no package.blood in $whole", fix: "run bloodseal in the folder of a Blood app, or name that folder" } }
+    if !is_there(path)? {
+        let above = nearest_with("package.blood", whole)?
+        fail Problem { message: "no package.blood in $whole", fix: if above is .Some(at) { "the app's folder is $at: run bloodseal there, or name that folder" } else { "run bloodseal in the folder of a Blood app, or name that folder" } }
+    }
     let text = read_text(path)?
-    Project { top: workspace_around(whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
+    Project { top: nearest_with("workspace.blood", whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
 }
 
-/// The nearest folder with a `workspace.blood`, from `folder` up.
-priv fn workspace_around(folder: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+/// The nearest folder with a file called `name`, from `folder` up.
+priv fn nearest_with(name: str, folder: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     let at = folder.clone()
     for _ in 0..32 {
-        if is_there(if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" })? { return .Some(at) }
+        if is_there(if at == "/" { "/$name" } else { "$at/$name" })? { return .Some(at) }
         if at == "/" || at.is_empty() { return .None }
         at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
     }
@@ -55,7 +58,7 @@ pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
 
 pub fn load_config(p: Project) -> Config needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = "${p.folder}/$CONFIG_FILE"
-    if !is_there(path)? { fail Problem { message: "no $CONFIG_FILE in ${p.folder}", fix: "run bloodseal init" } }
+    if !is_there(path)? { fail Problem { message: "no $CONFIG_FILE in ${p.folder}", fix: "run bloodseal init, or bloodseal init --tool for a program people run in the terminal" } }
     let c = parse_config(read_text(path)?, p.manifest.version)?
     if c.counts_commits { c.build = commits(p.folder)? }
     c

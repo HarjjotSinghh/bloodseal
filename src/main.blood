@@ -236,14 +236,13 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
     match command {
         .Init { name, id, icon, tool, folder } => {
             let p = open_project(folder ?? ".")?
-            let path = write_first_config(p, name, id, icon, tool)?
-            say("Wrote $path")
-            if tool { say("Next: check the name, id and command in it, then run bloodseal build"); return 0 }
-            if !seems_windowed(p) {
+            let wrote = write_first_config(p, name, id, icon, tool)?
+            say("Wrote ${wrote.path}")
+            if !tool && !seems_windowed(p) {
                 say("note: nothing in the code seems to open a window. If this is a command-line tool, it needs no app around it")
                 say("  fix: delete that file and run bloodseal init --tool")
             }
-            say("Next: check the name, id, icon and resources in it, then run bloodseal build")
+            say("Next: check the ${wrote.check} in it, then run bloodseal build")
             0
         }
         .Icon { letters, color, folder } => {

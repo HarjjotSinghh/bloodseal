@@ -32,7 +32,7 @@ pub struct Start {
 }
 
 pub fn first_config(s: Start) -> str {
-    let out = "# ${if s.tool { "How bloodseal packs this program for other Macs" } else { "How bloodseal turns this program into a Mac app" }}.\n# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md\n\n"
+    let out = "# ${if s.tool { "How bloodseal packs this program for other Macs" } else { "How bloodseal turns this program into a Mac app" }}.\n# Every setting: $SETTINGS_PAGE\n\n"
     out.push("name = ${toml.format_toml_string(s.name)}\n")
     if s.id.starts_with("io.github.") { out.push("# From your GitHub name. With a domain of your own, use that backwards. Don't change it once people have the ${if s.tool { "tool" } else { "app" }}.\n") }
     if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share it: your domain backwards, then its name. Without a domain: io.github.yourname, then its name.\n") }
@@ -104,11 +104,33 @@ priv fn named_icon(p: Project, icon: str) -> str needs { std.sys.Fs } fails { Pr
     path
 }
 
-/// Writes the file and answers where. Never replaces one that is there.
-pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// The lines of `s` that someone should look at, such as `name, id and icon`.
+pub fn lines_to_check(s: Start) -> str {
+    let all: Vec<str> = ["name", "id"]
+    if !s.version.is_empty() { all.push("version") }
+    if !s.command.is_empty() { all.push("command") }
+    if !s.icon.is_empty() { all.push("icon") }
+    if !s.resources.is_empty() { all.push("resources") }
+    let last = all.len() - 1
+    "${join([all[i].clone() for i in 0..last], ", ")} and ${all[last]}"
+}
+
+/// The first settings: where they are, and which of their lines to check.
+pub struct Written {
+    path: str,
+    check: str,
+}
+
+/// Writes the file. Never replaces one that is there.
+pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool) -> Written needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     if tool && !icon.is_empty() { fail Problem { message: "--tool and --icon can't be used together", fix: "leave out --icon: a command-line tool has none" } }
     let path = "${p.folder}/$CONFIG_FILE"
-    if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
+    if is_there(path)? {
+        // Settings that can't be read are no settings of a tool either.
+        let had = try load_config(p)
+        let for_app = tool && !(had is .Ok(c) && c.tool)
+        fail Problem { message: "$path is already there", fix: if for_app { "to make it the settings of a command-line tool, add kind = \"tool\" above any [table] and remove icon, resources and what else is for apps; or delete it and run bloodseal init --tool again" } else { "edit it, or delete it and run bloodseal init again" } }
+    }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
     let picture = if tool { "" } else if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
     let owned = if id.is_empty() { github_id(p.folder)? } else { "" }
@@ -125,9 +147,10 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool)
     }
     let typed = if start.command.is_empty() { slug(start.name) } else { start.command.clone() }
     if tool && !typed.is_empty() && !is_command(typed) { fail Problem { message: "people can't type \"$typed\" to run the tool", fix: "choose another name with --name, such as --name \"My Tool\"" } }
+    let check = lines_to_check(start)
     let text = first_config(start)
     // Reading it back catches a bad --name or --id before anything is written.
     let _ = parse_config(text, p.manifest.version)?
     write_shared(path, text, "could not write $CONFIG_FILE")?
-    path
+    Written { path, check }
 }

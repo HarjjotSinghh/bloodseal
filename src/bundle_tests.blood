@@ -74,6 +74,13 @@ test "first settings" {
     assert parse_config(square, "1.0")?.mac_icon_shape
 }
 
+test "only lines that are there need a look" {
+    let least = Start { name: "Lamp", id: "a.b", icon: "", version: "" }
+    assert lines_to_check(least) == "name and id"
+    assert lines_to_check(Start { version: "0.1.0", icon: "icon.png", resources: ["a"], ..least.clone() }) == "name, id, version, icon and resources"
+    assert lines_to_check(Start { tool: true, command: "tally", ..least.clone() }) == "name, id and command"
+}
+
 test "where a program looks for libraries" {
     let said = "/x/lamp:\nLoad command 3\n          cmd LC_LOAD_DYLIB\n         name /usr/lib/libz.dylib (offset 24)\nLoad command 4\n          cmd LC_RPATH\n      cmdsize 48\n         path @loader_path/my (new) libs (offset 12)\nLoad command 5\n          cmd LC_DYLD_ENVIRONMENT\n         path /no (offset 12)\n"
     assert search_folders(said) == ["@loader_path/my (new) libs"]
