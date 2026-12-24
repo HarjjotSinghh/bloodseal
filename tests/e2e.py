@@ -297,6 +297,88 @@ The license of zip.
     assert "note" not in run(*build, env=env) and not written.exists()
 
 
+def odd_licenses(root):
+    """Licenses in unusual places are found, and no odd or missing one stops or stalls a build."""
+    folder = project(root)
+    repo, kept = root / "repo", root / "cache/git/abc.git"
+    files = {
+        "pkg/a/LICENSE": "Only for a.\n",
+        "pkg/b/tests/fix/LICENSE": "Only for the test files of b.\n",
+        "pkg/c/LICENSES/MIT.txt": "The usual place of REUSE.\n",
+        "pkg/c/LICENSES/list.json": "{}",
+        "pkg/d/docs/legal.txt": "Behind a link.\n",
+        "pkg/e/LICENSE.md": "Fine.\n",
+        "pkg/e/COPYING": "\0" * 9,
+    }
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    (repo / "pkg/d/LICENSE").symlink_to("docs/legal.txt")
+    (repo / "pkg/d/COPYING").symlink_to("../../../../outside")
+    git = ["/usr/bin/git", "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false"]
+    run(*git, "init", "-q", repo)
+    run(*git, "-C", repo, "config", "uploadpack.allowFilter", "true")
+    run(*git, "-C", repo, "add", "-A")
+    run(*git, "-C", repo, "commit", "-qm", "First")
+    commit = run(*git, "-C", repo, "rev-parse", "HEAD").strip()
+    address = "https://example.test/all.git"
+    run(*git, "clone", "-q", "--bare", repo, kept)
+    run(*git, "--git-dir", kept, "config", "remote.origin.url", address)
+
+    def lock(names, url=address, at=commit):
+        packages = "".join(f'    LockedDep {{\n      name: "{n}"\n      url: "{url}"\n      commit: "{at}"\n      path: "pkg/{n[0]}"\n    }}\n' for n in names)
+        (folder / "package.lock").write_text("Lock {\n  deps: [\n" + packages + "  ]\n}\n")
+    # A Homebrew folder with a folder of licenses, a link to nothing and a file nobody may read.
+    keg = root / "Cellar/zip/1.2"
+    (keg / "lib").mkdir(parents=True)
+    (keg / "LICENSES").mkdir()
+    (keg / "LICENSES/Zlib.txt").write_text("The license of zip.\n")
+    (keg / "LICENSE").symlink_to("nowhere")
+    (keg / "COPYING").write_text("secret")
+    (keg / "COPYING").chmod(0)
+    old = "-mmacosx-version-min=14.0"
+    (root / "f.c").write_text("int f(void) { return 0; }\n")
+    (root / "main.c").write_text("int f(void); int main(void) { return f(); }\n")
+    run("clang", old, "-dynamiclib", root / "f.c", "-install_name", keg / "lib/libf.dylib", "-o", keg / "lib/libf.dylib")
+    run("clang", old, root / "main.c", keg / "lib/libf.dylib", "-o", root / "linked")
+    with (folder / "bloodseal.toml").open("a") as settings:
+        settings.write("bundle_libraries = true\n")
+    env = {**ENV, "BLOOD_PKG_CACHE": str(root / "cache")}
+    build = [SEAL, "build", "--binary", root / "linked", folder]
+    written = folder / "dist/Tiny Tool.app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+
+    lock(["a", "b", "c", "d", "e"])
+    said = run(*build, env=env)
+    text = written.read_text()
+    assert f"note: found no license for b in {address}\n" in said, said
+    assert f"a, b, c, d, e\n{address}, commit {commit}\nNo license was found for b.\n" in text, text
+    for part in ["Only for a.", "Only for the test files of b.", "The usual place of REUSE.", "--- pkg/d/LICENSE ---\n\nBehind a link.", "Fine.", "The license of zip."]:
+        assert text.count(part) == 1, (part, text)
+    assert "left out pkg/e/COPYING of a, b, c, d, e" in said and "{}" not in text and "\0" not in text, said
+    assert "could not read COPYING of zip/1.2" in said and "could not read LICENSE of zip/1.2" in said, said
+
+    # What a lock file says steers neither Git nor the terminal.
+    lock(["a\x1b[31m"], at="HEAD")
+    said = run(*build, env=env)
+    assert "can't read the license of a[31m: package.lock names no commit" in said and "\x1b" not in said, said
+
+    # A copy that lacks the texts gets them, and a server that never answers isn't waited for.
+    shutil.rmtree(kept)
+    run(*git, "clone", "-q", "--bare", "--filter=blob:none", f"file://{repo}", kept)
+    lock(["a", "c"], url=f"file://{repo}")
+    assert "Downloading the licenses of a, c\n" in run(*build, env=env) and "Only for a." in written.read_text()
+    assert "Downloading" not in run(*build, env=env)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/all.git"
+        run(*git, "--git-dir", kept, "config", "remote.origin.url", url)
+        lock(["d", "e"], url=url)
+        start = time.monotonic()
+        said = run(*build, env={**env, "GIT_HTTP_LOW_SPEED_TIME": "1"})
+        assert time.monotonic() - start < 20
+    assert "could not download pkg/e/COPYING, pkg/e/LICENSE.md, pkg/d/COPYING, pkg/d/LICENSE of d, e" in said and "too slow" in said, said
+    assert "build again with an internet connection" in said and "The license of zip." in written.read_text(), said
+
+
 def translated_texts(root):
     """macOS itself picks the texts, for people with different languages."""
     source = root / "speaks.m"
@@ -3462,7 +3544,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
