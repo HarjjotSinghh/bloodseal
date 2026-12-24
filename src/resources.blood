@@ -59,7 +59,7 @@ pub fn programs_in(said: str) -> Vec<str> {
     all
 }
 
-/// `programs` and the bundles in `folders` that hold any of them, in the order to sign them in:
+/// `programs` and the bundles in `folders`, in the order to sign them in:
 /// whatever is inside a bundle before the bundle, and a bundle's own program last.
 pub fn signing_order(programs: Vec<str>, folders: Vec<str>) -> Vec<str> {
     let ranked: Vec<(u64, str)> = []
@@ -71,9 +71,9 @@ pub fn signing_order(programs: Vec<str>, folders: Vec<str>) -> Vec<str> {
         ranked.push((rank, path.clone()))
     }
     for path in folders {
-        let holds = false
-        for program in programs { if program.starts_with("$path/") { holds = true } }
-        if holds { ranked.push((depth(path) * 2 + 1, path.clone())) }
+        let rank = depth(path) * 2 + 1
+        if rank > highest { highest = rank }
+        ranked.push((rank, path.clone()))
     }
     let all: Vec<str> = []
     for down in 0..highest + 1 {
@@ -98,18 +98,64 @@ pub fn links_among(folder: str) -> Vec<str> needs { std.sys.Process } fails { Pr
     lines_in(find([folder.clone(), "-type", "l"], "")?)
 }
 
+/// The folders in `folder` that are bundles. Any folder can be called "models.bundle" or "x.plugin", and
+/// SwiftPM makes such ones that hold only files. Those have no Info.plist, and codesign can't sign them.
+/// macOS starts a helper app without one too, but then its signature is never good.
+pub fn bundles_among(folder: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let out: Vec<str> = []
+    for path in lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?) {
+        if has_info(path)? || is_helper(path) { out.push(path.clone()) }
+    }
+    out
+}
+
+/// Whether the folder at `path` has the Info.plist that makes it a bundle.
+priv fn has_info(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    // Only a framework has it in Resources. Anywhere else a file of that name there is just a file.
+    let places: Vec<str> = if path.ends_with(".framework") { ["Resources", "Versions/Current/Resources"] } else { ["Contents", "."] }
+    for place in places { if is_there("$path/$place/Info.plist")? { return true } }
+    false
+}
+
+/// Whether macOS starts the bundle at `path` as a program of its own.
+priv fn is_helper(path: str) -> bool { path.ends_with(".app") || path.ends_with(".xpc") || path.ends_with(".appex") }
+
+/// The bundles that need a signature of their own: those with programs in them, helpers, and whatever
+/// is where a helper keeps its code. codesign refuses the helper when one of those has none.
+priv fn bundles_to_sign(folder: str, programs: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let out: Vec<str> = []
+    for path in bundles_among(folder)? {
+        let holds = false
+        for program in programs { if program.starts_with("$path/") { holds = true } }
+        let name = std.text.strip_prefix(path, "$folder/") ?? path
+        if is_helper(path) && !has_info(path)? {
+            if !holds && !is_there("$path/Contents/MacOS")? { continue }
+            fail Problem { message: "$name has no Info.plist, so it can't be signed", fix: "add the Info.plist that a helper app has, or take that folder out of the app" }
+        }
+        let is_code = false
+        for place in ["/Contents/PlugIns/", "/Contents/Frameworks/", "/Contents/Helpers/", "/Contents/XPCServices/"] { if name.contains(place) { is_code = true } }
+        if holds || is_code || is_helper(path) { out.push(path.clone()) }
+    }
+    out
+}
+
 /// Signs the programs and libraries among the resources in `folder`. With a certificate, all of
 /// them get the same signer as the app. Without one, a signature that is good is left alone.
-pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Process } fails { Problem } {
+pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let programs = programs_among(folder)?
-    if programs.is_empty() { return }
-    let folders = lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?)
+    let folders = bundles_to_sign(folder, programs)?
     for path in signing_order(programs, folders) {
         if by.is_ad_hoc() && ask("/usr/bin/codesign", ["--verify", path.clone()], "")?.ok { continue }
         let args = sign_args(by)
         args.push("--preserve-metadata=identifier,entitlements")
         args.push(path.clone())
-        let _ = must("signing ${std.text.strip_prefix(path, "$folder/") ?? path}", "/usr/bin/codesign", args, "")?
+        let name = std.text.strip_prefix(path, "$folder/") ?? path
+        let ran = ask("/usr/bin/codesign", args, "")?
+        if ran.ok { continue }
+        let fix = if !ran.err.contains("bundle format unrecognized") { "" }
+            else if ran.err.contains(".framework") { "check that the framework has a Versions/Current link and an Info.plist, or take it out of the app" }
+            else { "add the Info.plist that a bundle has, or take that folder out of the app" }
+        fail Problem { message: "signing $name failed: ${ran.err.trim().replace("$folder/", "")}", fix }
     }
 }
 

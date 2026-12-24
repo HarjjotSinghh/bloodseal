@@ -468,8 +468,10 @@ priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process
     for w in wanted {
         let name = copy_in(mut g, w.name, w.from, l, folders, runs_on)?
         // Another file with this name in the app may be found first, so then only the full way will do.
-        // It is not always the way, because a program can lack the room for longer names.
-        let way = if is_beside(g, name) { "${way_from(g, l)}/" } else { BY_SEARCH.clone() }
+        // It is not always the way, because a program can lack the room for longer names. The app's own
+        // program only has it when it needs it.
+        let is_hidden = if is_own && !l.may_fail { is_found_first(g, l.file, name)? } else { is_beside(g, name) }
+        let way = if is_hidden { "${way_from(g, l)}/" } else { BY_SEARCH.clone() }
         let new_name = "$way$name"
         // macOS refuses a file that names one library twice, as one may that knew it by two names.
         while given.contains(new_name) { new_name = new_name.replace(way, "$way./") }
@@ -491,11 +493,29 @@ priv fn connect(mut g: Gathering, l: Loader) needs { std.sys.Fs, std.sys.Process
     }
 }
 
-/// Whether something among the resources has the file name of `name`, a library in `LIBRARIES`.
+/// Whether `program`, the app's own, finds another file in the app when it looks for `name`, a library in `LIBRARIES`.
+priv fn is_found_first(g: Gathering, program: str, name: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let home = "${g.app}/Contents/MacOS"
+    for folder in searched_by(program)? {
+        let found = in_app(g.app, filled_in("$folder/$name", home, home, g.folder))?
+        if !found.is_empty() && found != "${g.app}/$LIBRARIES/$name" { return true }
+    }
+    false
+}
+
+/// Whether something else in the app may have the file name of `name`, a library in `LIBRARIES`.
 priv fn is_beside(g: Gathering, name: str) -> bool {
     let last = in_lowercase(std.path.file_name(name) ?? "")
-    for other in g.beside { if in_lowercase(other) == last { return true } }
+    // An accent can be written in two ways that are the same to the disk.
+    let has_accents = !is_ascii(name)
+    for other in g.beside { if in_lowercase(other) == last || (has_accents && !is_ascii(other)) { return true } }
     false
+}
+
+/// Whether `text` is all ASCII.
+priv fn is_ascii(text: str) -> bool {
+    for i in 0..text.len() { if std.text.byte(text, i) >= 128 { return false } }
+    true
 }
 
 /// The way from the file of `l` to `LIBRARIES`, whoever loads it.
@@ -524,7 +544,7 @@ priv fn copy_in(mut g: Gathering, path: str, from: str, l: Loader, folders: Vec<
         else { std.path.file_name(path) catch { std.NotFound => fail Problem { message: "the app needs $path, which is not a library" } } }
     let copy = "$to/$name"
     // macOS takes a loaded library for any other that is wanted by the name it has for itself.
-    let own = if is_beside(g, name) { "$FROM_LOADER$name" } else { "$BY_SEARCH$name" }
+    let own = if is_beside(g, name) { "$FROM_LOADER${std.path.file_name(name) ?? name}" } else { "$BY_SEARCH$name" }
     if !g.taken.contains(used) || !in_framework {
         // Two versions of one framework share its name.
         let first = name.split("/")[0]
@@ -535,7 +555,14 @@ priv fn copy_in(mut g: Gathering, path: str, from: str, l: Loader, folders: Vec<
             let _ = try std.sys.Fs.remove_tree("$to/$first")
             fail e
         }
-        if in_framework { g.taken.push(used) }
+        if in_framework {
+            g.taken.push(used)
+            // The framework may look for its libraries in its own folders first.
+            for path in programs_among("$to/$first")? {
+                let other = std.path.file_name(path) ?? ""
+                if path != copy && !g.beside.contains(other) { g.beside.push(other) }
+            }
+        }
     }
     g.copied.push(Copied { name: name.clone(), from: from.clone(), archs: archs.clone() })
     let _ = must("setting file permissions", "/bin/chmod", ["755", copy.clone()], "")?
