@@ -70,6 +70,28 @@ priv fn put_in(mut changes: Vec<Change>, path: str, text: str) {
     changes.push(Change { path: path.clone(), text: text.clone() })
 }
 
+/// Saves all of `changes` or, when one of them fails, none.
+priv fn save(changes: Vec<Change>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let before: Vec<str> = []
+    for one in changes {
+        // Saving puts a new file in place of the old one, so it would work even so.
+        if !ask("/bin/test", ["-w", one.path.clone()], "")?.ok { fail Problem { message: "${one.path} is read-only", fix: "make it writable and run this again" } }
+        before.push(read_text(one.path)?)
+    }
+    for i in 0..changes.len() {
+        let saved: Result<(), Problem> = try write_shared(changes[i].path, changes[i].text, "could not save the new version")
+        let .Err(why) = saved else { continue }
+        let stuck: Vec<str> = []
+        for j in 0..i + 1 {
+            if (read_text(changes[j].path) ?? "") == before[j] { continue }
+            let undone: Result<(), Problem> = try write_shared(changes[j].path, before[j], "could not undo the change")
+            if undone is .Err(_) { stuck.push(changes[j].path.clone()) }
+        }
+        if stuck.is_empty() { fail Problem { message: "${why.message}\n  No file has changed.", fix: why.fix } }
+        fail Problem { message: why.message, fix: "undo the change in ${join(stuck, ", ")} yourself, because that didn't work either" }
+    }
+}
+
 /// Raises the version of the app or tool in `p` by `step` and says what to do next.
 pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let path = "${p.folder}/$CONFIG_FILE"
@@ -125,7 +147,7 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
         }
     }
 
-    for one in changes { write_shared(one.path, one.text, "could not save the new version")? }
+    save(changes)?
     let names: Vec<str> = [std.text.strip_prefix(one.path, "${p.folder}/") ?? one.path.clone() for one in changes if one.path != log]
     say("Version $now is now $next in ${join(names, ", ")}")
     if !built.is_empty() { say("The build number is now $built") }
