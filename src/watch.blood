@@ -18,14 +18,17 @@ trap '' INT HUP
     echo $child >"$notes/pid"
     wait $child; code=$?
     while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
-    echo $code >"$notes/code"
+    # Whole at once, for bloodseal may be looking right now.
+    trap '' TERM
+    echo $code >"$notes/ended"
+    /bin/mv "$notes/ended" "$notes/code"
 ) &
 while [ ! -s "$notes/pid" ]; do /bin/sleep 0.02; done
 "#
 
 /// Asks the script with the notes in `$1` to stop the app, and waits until it has.
 priv const STOP: str = r#"
-trap '' INT HUP
+trap '' INT TERM HUP
 [ -s "$1/code" ] || kill -TERM "$(/bin/cat "$1/pid")" 2>/dev/null
 tries=0
 while [ ! -s "$1/code" ] && [ $tries -lt 150 ]; do tries=$((tries + 1)); /bin/sleep 0.1; done

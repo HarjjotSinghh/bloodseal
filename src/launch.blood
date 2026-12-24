@@ -40,13 +40,16 @@ find_mine() {
     if [ $count -eq 1 ]; then mine="$new"; fi
 }
 stop() { if [ -z "$mine" ]; then find_mine; fi; if [ -n "$mine" ]; then kill "-$1" "$mine" 2>/dev/null; fi; }
+# Ends the two readers, without the shell's own words about it.
+hush() { { kill -KILL $out $err; wait $out $err; } 2>/dev/null; }
 stopping=0; opened=""; lost=""
 trap 'stopping=1; if [ -n "$opened" ]; then stop TERM; fi' INT TERM HUP
 pipes="$(/usr/bin/mktemp -d)" || exit 1
 /usr/bin/mkfifo "$pipes/out" "$pipes/err" || exit 1
 if [ $stopping -gt 0 ]; then /bin/rm -r "$pipes"; exit 130; fi
-/bin/cat "$pipes/out" & out=$!
-/bin/cat "$pipes/err" >&2 & err=$!
+# A signal for the whole group must not take the app's last words along.
+(trap '' INT TERM HUP; exec /bin/cat "$pipes/out") & out=$!
+(trap '' INT TERM HUP; exec /bin/cat "$pipes/err") >&2 & err=$!
 if [ $# -gt 0 ]; then set -- --args "$@"; fi
 if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
 # Whoever stops this script's whole group would stop the wait too, before the app has quit.
@@ -78,10 +81,10 @@ while kill -0 $opened 2>/dev/null; do
     fi
     /bin/sleep 0.1
 done
-if [ -n "$lost" ]; then kill $out $err 2>/dev/null; fi
+if [ -n "$lost" ]; then hush; fi
 # The app did open, and quit before open could start waiting for it.
 if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
-if [ $code -ne 0 ] && [ $stopping -eq 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
+if [ $code -ne 0 ] && [ $stopping -eq 0 ]; then hush; /bin/cat "$pipes/open" >&2; fi
 # The rest of the output. Something the app started may keep the pipes open long after it: then the
 # readers stay for its output, and the terminal is free again, as after any other command.
 # A reader whose pipe the app never opened gets its end here.
