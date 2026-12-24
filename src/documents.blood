@@ -1,0 +1,46 @@
+/// The kinds of files an app opens: `[[documents]]` in the settings, and what Info.plist says
+/// about them.
+namespace bloodseal
+
+/// A kind of file the app opens.
+pub struct Document {
+    name: str,
+    extensions: Vec<str> = [],
+    /// Apple's names for kinds of file, such as `public.plain-text`.
+    types: Vec<str> = [],
+    edits: bool = false,
+    /// Whether the app is the one these files belong to.
+    default_app: bool = false,
+}
+
+/// One `[[documents]]` block.
+pub fn document_of(v: toml.Value) -> Document fails { Problem } {
+    let .Table { entries } = v else { fail Problem { message: "$CONFIG_FILE: documents must be tables", fix: "write [[documents]] on its own line for each kind of file" } }
+    let d = Document { name: "" }
+    for e in entries {
+        let key = "documents.${e.key}"
+        if e.key == "name" { d.name = text_of(key, e.value)? }
+        else if e.key == "extensions" { d.extensions = texts_of(key, e.value)? }
+        else if e.key == "types" { d.types = texts_of(key, e.value)? }
+        else if e.key == "edits" { d.edits = flag_of(key, e.value)? }
+        else if e.key == "default" { d.default_app = flag_of(key, e.value)? }
+        else { fail Problem { message: "$CONFIG_FILE: \"$key\" is not a setting", fix: "a document has name, extensions, types, edits and default" } }
+    }
+    if d.name.trim().is_empty() { fail Problem { message: "$CONFIG_FILE: a document has no name", fix: "name = \"Lamp scene\"; Finder shows it as the kind of file" } }
+    if d.extensions.is_empty() && d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: the document \"${d.name}\" fits no files", fix: "add extensions = [\"txt\"] or types = [\"public.plain-text\"]" } }
+    for x in d.extensions {
+        if x.is_empty() || x.starts_with(".") || x.contains("/") { fail Problem { message: "$CONFIG_FILE: \"$x\" is not a file extension", fix: "leave out the dot, as in extensions = [\"txt\"]" } }
+    }
+    d
+}
+
+/// The entry in Info.plist that says the app opens `d`.
+pub fn push_document(mut out: str, d: Document) {
+    out.push("    <dict>\n")
+    push_text(mut out, "CFBundleTypeName", d.name)
+    push_text(mut out, "CFBundleTypeRole", if d.edits { "Editor" } else { "Viewer" })
+    push_text(mut out, "LSHandlerRank", if d.default_app { "Owner" } else { "Alternate" })
+    if !d.extensions.is_empty() { push_list(mut out, "CFBundleTypeExtensions", d.extensions) }
+    if !d.types.is_empty() { push_list(mut out, "LSItemContentTypes", d.types) }
+    out.push("    </dict>\n")
+}
