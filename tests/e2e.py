@@ -4201,6 +4201,11 @@ def inspects_downloads(root):
         with tarfile.open(root / f"bad{number}.tar.gz", "w:gz") as bad:
             bad.addfile(member)
         refused(root / f"bad{number}.tar.gz", "out of it, to " if target else "outside the folder")
+    # Half of this name is the path of an app on this Mac, which must not be judged in its place.
+    trick = root / "trick"
+    shutil.copytree(next(dist.glob("*.app")), trick / "x\n/Applications/Safari.app")
+    run("/usr/bin/tar", "-czf", root / "trick.tar.gz", "-C", trick, ".")
+    refused(root / "trick.tar.gz", "line break in its name")
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
