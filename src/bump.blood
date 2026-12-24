@@ -162,8 +162,9 @@ pub fn bump(p: Project, step: str) needs { std.sys.Fs, std.sys.Process, std.sys.
             let today = must("reading the date", "/bin/date", ["+%Y-%m-%d"], "")?.trim().clone()
             if released(text, next, c.name, today) is .Some(r) {
                 title = r.title.clone()
+                if r.link_left > 0 { notes.push("$CHANGELOG:${r.link_left} still says where [Unreleased] leads; make it the link of $next if you need one") }
                 put_in(mut changes, log, r.text)
-            } else { notes.push("$CHANGELOG says nothing about $next yet; add the heading ## $next and what changed below it") }
+            } else { notes.push("$CHANGELOG says nothing about $next yet; ${missing_from(text, next, c.name)}") }
         }
     }
 
