@@ -66,7 +66,7 @@ The workflow then ends with this step, after the one that makes the release:
           key: ${{ secrets.HOMEBREW_TAP_KEY }}
 ```
 
-If you already have a `release.yml`, add the step to it by hand, and `cask: true` to the settings of the first action. For a tool, the file is `${{ steps.seal.outputs.formula }}`, and it needs no `cask: true`.
+If you already have a `release.yml`, add the step at the end by hand, and `cask: true` to the settings of the first action. Give `${{ steps.seal.outputs.cask }}` to `gh release create` as well, so that the release has the file too. For a tool, the file is `${{ steps.seal.outputs.formula }}`, and it needs no `cask: true`.
 
 ### A key for the tap
 
@@ -84,9 +84,10 @@ Every app needs a key of its own. To take one back, delete it under Settings, De
 ### What it does
 
 - A cask goes into `Casks`, a formula into `Formula`. If your tap keeps its formulas in `HomebrewFormula` or at the top, it goes there. A file that is already in a subfolder is replaced where it is.
-- If the tap already has a newer version, it stays. Running an old release again changes nothing for people.
-- If two releases update the tap at the same moment, the later one tries again, three times at most.
-- If the tap can't be updated, the release is still there, and it has the file. Put it into the tap by hand.
+- If the tap already has a newer version, it stays. That goes for plain numbers such as `1.10.0`. A version such as `1.10.0-beta` is always replaced.
+- If two releases update the tap at the same moment, the later one starts over with what is there now, up to five times in all.
+- If the file or its folder in the tap is a link, the step stops and changes nothing.
+- If the tap can't be updated, the release is still there, and it has the file. Put it into the tap by hand. Running the job again won't help, because the same release can't be made twice. Only a missing key shows before the release: then add the key and run the job again.
 
 This was tested with git repositories on the same Mac, not yet with a real tap on GitHub.
 
