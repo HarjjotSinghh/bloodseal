@@ -112,11 +112,21 @@ pub fn make_icns(from: str, shown: str, shaped: bool, to: str, work: str) needs 
     std.sys.Fs.make_dir_all(set) catch { e => fail io_problem("could not make the icon folder", e) }
     let source = if shaped { shape(from, shown, "$work/shaped.png")? } else { from.clone() }
     let points: Vec<u64> = [16, 32, 128, 256, 512]
+    // The picture for twice a size is often the one for the next size too.
+    let last = ""
+    let drawn: u64 = 0
     for p in points {
         // Never stretched: a small icon leaves out the sizes above its own.
-        if p <= size.width { scale(source, shown, p, "$set/icon_${p}x${p}.png")? }
+        if p <= size.width {
+            let to = "$set/icon_${p}x${p}.png"
+            if p == drawn { copy_plain(shown, last, to)? } else { scale(source, shown, p, to)? }
+        }
         let twice = p * 2
-        if twice <= size.width { scale(source, shown, twice, "$set/icon_${p}x${p}@2x.png")? }
+        if twice <= size.width {
+            last = "$set/icon_${p}x${p}@2x.png"
+            drawn = twice
+            scale(source, shown, twice, last)?
+        }
     }
     let _ = must("making the icon", "/usr/bin/iconutil", ["-c", "icns", "-o", to.clone(), set.clone()], "")?
 }
