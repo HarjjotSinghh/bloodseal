@@ -10,6 +10,7 @@ There are no releases 0.15.0 to 0.28.0. What was meant for them is in this one, 
 - raises the version for a release with `bloodseal bump`, and can update your Homebrew tap from GitHub
 - copies frameworks, and the libraries that programs in your resources need
 - takes translations of the app's name, pictures for its own files, and the licenses of the packages in it
+- comes with two small packages for your apps: one tells people about a newer release, the other opens the app at login
 
 New in 0.29.0 itself:
 
