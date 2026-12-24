@@ -65,7 +65,7 @@ Keep a `CHANGELOG.md` with a heading for each version, and each release starts w
 - First release.
 ```
 
-`## [1.1.0] - 2026-12-24`, `## v1.1.0` and `## Lamp 1.1.0` work too. Smaller headings below a version, such as `### Added`, belong to it. The file can be in the app's folder, or at the top of its workspace or repository. If there are several, the one in the app's folder counts.
+`## [1.1.0] - 2026-12-24`, `## v1.1.0` and `## Lamp 1.1.0` work too, and so do underlined headings. The version has to come first in the heading, after your app's name, or after one other word or a date. Smaller headings below a version, such as `### Added`, belong to it, unless they start with a version themselves. The file can be in the app's folder, or at the top of its workspace or repository. If there are several, the one in the app's folder counts.
 
 To see what a release will say, run this in your app's folder:
 
@@ -73,7 +73,7 @@ To see what a release will say, run this in your app's folder:
 bloodseal notes
 ```
 
-Without a changelog, or without a word about the version, the release still goes ahead with the rest of its notes. `bloodseal doctor` tells you when your changelog lists other versions but not this one.
+Without a changelog, without a word about the version, or with more than 100,000 characters about it, the release still goes ahead with the rest of its notes. `bloodseal doctor` tells you when your changelog lists other versions but not this one.
 
 A `release.yml` written by bloodseal 0.19 or older doesn't do this yet. Move the file away and run `bloodseal github` again, or add the two lines with `CHANGES` shown above and use the newest version of the action.
 
