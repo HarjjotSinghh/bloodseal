@@ -3050,6 +3050,7 @@ int main(int n, char **said) {
     if (!strcmp(how, "null")) *(volatile int *)0 = 1;
     if (!strcmp(how, "status")) return 3;
     if (!strcmp(how, "killed")) { char ask[60]; snprintf(ask, sizeof ask, "/bin/kill -KILL %d", getpid()); system(ask); }
+    if (!strcmp(how, "leaves")) { if (fork() == 0) { sleep(3); return 0; } return 5; }
     if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
     return 0;
 }
@@ -3066,6 +3067,9 @@ int main(int n, char **said) {
         for how, why in [("status", f"{name} quit with exit code 3"), ("killed", f"{name} did not quit by itself: SIGKILL, sent by kill[")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "crash" not in said, said
+        # Nor does a copy that the app leaves behind hide how the app ended.
+        said = run(SEAL, "run", "--no-build", folder, "--", "leaves", code=1)
+        assert f"{name} quit with exit code 5" in said, said
         # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
         for how in ["", "helper"]:
             said = run(SEAL, "run", "--no-build", folder, "--", how)
