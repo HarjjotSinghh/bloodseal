@@ -131,8 +131,10 @@ pub fn push_own_types(mut out: str, c: Config) {
         out.push("    <dict>\n")
         push_text(mut out, "UTTypeIdentifier", d.own_type)
         push_text(mut out, "UTTypeDescription", d.name)
-        // Without a type to stand on, Finder and open panels wouldn't count these as files.
-        push_list(mut out, "UTTypeConformsTo", if d.based_on.is_empty() { ["public.data"] } else { d.based_on.clone() })
+        // macOS ignores a type that doesn't lead to public.data, and public.content is one that doesn't.
+        let based_on = d.based_on.clone()
+        if ![in_lowercase(t) for t in based_on].contains("public.data") { based_on.push("public.data") }
+        push_list(mut out, "UTTypeConformsTo", based_on)
         if !d.icon.is_empty() { push_text(mut out, "UTTypeIconFile", document_icon_name(c, d.icon)) }
         out.push("    <key>UTTypeTagSpecification</key>\n    <dict>\n")
         push_list(mut out, "public.filename-extension", d.extensions)
