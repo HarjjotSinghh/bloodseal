@@ -633,6 +633,14 @@ def first_run(root):
     assert "no package.blood" in run(SEAL, "build", root, code=1)
 
 
+def no_compiler(root):
+    folder = project(root)
+    env = {k: v for k, v in ENV.items() if k != "BLOOD"} | {"PATH": "/usr/bin:/bin"}
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "can't run the Blood compiler" in said and "install it from" in said and "blood check" not in said, said
+    assert not leftovers(folder / "dist")
+
+
 def not_a_program(root):
     folder = project(root)
     (root / "script").write_text("#!/bin/sh\necho hi\n")
@@ -849,7 +857,7 @@ def github_action(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
-         outside_library, first_run, not_a_program, odd_names]
+         outside_library, first_run, no_compiler, not_a_program, odd_names]
 
 
 def main():

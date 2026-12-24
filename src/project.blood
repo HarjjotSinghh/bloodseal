@@ -39,6 +39,11 @@ pub fn compiler() -> str needs { std.sys.Env } {
     if set.is_empty() { "blood" } else { set }
 }
 
+/// What to say when the compiler can't be started.
+pub fn no_compiler(why: Problem) -> Problem {
+    Problem { message: "can't run the Blood compiler: ${why.message}", fix: "install it from https://github.com/anomalyco/blood, or set BLOOD to its path" }
+}
+
 /// The compiler version this app asks for, from its manifest or the workspace it is in.
 pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     if !p.manifest.toolchain.is_empty() { return p.manifest.toolchain.clone() }

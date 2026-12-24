@@ -46,7 +46,8 @@ priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process
 priv fn look_at_compiler(mut all: Vec<Finding>, p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let blood = compiler()
     let ran = ask(blood, ["--version"], "") catch { e => {
-        bad(mut all, "can't run the Blood compiler: ${e.message}", "install it from https://github.com/anomalyco/blood, or set BLOOD to its path")
+        let fault = no_compiler(e)
+        bad(mut all, fault.message, fault.fix)
         return
     } }
     let have = version_in(ran.out)

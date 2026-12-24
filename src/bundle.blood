@@ -189,9 +189,12 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     let blood = compiler_path()?
     say("Building ${entry} with Blood")
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
-    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood, "build", entry, "--release", "-o", to.clone()]
+    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
     for f in c.build_flags { args.push(f.clone()) }
-    if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" } }
+    if !show("/usr/bin/env", args, p.folder)? {
+        let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
+        fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" }
+    }
 }
 
 /// Builds, signs and checks the app, then puts it in place of the last build.
