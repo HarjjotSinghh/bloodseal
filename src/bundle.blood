@@ -42,7 +42,7 @@ pub fn is_installed_place(folder: str) -> bool {
 
 priv fn refuse_installed_place(folder: str) fails { Problem } {
     if is_installed_place(folder) {
-        fail Problem { message: "not building into $folder", fix: "build somewhere else, then copy the app there yourself" }
+        fail Problem { message: "not building into $folder", fix: "run bloodseal install: it builds in dist, then copies the app there" }
     }
 }
 
@@ -159,7 +159,7 @@ pub fn check_replaceable(app: str, id: str) -> bool needs { std.sys.Fs, std.sys.
     let found = bundle_id(app)? ?? ""
     if found != id {
         let whose = if found.is_empty() { "is not an app bloodseal can recognise" } else { "is a different app ($found)" }
-        fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or build into another folder with --out" }
+        fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or name another folder" }
     }
     true
 }
@@ -226,13 +226,18 @@ pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { 
     let _ = check_replaceable(app, c.id)?
     let work = make_work_folder(out)?
     let result = try assemble(p, c, options, work, app)
-    let old = "$work/last.app"
-    if result is .Err(_) && is_there(old)? { say("note: the last build is safe in $old") }
-    else { std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") } }
+    tidy_up(work, result is .Err(_))?
     match move result {
         .Ok(built) => built,
         .Err(e) => fail e,
     }
+}
+
+/// Removes the work folder, unless something failed while the last good app was in it.
+pub fn tidy_up(work: str, failed: bool) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let old = "$work/last.app"
+    if failed && is_there(old)? { say("note: the last build is safe in $old"); return }
+    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
 }
 
 priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
@@ -303,7 +308,7 @@ pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {
 }
 
 /// Moves the new bundle to `app`, keeping the old one until the new one is there.
-priv fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let replaces = check_replaceable(app, id)?
     let old = "$work/last.app"
     if replaces { std.sys.Fs.rename(app, old) catch { e => fail io_problem("could not replace the last build", e) } }

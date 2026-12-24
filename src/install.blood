@@ -1,0 +1,37 @@
+/// `bloodseal install`: putting the built app where the Mac keeps its apps.
+namespace bloodseal
+
+pub struct Installed {
+    app: str,
+    /// The version that was there before, or "" when there was none.
+    before: str,
+}
+
+/// Copies the finished app at `app` to the folder `to`, in place of an earlier version of it.
+pub fn install_app(p: Project, c: Config, app: str, to: str, by: Signer) -> Installed needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    check_current(p, c, app, by)?
+    std.sys.Fs.make_dir_all(to) catch { e => fail io_problem("could not make the folder for the app", e) }
+    let folder = std.sys.Fs.resolve(to) catch { e => fail io_problem("could not open the folder for the app", e) }
+    if !ask("/bin/test", ["-w", folder.clone()], "")?.ok { fail Problem { message: "you can't add apps to $folder", fix: "use a folder of your own: bloodseal install --to ~/Applications" } }
+    let place = "$folder/${c.name}.app"
+    if place == app { fail Problem { message: "$app is where the app was built", fix: "name another folder with --to" } }
+    let before = ""
+    if check_replaceable(place, c.id)? {
+        before = bundle_text(place, "CFBundleShortVersionString")? ?? "?"
+        let program = "$place/Contents/MacOS/${bundle_text(place, "CFBundleExecutable")? ?? ""}"
+        // Its files would change under it, and it may hold something that isn't saved.
+        if !ask("/usr/sbin/lsof", ["-t", "-w", "-a", "-d", "txt", "--", program], "")?.out.trim().is_empty() {
+            fail Problem { message: "${c.name} is open", fix: "quit it, then run bloodseal install --no-build" }
+        }
+    }
+    let work = make_work_folder(folder)?
+    let copy = "$work/${c.name}.app"
+    let result = try {
+        let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), copy.clone()], "")?
+        check_signature(copy)?
+        swap(copy, place, work, c.id)?
+    }
+    tidy_up(work, result is .Err(_))?
+    if move result is .Err(e) { fail e }
+    Installed { app: place, before }
+}

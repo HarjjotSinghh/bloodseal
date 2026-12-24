@@ -22,7 +22,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
 | `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
-| `build` | same as `version` | The build number, for telling apart two builds of one version. |
+| `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. |
 | `mac_icon_shape` | `false` | `true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. An `.icns` file with this setting is an error. `bloodseal init` turns it on when the PNG it finds has no transparency. |
 | `min_macos` | `"15.0"` | The oldest macOS the app opens on. The program is compiled for it too. Blood's compiler needs macOS 15, and older versions are untested. |

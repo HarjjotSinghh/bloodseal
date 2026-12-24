@@ -10,6 +10,8 @@ pub struct Release {
     certificate: bool,
     cask: bool,
     min_macos: str,
+    /// Whether the build number needs every commit there is.
+    history: bool = false,
 }
 
 /// `'` around it, the way YAML wants it. The caller has refused line breaks and GitHub's own `$${{`.
@@ -29,7 +31,9 @@ pub fn release_workflow(r: Release) -> str {
     // Only the newer Macs can build for the newer systems.
     let runner = if is_newer(r.min_macos, "15.99") { "macos-26" } else { "macos-15" }
     out.push("    runs-on: $runner\n    steps:\n")
-    out.push("      - uses: actions/checkout@v7\n      - id: seal\n        uses: HarjjotSinghh/bloodseal@v$VERSION\n")
+    out.push("      - uses: actions/checkout@v7\n")
+    if r.history { out.push("        with:\n          # The build number counts the commits.\n          fetch-depth: 0\n") }
+    out.push("      - id: seal\n        uses: HarjjotSinghh/bloodseal@v$VERSION\n")
     if !settings.is_empty() { out.push("        with:\n$settings") }
     out.push("      - run: |\n          [ \"$$TAG\" = \"v$$VERSION\" ] || { echo \"::error::the tag is $$TAG, but the app is version $$VERSION\"; exit 1; }\n")
     let cask_file = if r.cask { " \"$$CASK\"" } else { "" }
@@ -69,6 +73,7 @@ pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails {
         certificate: !c.sign_with.is_empty(),
         cask: !c.homepage.is_empty() && !c.about.is_empty(),
         min_macos: c.min_macos.clone(),
+        history: c.counts_commits,
     })
     std.sys.Fs.make_dir_all("$top/.github/workflows") catch { e => fail io_problem("could not make the folder for the workflow", e) }
     std.sys.write_text(path, text) catch { e => fail io_problem("could not write the workflow", e) }

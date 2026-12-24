@@ -607,6 +607,96 @@ def disk_image(root):
     assert sorted(p.suffix for p in (root / "third").iterdir()) == [".dmg", ".sha256"]
 
 
+def zip_file(root):
+    """The .zip holds the app and nothing else, and the signature holds however it is unpacked."""
+    folder = project(root, 'resources = ["\u00dcn\u00ef.txt"]\n')
+    (folder / "\u00dcn\u00ef.txt").write_text("hi")
+    run("/usr/bin/xattr", "-w", "com.test.note", "mine", folder / "\u00dcn\u00ef.txt")
+    run(SEAL, "zip", "--binary", ready_program(), folder)
+    packed = next((folder / "dist").glob("tiny-tool-1.2.0-*.zip"))
+    run("/usr/bin/shasum", "-a", "256", "-c", f"{packed.name}.sha256", cwd=packed.parent)
+    for name, unpack in {"finder": ["/usr/bin/ditto", "-x", "-k", packed, root / "finder"], "unzip": ["/usr/bin/unzip", "-q", packed, "-d", root / "unzip"]}.items():
+        run(*unpack)
+        assert os.listdir(root / name) == ["Tiny Tool.app"], os.listdir(root / name)
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", root / name / "Tiny Tool.app")
+        run(root / name / "Tiny Tool.app/Contents/MacOS/tiny-tool")
+    assert not leftovers(folder / "dist")
+    run(SEAL, "zip", "--no-build", "--out", root / "elsewhere", folder)
+    assert sorted(p.suffix for p in (root / "elsewhere").iterdir()) == [".sha256", ".zip"]
+    run(SEAL, "zip", "--no-build", folder)  # packing twice replaces the first
+    packed.unlink()
+    packed.write_text("someone's own file")
+    assert "in the way" in run(SEAL, "zip", "--no-build", folder, code=1)
+    assert packed.read_text() == "someone's own file"
+
+
+def install(root):
+    """`bloodseal install` puts the app in a folder, and only ever replaces the same app when it is closed."""
+    folder, apps = project(root), root / "My Apps"
+    waits = root / "waits"
+    (root / "waits.c").write_text("#include <unistd.h>\nint main(void) { pause(); return 0; }\n")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "waits.c", "-o", waits)
+    said = run(SEAL, "install", "--binary", waits, "--to", apps, folder)
+    app = apps / "Tiny Tool.app"
+    assert f"Installed {app}\n" in said, said
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+    package = folder / "package.blood"
+    package.write_text(package.read_text().replace("1.2.0", "1.3.0"))
+    assert "is version 1.2.0" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+    opened = subprocess.Popen([app / "Contents/MacOS/tiny-tool"])
+    try:
+        time.sleep(0.5)
+        assert "Tiny Tool is open" in run(SEAL, "install", "--binary", waits, "--to", apps, folder, code=1)
+        assert "1.2.0" in run("/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", app / "Contents/Info.plist")
+    finally:
+        opened.kill()
+        opened.wait()
+    assert "in place of version 1.2.0" in run(SEAL, "install", "--no-build", "--to", apps, folder)
+    assert os.listdir(apps) == ["Tiny Tool.app"]
+
+    # A link to the built app is replaced. The app it led to stays.
+    shutil.rmtree(app)
+    app.symlink_to(folder / "dist/Tiny Tool.app")
+    run(SEAL, "install", "--no-build", "--to", apps, folder)
+    assert app.is_dir() and not app.is_symlink()
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", folder / "dist/Tiny Tool.app")
+    assert "is where the app was built" in run(SEAL, "install", "--no-build", "--to", folder / "dist", folder, code=1)
+
+    apps.chmod(0o555)
+    try:
+        assert "--to ~/Applications" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+    finally:
+        apps.chmod(0o755)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.someone.else"}))
+    assert "com.someone.else" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+    assert os.listdir(app / "Contents") and os.listdir(apps) == ["Tiny Tool.app"]
+
+
+def counted_builds(root):
+    """build = "git" numbers the build after the commits, and never guesses."""
+    folder = project(root, 'build = "git"\n')
+    git = ["/usr/bin/git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    assert "can't count the commits" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    run(*git, "init", "-q", cwd=root)
+    assert "commit something first" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    for n in range(3):
+        run(*git, "commit", "-q", "--allow-empty", "-m", f"change {n}", cwd=root)
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    info = plistlib.loads((folder / "dist/Tiny Tool.app/Contents/Info.plist").read_bytes())
+    assert info["CFBundleVersion"] == "3" and info["CFBundleShortVersionString"] == "1.2.0"
+    run(*git, "commit", "-q", "--allow-empty", "-m", "one more", cwd=root)
+    assert "is build 3, and the settings say 4" in run(SEAL, "dmg", "--no-build", folder, code=1)
+
+    # The release workflow asks for every commit, since GitHub leaves the older ones out.
+    run(SEAL, "github", folder)
+    assert "fetch-depth: 0" in (root / ".github/workflows/release.yml").read_text()
+    run("/usr/bin/ruby", "-ryaml", "-e", "exit YAML.load(File.read(ARGV[0]))['jobs']['mac']['steps'][0]['with'] == {'fetch-depth' => 0}", root / ".github/workflows/release.yml")
+    run(*git, "clone", "-q", "--depth", "1", f"file://{root}", root / "short", cwd=root)
+    shutil.copytree(folder, root / "short/app")
+    assert "fetch-depth: 0" in run(SEAL, "build", "--binary", ready_program(), root / "short/app", code=1)
+
+
 def full_disk(root):
     """When the .dmg doesn't fit, the message says so."""
     folder = project(root, 'resources = ["big"]\n')
@@ -1137,7 +1227,7 @@ def release_workflow(root):
 
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, stopped_builds, installed_places,
+         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 

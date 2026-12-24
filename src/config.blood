@@ -29,6 +29,8 @@ pub struct Config {
     version: str,
     /// `CFBundleVersion`: goes up with every build you hand out. The version when not set.
     build: str,
+    /// Whether the build number is how many commits the app's repository has.
+    counts_commits: bool = false,
     icon: str = "",
     /// Whether a full square icon gets the shape of a Mac icon.
     mac_icon_shape: bool = false,
@@ -189,6 +191,8 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
             fail Problem { message: "$CONFIG_FILE: \"${e.key}\" is not a setting", fix: "remove it or check the spelling; docs/config.md lists every setting" }
         }
     }
+    // `load_config` puts the number in.
+    if c.build == "git" { c.counts_commits = true; c.build = "0" }
     if c.build.is_empty() { c.build = c.version.clone() }
     check_config(c)?
     c
@@ -199,7 +203,7 @@ priv fn check_config(c: Config) fails { Problem } {
     if id_fault(c.id) is .Some(why) { fail Problem { message: "$CONFIG_FILE: id $why", fix: "use your domain backwards and the app's name, such as id = \"com.yourname.myapp\"" } }
     if c.version.is_empty() { fail Problem { message: "no version found", fix: "add version = \"0.1.0\" to $CONFIG_FILE or package.blood" } }
     if !is_version(c.version) { fail Problem { message: "version \"${c.version}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 1.2.0" } }
-    if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42" } }
+    if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42, or build = \"git\" to count commits" } }
     if !is_version(c.min_macos) { fail Problem { message: "$CONFIG_FILE: min_macos \"${c.min_macos}\" is not a macOS version", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
     if !c.icon.is_empty() && !is_relative(c.icon) { fail Problem { message: "$CONFIG_FILE: icon must be a path from the app's folder", fix: "icon = \"assets/icon.png\"" } }
     if c.mac_icon_shape && c.icon.ends_with(".icns") { fail Problem { message: "$CONFIG_FILE: mac_icon_shape can't change an .icns file", fix: "remove mac_icon_shape, or use a square PNG as the icon" } }

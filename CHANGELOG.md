@@ -2,6 +2,9 @@
 
 ## 0.6.0
 
+- `bloodseal install` builds the app and puts it in your Applications folder, or in another folder with `--to`. It replaces an earlier version of the same app, once that is closed.
+- `bloodseal zip` packs the app in a `.zip`, with a checksum. It makes the same checks as `bloodseal dmg`.
+- `build = "git"` numbers each build after the commits in your repository.
 - `icon` and `resources` can lead to anywhere in the app's workspace, such as `icon = "../../assets/icon.png"`.
 - `bloodseal init` finds an icon in more places, up to the workspace's folder, and passes over pictures that can't be an app icon.
 

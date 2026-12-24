@@ -35,6 +35,22 @@ pub enum Cli {
         @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Build the app and pack it in a .zip")
+    Zip {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the .zip (default: dist)") out: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
+        @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Build the app and put it in your Applications folder")
+    Install {
+        @cli.Command(last_wins: true, default: "/Applications", value_name: "FOLDER", help: "Where to put the app") to: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
+        @cli.Command(help: "Install the app that is already in dist") no_build: bool,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
     @cli.Command(help: "Write the file that lets people install the .dmg with Homebrew")
     Cask {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the .dmg is (default: dist)") out: str,
@@ -71,6 +87,45 @@ priv fn words_after_dashes() -> Vec<str> needs { std.sys.Env } {
     after
 }
 
+/// What `dmg`, `zip` and `install` have in common.
+priv struct Making {
+    binary: str,
+    sign: Option<str>,
+    no_build: bool,
+    folder: Option<str>,
+}
+
+priv struct Made {
+    project: Project,
+    config: Config,
+    signer: Signer,
+    app: str,
+}
+
+/// Builds the app, unless it was asked for as it is in `dist`.
+priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if m.no_build && !m.binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
+    let p = open_project(m.folder ?? ".")?
+    let c = load_config(p)?
+    let signer = find_signer(m.sign, c)?
+    let app = "${out_folder(p, "")?}/${c.name}.app"
+    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, c, signer) }
+    Made { project: p, config: c, signer, app }
+}
+
+priv fn share(m: Making, out: str, kind: Kind) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    // Before the build, so that nobody waits for one that can't be saved.
+    if !out.is_empty() { let _ = out_folder(open_project(m.folder ?? ".")?, out)? }
+    let made = make_app(m)?
+    let packed = pack_app(made.project, made.config, made.app, out_folder(made.project, out)?, made.signer, kind)?
+    say("Packed ${packed.path}")
+    say("Checksum in ${packed.sums}")
+    say("")
+    say("Apple has not checked this app, so a Mac that downloads it blocks the first open.")
+    say("Tell people: open it once, then System Settings, Privacy & Security, Open Anyway.")
+    0
+}
+
 priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     match command {
         .Init { name, id, icon, folder } => {
@@ -103,20 +158,12 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             launch(app, c, asked.args)?
             0
         }
-        .Dmg { out, binary, sign, no_build, folder } => {
-            if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
-            let p = open_project(folder ?? ".")?
-            let c = load_config(p)?
-            let signer = find_signer(sign, c)?
-            let to = out_folder(p, out)?
-            let app = "${out_folder(p, "")?}/${c.name}.app"
-            if !no_build { tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, c, signer) }
-            let dmg = make_dmg(p, c, app, to, signer)?
-            say("Packed ${dmg.path}")
-            say("Checksum in ${dmg.sums}")
-            say("")
-            say("Apple has not checked this app, so a Mac that downloads it blocks the first open.")
-            say("Tell people: open it once, then System Settings, Privacy & Security, Open Anyway.")
+        .Dmg { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Dmg)?,
+        .Zip { out, binary, sign, no_build, folder } => share(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() }, out, .Zip)?,
+        .Install { to, binary, sign, no_build, folder } => {
+            let made = make_app(Making { binary: binary.clone(), sign: sign.clone(), no_build, folder: folder.clone() })?
+            let done = install_app(made.project, made.config, made.app, to, made.signer)?
+            say(if done.before.is_empty() { "Installed ${done.app}" } else { "Installed ${done.app}, in place of version ${done.before}" })
             0
         }
         .Cask { out, folder } => {
