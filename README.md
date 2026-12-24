@@ -78,7 +78,7 @@ bloodseal install         # builds it and puts it in a folder on your PATH
 bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
 ```
 
-`bloodseal run` hands your terminal over to the tool, so input, pipes, Ctrl-C and exit codes work as they will for everyone else. `tar` puts your `LICENSE` file in the archive and writes a checksum next to it. With a `homepage` and an `about` in the settings, it also writes the formula for [Homebrew](docs/homebrew.md#command-line-tools).
+`bloodseal run` hands your terminal over to the tool, so input, pipes, Ctrl-C and exit codes work as they will for everyone else. The build prints a few lines first, so add `--no-build` when another program reads the output. `tar` puts your `LICENSE` file in the archive and writes a checksum next to it. With a `homepage` and an `about` in the settings, it also writes the formula for [Homebrew](docs/homebrew.md#command-line-tools).
 
 ## On GitHub
 

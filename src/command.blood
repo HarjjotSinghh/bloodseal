@@ -72,6 +72,11 @@ pub fn can_run(path: str) -> bool needs { std.sys.Process } fails { Problem } {
 /// Whether there is something at `path`. A folder that can't be opened has nothing in it, as for a shell.
 pub fn is_seen(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-e", path.clone()], "")?.ok }
 
+/// Whether `path` is a link to something that isn't there, such as a disk that was taken out.
+pub fn is_dead_link(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    ask("/bin/test", ["-L", path.clone(), "-a", "!", "-e", path.clone()], "")?.ok
+}
+
 /// Where the link `path` leads in the end, or "" when it isn't one.
 priv fn end_of_link(path: str) -> str needs { std.sys.Process } fails { Problem } {
     let at = path.clone()

@@ -186,16 +186,16 @@ pub fn check_replaceable(app: str, id: str) -> bool needs { std.sys.Fs, std.sys.
     true
 }
 
-/// Gives `app` the capitals it should have. On most Mac disks `lamp.app` is also `Lamp.app`, so what
+/// Gives `made` the capitals it should have. On most Mac disks `lamp.app` is also `Lamp.app`, so what
 /// replaces it gets the old spelling.
-priv fn respell(app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let folder = std.path.parent(app) catch { std.NotFound => return }
-    let name = std.path.file_name(app) catch { std.NotFound => return }
+pub fn respell(made: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = std.path.parent(made) catch { std.NotFound => return }
+    let name = std.path.file_name(made) catch { std.NotFound => return }
     let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look in $folder", e) }
     for e in entries { if e.name == name { return } }
     for e in entries {
-        if in_lowercase(e.name) != in_lowercase(name) || !ask("/bin/test", ["$folder/${e.name}", "-ef", app.clone()], "")?.ok { continue }
-        std.sys.Fs.rename("$folder/${e.name}", app) catch { e => fail io_problem("could not rename the app", e) }
+        if in_lowercase(e.name) != in_lowercase(name) || !ask("/bin/test", ["$folder/${e.name}", "-ef", made.clone()], "")?.ok { continue }
+        std.sys.Fs.rename("$folder/${e.name}", made) catch { e => fail io_problem("could not rename $made", e) }
         return
     }
 }

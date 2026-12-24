@@ -52,6 +52,7 @@ priv fn make_tool(p: Project, c: Config, options: BuildOptions, work: str, to: s
 pub fn put_in_place(made: str, to: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let _ = must("marking $to", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
     std.sys.Fs.rename(made, to) catch { e => fail io_problem("could not put $to in place", e) }
+    respell(to)?
 }
 
 /// The two calls of macOS that Blood has no function for.
@@ -120,9 +121,12 @@ pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived need
         std.sys.Fs.make_dir_all(inside) catch { e => fail io_problem("could not make a folder for the archive", e) }
         let entries: Vec<str> = [tool_name(c)]
         copy_plain(tool_name(c), program, "$inside/${tool_name(c)}")?
+        let _ = must("setting file permissions", "/bin/chmod", ["755", "$inside/${tool_name(c)}"], "")?
         let license = license_of(p)
         if !license.is_empty() {
             let called = std.path.file_name(license) ?? ""
+            // A tool called `license` would be overwritten: capitals don't tell files apart on most Macs.
+            if in_lowercase(called) == in_lowercase(tool_name(c)) { called.push(".txt") }
             copy_plain(called, license, "$inside/$called")?
             let _ = must("setting file permissions", "/bin/chmod", ["644", "$inside/$called"], "")?
             entries.push(called)
@@ -132,6 +136,12 @@ pub fn pack_tool(p: Project, c: Config, program: str, out: str) -> Archived need
         for e in entries { args.push(e.clone()) }
         let _ = must("making $name", "/usr/bin/env", args, "")?
         let packed = put_with_sum(c, work, name, out)?
+        // The formula of the last archive has the wrong checksum for this one.
+        let old = "$out/${formula_name(c)}.rb"
+        if is_marked(old, c.id)? {
+            std.sys.Fs.remove(old) catch { e => fail io_problem("could not remove the old formula", e) }
+            if formula.is_empty() { say("Removed $old, which was for the last archive") }
+        }
         if !formula.is_empty() { put_marked(formula_text(c, archs, sum_of(packed.path)?), "$work/formula.rb", formula, c.id)? }
         packed
     }
@@ -198,6 +208,7 @@ pub fn find_tool_place(c: Config, to: str) -> ToolPlace needs { std.sys.Env, std
         let folder = whole_path(from_home(to))?
         check_folder(folder, "tools", "~/.local/bin")?
         let place = "$folder/$name"
+        if is_dead_link(place)? { fail Problem { message: "$place is in the way: it is a link to something that isn't there", fix: "delete it, or name another folder with --to" } }
         if is_seen(place)? && !is_marked(place, c.id)? { fail Problem { message: "$place is in the way: it is another program", fix: "name another folder with --to, or another name with command = \"...\" in $CONFIG_FILE" } }
         return ToolPlace { on_path: is_searched(folder, searched)?, replaces: is_seen(place)?, folder }
     }
@@ -206,7 +217,7 @@ pub fn find_tool_place(c: Config, to: str) -> ToolPlace needs { std.sys.Env, std
     // The terminal takes the first program of that name on the PATH, so that one decides.
     for folder in searched {
         let place = "$folder/$name"
-        if is_folder(place)? { continue }
+        if is_folder(place)? || is_dead_link(place)? { continue }
         if is_seen(place)? {
             if is_marked(place, c.id)? {
                 if !is_writable(folder)? { fail Problem { message: "$place is an earlier version, and you can't change $folder", fix: "delete it with: sudo rm ${shell_word(place)}" } }

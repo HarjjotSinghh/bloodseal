@@ -112,7 +112,8 @@ app="$(last Built "$work/said")"
     echo "app=$app"
     if [ $pack = tar ]; then
         echo "archive=$(last Packed "$work/said")"
-        echo "formula=$(last Wrote "$work/said")"
+        # bloodseal only writes one after it packed the archive, and not always.
+        echo "formula=$(awk '/^Packed /{at=""} /^Wrote /{at=substr($0, 7)} END{print at}' "$work/said")"
     else
         echo "dmg=$(last Packed "$work/said")"
     fi

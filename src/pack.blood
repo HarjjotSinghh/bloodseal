@@ -91,5 +91,7 @@ pub fn put_with_sum(c: Config, work: str, name: str, out: str) -> Packed needs {
     let sums = "$path.sha256"
     std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put $name in place", e) }
     std.sys.Fs.rename(made_sums, sums) catch { e => fail io_problem("could not put the checksum in place", e) }
+    respell(path)?
+    respell(sums)?
     Packed { path, sums }
 }
