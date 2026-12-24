@@ -79,6 +79,25 @@ test "first settings" {
     assert parse_config(square, "1.0")?.mac_icon_shape
 }
 
+test "names from packages" {
+    for package in ["lamp", "lamp.cli", "lamp.app", "lamp.main", "lamp-cli", "lamp_cli"] { assert known_as(package) == "lamp" }
+    // These endings are part of the name, not a kind of program.
+    assert known_as("my_app") == "my_app"
+    assert known_as("lamp.site") == "lamp.site"
+    assert known_as("app").is_empty()
+    let p = Project { folder: "/x/desk-lamp/app", top: "/x/desk-lamp", manifest: Manifest { name: "app" } }
+    assert first_name(p, "https://github.com/ann/night-light.git") == "Night Light"
+    assert first_name(p, "") == "Desk Lamp"
+    assert first_name(Project { manifest: Manifest { name: "lamp.cli" }, ..p.clone() }, "") == "Lamp"
+}
+
+test "a tool's own command" {
+    assert own_command("line_count", "Line Count") == "line_count"
+    assert own_command("lamp", "Desk Lamp") == "lamp"
+    // The name says it already, or the package's name is nothing people would type.
+    for package in ["lamp", "lamp.cli", "cli", "lamp.site"] { assert own_command(package, "Lamp").is_empty() }
+}
+
 test "only lines that are there need a look" {
     let least = Start { name: "Lamp", id: "a.b", icon: "", version: "" }
     assert lines_to_check(least) == "name and id"

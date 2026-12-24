@@ -97,13 +97,18 @@ pub fn github_repository(remote: str) -> str {
     if address.ends_with("$owner/$name") || address.ends_with("$owner/$name.git") { "$owner/$name" } else { "" }
 }
 
-/// The start of an app id that its author already owns: the address of their GitHub pages,
-/// backwards. "" when `folder` is not in a repository from GitHub.
-pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Where the repository around `folder` came from, or "".
+pub fn github_remote(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     // Without Apple's tools, git would only open a window that offers to install them.
     if tools_fault()? is .Some(_) { return "" }
     let remote = git(["remote", "get-url", "origin"], folder)?
-    let owner = if remote.ok { slug(github_owner(remote.out)) } else { "" }
+    if remote.ok { remote.out.trim() } else { "" }
+}
+
+/// The start of an app id that its author already owns: the address of their GitHub pages,
+/// backwards. "" when `remote` is not on GitHub.
+pub fn github_id(remote: str) -> str {
+    let owner = slug(github_owner(remote))
     if owner.is_empty() { "" } else { "io.github.$owner." }
 }
 
