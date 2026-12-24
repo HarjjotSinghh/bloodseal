@@ -3,6 +3,8 @@ namespace bloodseal
 test "the entry a source file suggests" {
     assert entry_in("/// The lamp.\nnamespace desk.lamp\n\npub fn main() -> u8 { 0 }\n") == "desk.lamp.main"
     assert entry_in("namespace lamp\nfn main() {}") == "lamp.main"
+    for line in ["namespace desk.lamp;", "namespace desk.lamp // The lamp."] { assert entry_in("$line\npub fn main() {}") == "desk.lamp.main" }
+    assert entry_in("namespace lamp\npub fn main(words: Vec<str>) {}").is_empty()
     assert entry_in("namespace lamp\n// fn main()\npub fn mainly() {}\n    fn main() {}").is_empty()
 }
 

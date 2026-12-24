@@ -43,12 +43,21 @@ pub fn go_to_program(programs: Vec<str>) -> str {
     "run bloodseal in a folder that has a program: $shown${if n > 3 { " or ${n - 3} more" } else { "" }}"
 }
 
+priv fn is_in_a_name(b: u8) -> bool { is_letter_or_digit(b) || b == 46 || b == 95 }
+
 /// The entry that fits a source file with a `main` of its own, such as `lamp.main`, or "".
 pub fn entry_in(text: str) -> str {
     let space = ""
     for line in text.split("\n") {
-        if space.is_empty() { space = (line.strip_prefix("namespace ") ?? "").trim().clone() }
-        if line.starts_with("pub fn main(") || line.starts_with("fn main(") { return if space.is_empty() { "" } else { "$space.main" } }
+        if space.is_empty() {
+            // A semicolon or a comment may follow the name.
+            let rest = (line.strip_prefix("namespace ") ?? "").trim()
+            let end: u64 = 0
+            while end < rest.len() && is_in_a_name(std.text.byte(rest, end)) { end = end + 1 }
+            space = rest[0..end].clone()
+        }
+        // One that takes something can't be where a program starts.
+        if line.starts_with("pub fn main()") || line.starts_with("fn main()") { return if space.is_empty() { "" } else { "$space.main" } }
     }
     ""
 }
