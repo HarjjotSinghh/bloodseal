@@ -36,7 +36,7 @@ test "png headers" {
 
 test "libraries from outside macOS" {
     let version = "(compatibility version 1.0.0, current version 1.0.0"
-    let one = outside_libraries("/x/lamp:\n\t/usr/lib/libSystem.B.dylib $version)\n\t/x (new)/libfoo.dylib $version)\n\t@rpath/libbar.dylib $version, weak)\n")
+    let one = outside_libraries("/x/lamp:\n\t/usr/lib/libSystem.B.dylib $version)\n\t/System/iOSSupport/System/Library/Frameworks/UIKit.framework/Versions/A/UIKit $version)\n\t/x (new)/libfoo.dylib $version)\n\t@rpath/libbar.dylib $version, weak)\n")
     assert [l.path.clone() for l in one] == ["/x (new)/libfoo.dylib", "@rpath/libbar.dylib"]
     assert !one[0].optional && one[1].optional && one[0].archs.is_empty()
     // Each processor has a list of its own.
