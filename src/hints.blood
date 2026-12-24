@@ -22,3 +22,10 @@ pub fn older_than_code(p: Project, c: Config, made: str) -> Option<Problem> need
     if found.is_empty() { return .None }
     .Some(Problem { message: "${told([found], p)} is newer than this build, which --no-build leaves as it is", fix: "leave out --no-build to build it again" })
 }
+
+/// Stops when `--binary` leads nowhere.
+pub fn check_binary(path: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if path.is_empty() { return }
+    if !is_there(path)? { fail Problem { message: "--binary names $path, which does not exist", fix: "check the path; it starts from the folder you are in" } }
+    if is_folder(path)? { fail Problem { message: "--binary names $path, which is a folder", fix: "name the program in it" } }
+}

@@ -139,6 +139,7 @@ priv struct Made {
 
 /// Builds what the settings make, says so, and answers where it is.
 pub fn build_any(p: Project, c: Config, options: BuildOptions) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    check_binary(options.binary)?
     let built = if c.tool { build_tool(p, c, options)? } else { build_app(p, c, options)? }
     let at = built.app.clone()
     tell_built(built, p, c, options.signer)
