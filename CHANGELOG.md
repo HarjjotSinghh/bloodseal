@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `bloodseal run` ends as soon as the app has quit. It took about a second longer, to look for the error code in the macOS log. Now the code comes from macOS directly, so accounts that may not read the log get it too.
+
 ## 0.29.0
 
 - `bloodseal github` refuses a made-up id, one that starts with `com.example.`, because the first release with it would fail. `dmg`, `zip`, `tar` and `cask` print a note about it. If you have no domain, `io.github.yourname.app` works too.

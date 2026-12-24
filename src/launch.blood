@@ -114,7 +114,7 @@ priv const LOOK: u64 = 50_000_000
 /// Opens `app` with `args`, and answers bloodseal's exit code once it has quit. An app that crashed
 /// or quit with an error is a `Problem`. Ctrl-C, a closed terminal and a request to end stop the app
 /// first, even when they reach only bloodseal.
-pub fn launch(app: str, c: Config, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+pub fn launch(app: str, c: Config, args: Vec<str>) -> u8 needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     let signals = listen()?
     let copy: Option<Running> = .None
     let ended = try until_quit(app, c, args, signals, mut copy)
@@ -128,10 +128,11 @@ pub fn launch(app: str, c: Config, args: Vec<str>) -> u8 needs { std.sys.Fs, std
 }
 
 /// Opens `app` and waits. A copy that is still open at the end is in `copy`.
-priv fn until_quit(app: str, c: Config, args: Vec<str>, signals: std.sys.SignalWatcher, mut copy: Option<Running>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+priv fn until_quit(app: str, c: Config, args: Vec<str>, signals: std.sys.SignalWatcher, mut copy: Option<Running>) -> u8 needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     let opened = open_beside(app, c, args, false)?
     copy = .Some(opened.clone())
     loop {
+        follow_copy(mut opened)?
         // What a shell says of a program that ended this way.
         if asked_to_stop(signals, LOOK)? is .Some(how) { return if how is .Int { 130 } else if how is .Term { 143 } else { 129 } }
         if !is_there("${opened.notes}/code")? { continue }
@@ -141,9 +142,9 @@ priv fn until_quit(app: str, c: Config, args: Vec<str>, signals: std.sys.SignalW
     }
 }
 
-/// Says how `app` ended, after the script above ended with `code`.
-pub fn check_ending(app: str, c: Config, before: str, code: i32, pid: str) needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
-    let ended = crash_of(c, before, code == 0, pid)?
+/// Says how `app` ended, after the script above ended with `code`. `exited` is the app's own, if known.
+pub fn check_ending(app: str, c: Config, before: str, code: i32, pid: str, exited: Option<u64>) needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let ended = crash_of(c, before, code == 0, pid, exited)?
     if ended.problem is .Some(problem) { fail problem }
     if code != 0 && code != 130 { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
     // The app's own output is on the other one.

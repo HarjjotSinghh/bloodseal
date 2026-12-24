@@ -66,6 +66,10 @@ pub struct Running {
     notes: str,
     /// From `before_a_crash`.
     before: str,
+    /// From `follow`, or -1.
+    queue: i32 = -1,
+    /// Whether `follow` got its chance.
+    followed: bool = false,
 }
 
 /// What to build, and from which settings.
@@ -76,7 +80,7 @@ priv struct Source {
 
 /// Builds the app in `folder` and opens it with `args`, again after each change, until the app quits
 /// by itself or someone presses Ctrl-C.
-pub fn watch(folder: str, args: Vec<str>, sign: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
+pub fn watch(folder: str, args: Vec<str>, sign: Option<str>) needs { Endings, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
     let first = source_in(folder)?
     let _ = find_signer(sign, first.config)?
     let signals = listen()?
@@ -99,7 +103,7 @@ priv fn source_in(folder: str) -> Source needs { std.sys.Fs, std.sys.Process } f
 
 /// Builds, opens and waits, over and over. Returns when the app quit by itself or someone asked
 /// bloodseal to stop. The copy that is still open then is in `app`.
-priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sys.SignalWatcher, mut app: Option<Running>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
+priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sys.SignalWatcher, mut app: Option<Running>) needs { Endings, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
     let source = first.clone()
     let opened = false
     let own = Own {}
@@ -136,6 +140,7 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
             let took = started.elapsed_ns()
             // On a busy Mac an app can take many seconds to open.
             if app is .Some(copy) { if !is_there("${copy.notes}/open")? { since = std.time.Timer.start(); looked = 0 } }
+            if app.clone() is .Some(copy) { follow_copy(mut copy)?; app = .Some(copy) }
             if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return }
             if app is .Some(_) {
                 if has_ended(mut app)? { return }
@@ -257,10 +262,22 @@ pub fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Running
     Running { config: c.clone(), app: app.clone(), notes, before }
 }
 
+/// Follows the process of `copy` as soon as the script above has found it. An app that is gone before that
+/// has its ending in the log.
+pub fn follow_copy(mut copy: Running) needs { Endings, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if copy.followed { return }
+    let number: Option<str> = try std.sys.Fs.read_text("${copy.notes}/number")
+    let pid = (number ?? "").trim().clone()
+    if pid.is_empty() { return }
+    copy.queue = follow(copy.config, pid)?
+    copy.followed = true
+}
+
 /// Stops the open copy, if there is one.
-pub fn quit(mut app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn quit(mut app: Option<Running>) needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let .Some(copy) = app.clone() else { return }
     app = .None
+    forget(copy.queue)
     if !ask("/bin/sh", ["-c", STOP.clone(), "bloodseal", copy.notes.clone()], "")?.ok {
         // The script still writes to its notes when the app does quit.
         say("note: ${copy.config.name} did not quit; close it yourself")
@@ -270,7 +287,7 @@ pub fn quit(mut app: Option<Running>) needs { std.sys.Fs, std.sys.Process, std.s
 }
 
 /// Whether the open copy has quit without an error. `app` is empty after any end.
-priv fn has_ended(mut app: Option<Running>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn has_ended(mut app: Option<Running>) -> bool needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let .Some(copy) = app.clone() else { return false }
     if !is_there("${copy.notes}/code")? { return false }
     app = .None
@@ -278,18 +295,20 @@ priv fn has_ended(mut app: Option<Running>) -> bool needs { std.sys.Fs, std.sys.
 }
 
 /// Whether the copy that has just quit did so without an error. Says so when it didn't.
-priv fn ended_well(copy: Running) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn ended_well(copy: Running) -> bool needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let ended = try look_at_ending(copy)
     if ended is .Err(e) { std.sys.Stdio.eprintln("bloodseal: ${e.text()}") }
     ended is .Ok(_)
 }
 
 /// Reads and removes the notes about the copy that has just quit. An end with an error is a `Problem`.
-pub fn look_at_ending(copy: Running) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn look_at_ending(copy: Running) needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let code = std.text.parse_u64(read_text("${copy.notes}/code")?.trim()) ?? 0
     let number: Option<str> = try std.sys.Fs.read_text("${copy.notes}/number")
+    let exited = code_from(copy.queue)
+    forget(copy.queue)
     std.sys.Fs.remove_tree(copy.notes) catch { e => fail io_problem("could not tidy up", e) }
-    check_ending(copy.app, copy.config, copy.before, code.to_i32(), (number ?? "").trim())?
+    check_ending(copy.app, copy.config, copy.before, code.to_i32(), (number ?? "").trim(), exited)?
 }
 
 /// The app's files, the workspace's too, each with the time of its last change.

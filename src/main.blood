@@ -225,7 +225,7 @@ priv fn tell_findings(all: Vec<Finding>) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
+priv fn run(command: Cli) -> u8 needs { Endings, Handover, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
     match command {
         .Init { name, id, icon, tool, folder } => {
             let p = open_project(folder ?? ".")?
@@ -351,7 +351,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Handover } {
+    provide { std.sys.Host, Handover, Endings } {
         std.sys.Process.ignore_sigpipe()
         let command = read_command(all_words()) catch { u => return cli.report(u) }
         try { run(command)? } catch { e => {
