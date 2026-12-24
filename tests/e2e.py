@@ -191,6 +191,112 @@ MODE = "a <b> & c"
     assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
 
 
+def licenses(root):
+    """What others wrote and the app contains comes with its licenses, from wherever they are kept."""
+    folder = project(root)
+    # A package from the middle of a repository, in the copy that Blood keeps.
+    repo, line = root / "repo", "=" * 80
+    (repo / "pkg/csv").mkdir(parents=True)
+    (repo / "editors").mkdir()
+    (repo / "LICENSE").write_bytes(b"Copyright 2026 Ren\xe9\r\nDo as you like.\r\n")
+    (repo / "pkg/csv/NOTICE").write_text("Counts commas.\n")
+    (repo / "pkg/csv/license.blood").write_text("not a license")
+    (repo / "editors/LICENSE").write_text("Not in the program.\n")
+    (repo / "COPYING").symlink_to("LICENSE")
+    git = ["/usr/bin/git", "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false"]
+    run(*git, "init", "-q", repo)
+    run(*git, "-C", repo, "add", "-A")
+    run(*git, "-C", repo, "commit", "-qm", "First")
+    commit = run(*git, "-C", repo, "rev-parse", "HEAD").strip()
+    cache = root / "cache"
+    kept = cache / "git/abc.git"
+    run(*git, "clone", "-q", "--bare", repo, kept)
+    address = "https://example.test/csv.git"
+    run(*git, "--git-dir", kept, "config", "remote.origin.url", address)
+
+    def locked(name, url, more=""):
+        return f'    LockedDep {{\n      name: "{name}"\n      url: "{url}"\n      commit: "{commit}"\n{more}    }}\n'
+    lock = folder / "package.lock"
+    good = locked("csv", address, '      path: "pkg/csv"\n') + locked("only-tests", "https://example.test/t.git", "      test_only: true\n")
+    lock.write_text("Lock {\n  deps: [\n" + good + "  ]\n}\n")
+    # The compiler with the license from its archive, and a library from Homebrew.
+    blood = root / "toolchains/v0.0.22/blood"
+    blood.parent.mkdir(parents=True)
+    blood.write_text("#!/bin/sh\necho blood 0.0.22\n")
+    blood.chmod(0o755)
+    (blood.parent / "LICENSE").write_text("The license of Blood.\n")
+    keg = root / "Cellar/zip/1.2_1"
+    (keg / "lib").mkdir(parents=True)
+    (keg / "COPYING").write_text("The license of zip.\n")
+    old = "-mmacosx-version-min=14.0"
+    (root / "f.c").write_text("int f(void) { return 0; }\n")
+    (root / "main.c").write_text("int f(void); int main(void) { return f(); }\n")
+    run("clang", old, "-dynamiclib", root / "f.c", "-install_name", keg / "lib/libf.dylib", "-o", keg / "lib/libf.dylib")
+    run("clang", old, root / "main.c", keg / "lib/libf.dylib", "-o", root / "linked")
+    settings = folder / "bloodseal.toml"
+    plain = settings.read_text()
+    settings.write_text(plain + "bundle_libraries = true\n")
+    env = {**ENV, "BLOOD": str(blood), "BLOOD_PKG_CACHE": str(cache)}
+    build = [SEAL, "build", "--binary", root / "linked", folder]
+    written = folder / "dist/Tiny Tool.app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+
+    said = run(*build, env=env)
+    assert "note" not in said, said
+    assert written.read_text() == f"""Tiny Tool contains work by others. These are their licenses and notices.
+
+{line}
+csv
+{address}, commit {commit}
+{line}
+
+--- LICENSE ---
+
+Copyright 2026 Ren\ufffd
+Do as you like.
+
+--- pkg/csv/NOTICE ---
+
+Counts commas.
+
+{line}
+Blood's own library
+https://github.com/anomalyco/blood.git
+{line}
+
+--- LICENSE ---
+
+The license of Blood.
+
+{line}
+zip/1.2_1
+Installed with Homebrew
+{line}
+
+--- COPYING ---
+
+The license of zip.
+""", written.read_text()
+    assert stat.S_IMODE(written.stat().st_mode) == 0o644
+    run("/usr/bin/codesign", "--verify", "--strict", folder / "dist/Tiny Tool.app")
+
+    # What has no license, or one that can't be found, is told and stops nothing.
+    lock.write_text("Lock {\n  deps: [\n" + good + locked("lost", "https://example.test/lost.git") + "  ]\n}\n")
+    (blood.parent / "LICENSE").unlink()
+    (keg / "COPYING").unlink()
+    said = run(*build, env=env)
+    assert "can't read the license of lost" in said and "blood pkg fetch" in said, said
+    assert "no license beside the Blood compiler" in said and "found no license for libf.dylib" in said, said
+    assert "Counts commas." in written.read_text() and "lost" not in written.read_text()
+
+    # The app's own file counts, and so does a no.
+    (folder / written.name).write_text("My own list.\n")
+    settings.write_text(plain + f'bundle_libraries = true\nresources = ["{written.name}"]\n')
+    said = run(*build, env=env)
+    assert "note" not in said and written.read_text() == "My own list.\n", said
+    settings.write_text(plain + "bundle_libraries = true\nlicenses = false\n")
+    assert "note" not in run(*build, env=env) and not written.exists()
+
+
 def translated_texts(root):
     """macOS itself picks the texts, for people with different languages."""
     source = root / "speaks.m"
@@ -3034,7 +3140,7 @@ def tool_archive(root):
     with tarfile.open(packed) as inside:
         members = inside.getmembers()
     assert [(m.name, m.mode & 0o777, m.uid, m.gid, m.uname, m.gname, m.pax_headers) for m in members] == [
-        ("count", 0o755, 0, 0, "", "", {}), ("LICENSE", 0o644, 0, 0, "", "", {})], members
+        (name, mode, 0, 0, "", "", {}) for name, mode in [("count", 0o755), ("LICENSE", 0o644), ("THIRD-PARTY-LICENSES.txt", 0o644)]], members
     out = root / "elsewhere"
     out.mkdir()
     run("/usr/bin/tar", "-xzf", packed, "-C", out)
@@ -3059,6 +3165,7 @@ class Formula
   def self.depends_on(what) (SEEN["depends_on"] ||= []) << what end
   def self.test() end
   def bin() Class.new { def install(file) SEEN["installs"] = file end }.new end
+  def prefix() Class.new { def install(file) SEEN["keeps"] = file end }.new end
 end
 load ARGV[0]
 made = Object.const_get(ARGV[1])
@@ -3070,7 +3177,7 @@ puts JSON.generate(SEEN)
     assert seen == {"desc": 'Counts "lines" #{fast}', "homepage": "https://github.com/someone/count", "version": "1.2.0",
                     "url": "https://github.com/someone/count/releases/download/v1.2.0/count-macos-arm64.tar.gz",
                     "sha256": Path(f"{packed}.sha256").read_text().split()[0],
-                    "depends_on": [{"arch": "arm64"}, {"macos": "sonoma"}], "parent": "Formula", "installs": "count"}, seen
+                    "depends_on": [{"arch": "arm64"}, {"macos": "sonoma"}], "parent": "Formula", "installs": "count", "keeps": "THIRD-PARTY-LICENSES.txt"}, seen
     assert not leftovers(folder / "dist")
     # Without a new formula, the one for the last archive goes.
     enough = settings.read_text()
@@ -3085,7 +3192,7 @@ puts JSON.generate(SEEN)
     settings.write_text(enough.replace('"count"', '"license"'))
     run("/bin/sh", "-c", 'umask 077; "$@"', "sh", SEAL, "tar", "--binary", program, folder)
     with tarfile.open(folder / "dist/license-macos-arm64.tar.gz") as inside:
-        assert [(m.name, m.mode & 0o777) for m in inside.getmembers()] == [("license", 0o755), ("LICENSE.txt", 0o644)]
+        assert [(m.name, m.mode & 0o777) for m in inside.getmembers()] == [("license", 0o755), ("LICENSE.txt", 0o644), ("THIRD-PARTY-LICENSES.txt", 0o644)]
         assert inside.extractfile("license").read()[:4] == b"\xcf\xfa\xed\xfe"
     settings.write_text(enough)
     run(SEAL, "tar", "--binary", program, folder)
@@ -3355,7 +3462,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
