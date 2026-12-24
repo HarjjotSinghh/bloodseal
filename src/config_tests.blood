@@ -77,10 +77,60 @@ test "versions" {
     assert !is_newer("14.0", "15.0")
 }
 
+/// How to put right what stops `text` from being read.
+priv fn advice(text: str, package_version: str) -> str {
+    let read: Result<Config, Problem> = try parse_config(text, package_version)
+    match read { .Ok(_) => "", .Err(e) => e.fix.clone() }
+}
+
+test "a misspelled setting is recognised" {
+    assert advice("$SMALL\nmin_mac_os = \"14.0\"", "1.0").starts_with("did you mean min_macos? Every setting: https://")
+    assert advice("$SMALL\nmin-macos = \"14.0\"", "1.0").contains("mean min_macos?")
+    assert advice("$SMALL\nresource = []", "1.0").contains("mean resources?")
+    assert advice("$SMALL\nicno = \"a.png\"", "1.0").contains("mean icon?")
+    assert advice("$SMALL\n[permission]", "1.0").contains("mean permissions?")
+    assert advice("$SMALL\ncolour = 1", "1.0").starts_with("remove it or check the spelling. Every setting: https://")
+    assert advice("$SMALL\nx = 1", "1.0").starts_with("remove it")
+    // Each suggestion has to be a setting. Any other complaint about the 1 is fine.
+    for name in "${SETTINGS}documents entitlements info permissions translations".trim().split(" ") { assert !refusal("$name = 1").contains("not a setting") }
+}
+
+test "letters apart" {
+    assert edits("", "abc") == 3
+    assert edits("abc", "") == 3
+    assert edits("kitten", "sitting") == 3
+    assert edits("icno", "icon") == 1
+    assert edits("same", "same") == 0
+}
+
+test "a missing quote is named" {
+    for text in ["name = \"Lamp\nid = \"com.you.lamp\"\n", "name = \"Lamp\r\nid = \"com.you.lamp\"\r\n", "name = 'Lamp\n", "name = \"Lamp"] { assert refusal(text) == "bloodseal.toml, line 1: the closing quote is missing" }
+    assert refusal("name = \"Lamp\"\nid = \"com.you\n").contains("line 2: the closing quote")
+    assert refusal("name = \"La\u{1}mp\"\n").contains("control character")
+}
+
+test "a missing version can be pasted" {
+    let fix = advice(SMALL, "")
+    assert fix.contains("version: \"0.1.0\" to package.blood") && fix.contains("version = \"0.1.0\" to bloodseal.toml")
+}
+
+test "an id that init made up" {
+    let lamp = parse_config("name = \"Lamp\"\nid = \"com.example.lamp\"\n", "1.0")?
+    let .Some(fault) = placeholder_fault(lamp) else { assert false; return }
+    assert fault.message == "the id com.example.lamp is a placeholder"
+    assert fault.fix.contains("io.github.yourname.lamp") && fault.fix.ends_with("have the app")
+    assert placeholder_fault(parse_config(SMALL, "1.0")?) is .None
+}
+
 test "slugs" {
     assert slug("My Great App!") == "my-great-app"
     assert slug("Lamp") == "lamp"
     assert slug("ランプ") == ""
+    assert slug("Süper Äpp") == "super-app"
+    // The same, with each accent as a character of its own.
+    assert slug("Su\u{308}per A\u{308}pp") == "super-app"
+    assert slug("Straße Œuvre Žluťoučký kůň Łódź İstanbul Ștefan ſÿ") == "strasse-oeuvre-zlutoucky-kun-lodz-istanbul-stefan-sy"
+    assert slug("Þór × ðĳ–Ø") == "thor-dij-o"
     assert program_name(parse_config("name = \"ランプ\"\nid = \"com.you.lamp\"", "1.0")?) == "com-you-lamp"
 }
 
@@ -126,11 +176,6 @@ test "mistakes in links, documents and extra keys are named" {
     assert refusal("$SMALL[[documents]]\nname = \"A\"\ncolour = \"a\"").contains("documents.colour")
     assert refusal("$SMALL[info]\nCFBundleVersion = \"2\"").contains("bloodseal writes CFBundleVersion itself")
     assert refusal("$SMALL[info]\nWhen = 2026-01-01").contains("is a date")
-    assert slug("Süper Äpp") == "super-app"
-    // The same, with each accent as a character of its own.
-    assert slug("Su\u{308}per A\u{308}pp") == "super-app"
-    assert slug("Straße Œuvre Žluťoučký kůň Łódź İstanbul Ștefan ſÿ") == "strasse-oeuvre-zlutoucky-kun-lodz-istanbul-stefan-sy"
-    assert slug("Þór × ðĳ–Ø") == "thor-dij-o"
     assert refusal("$SMALL[info]\nNSCameraUsageDescription = \"x\"").contains("itself")
     assert refusal("$SMALL[info]\nCFBundlePackageType = \"BNDL\"").contains("itself")
     assert refusal("$SMALL[info]\nurl_schemes = [\"lamp\"]").contains("url_schemes is under [info]")

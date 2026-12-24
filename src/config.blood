@@ -124,11 +124,22 @@ pub fn flag_of(key: str, v: toml.Value) -> bool fails { Problem } {
 /// The settings that say something about an app's windows, files or details. A tool has none of those.
 const APP_ONLY: str = " build icon mac_icon_shape category copyright menu_bar_only bundle_libraries open_help resources permissions translations url_schemes documents info "
 
+/// What is wrong with the text that can't be read as settings.
+priv fn unreadable(text: str, e: toml.Error) -> Problem {
+    let at = "$CONFIG_FILE, line ${e.line}"
+    let here: u8 = if e.offset < text.len() { std.text.byte(text, e.offset) } else { 10 }
+    // The parser meets the end of the line, or of the file, in the middle of a text.
+    // Only a text in three quotes may go over several lines, and that one can end anywhere.
+    let cut = if e.msg == "unterminated string" { !text.contains("\"\"\"") && !text.contains("'''") } else { e.msg == "control character in a string" && (here == 10 || here == 13) }
+    if cut { return Problem { message: "$at: the closing quote is missing", fix: "end the text with the same quote it starts with, on the same line" } }
+    Problem { message: "$at: ${e.msg}" }
+}
+
 /// Reads `bloodseal.toml`'s text. `package_version` is the version in `package.blood`, used when
 /// the file doesn't give one.
 pub fn parse_config(text: str, package_version: str) -> Config fails { Problem } {
     let doc = toml.parse(text) catch { e =>
-        fail Problem { message: "$CONFIG_FILE, line ${e.line}: ${e.msg}" }
+        fail unreadable(text, e)
     }
     refuse_control_characters(doc)?
     let c = Config { name: "", id: "", version: package_version.clone(), build: "" }
@@ -188,7 +199,9 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
             }
         }
         else {
-            fail Problem { message: "$CONFIG_FILE: \"${e.key}\" is not a setting", fix: "remove it or check the spelling; docs/config.md lists every setting" }
+            let close = meant(e.key, "${SETTINGS}documents entitlements info permissions translations".trim().split(" "))
+            let advice = if close.is_empty() { "remove it or check the spelling." } else { "did you mean $close?" }
+            fail Problem { message: "$CONFIG_FILE: \"${e.key}\" is not a setting", fix: "$advice Every setting: $SETTINGS_PAGE" }
         }
     }
     if c.tool {
@@ -206,7 +219,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
 priv fn check_config(c: Config) fails { Problem } {
     if name_fault(c.name) is .Some(why) { fail Problem { message: "$CONFIG_FILE: name $why", fix: "name = \"My App\"" } }
     if id_fault(c.id) is .Some(why) { fail Problem { message: "$CONFIG_FILE: id $why", fix: "use your domain backwards and the app's name, such as id = \"com.yourname.myapp\"" } }
-    if c.version.is_empty() { fail Problem { message: "no version found", fix: "add version = \"0.1.0\" to $CONFIG_FILE or package.blood" } }
+    if c.version.is_empty() { fail Problem { message: "no version found", fix: "add version: \"0.1.0\" to package.blood, or version = \"0.1.0\" to $CONFIG_FILE above any [table]" } }
     if c.tool && !is_command(tool_name(c)) { fail Problem { message: "$CONFIG_FILE: people can't type \"${tool_name(c)}\" to run the tool", fix: "add command = \"...\", with a name for the terminal" } }
     if !is_version(c.version) { fail Problem { message: "version \"${c.version}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 1.2.0" } }
     if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42, or build = \"git\" to count commits" } }
@@ -322,6 +335,13 @@ pub fn is_newer(a: str, b: str) -> bool {
     false
 }
 
+/// What to say about an id that `init` made up, or `.None` for a real one.
+pub fn placeholder_fault(c: Config) -> Option<Problem> {
+    if !c.id.starts_with(PLACEHOLDER_ID) { return .None }
+    let own = c.id.strip_prefix(PLACEHOLDER_ID) ?? ""
+    .Some(Problem { message: "the id ${c.id} is a placeholder", fix: "use your own domain backwards, or io.github.yourname.${if own.is_empty() { "app" } else { own }} with your GitHub name; it can't change once people have the ${noun(c)}" })
+}
+
 /// Whether a path from the config starts from the app's folder. `own_file` checks where it leads.
 pub fn is_relative(path: str) -> bool {
     !(path.trim().is_empty() || path.starts_with("/") || path.starts_with("~") || path.starts_with("-"))
@@ -335,15 +355,9 @@ pub fn program_name(c: Config) -> str {
     if name.is_empty() { "app" } else { name }
 }
 
-/// What to say about an id that `init` made up, or `.None` for a real one.
-pub fn placeholder_fault(c: Config) -> Option<Problem> {
-    if !c.id.starts_with(PLACEHOLDER_ID) { return .None }
-    let own = c.id.strip_prefix(PLACEHOLDER_ID) ?? ""
-    .Some(Problem { message: "the id ${c.id} is a placeholder", fix: "use your own domain backwards, or io.github.yourname.${if own.is_empty() { "app" } else { own }} with your GitHub name; it can't change once people have the ${noun(c)}" })
-}
-
 /// `name` in lowercase letters, digits and hyphens, without accents. Empty when nothing in it can be kept.
 pub fn slug(name: str) -> str {
+    let plain = plain_letters(name)
     let out = ""
     for i in 0..plain.len() {
         let b = std.text.byte(plain, i)
@@ -353,4 +367,3 @@ pub fn slug(name: str) -> str {
     if out.ends_with("-") { out = std.text.strip_suffix(out, "-") ?? "" }
     out
 }
-    let plain = plain_letters(name)
