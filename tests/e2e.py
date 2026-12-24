@@ -1366,6 +1366,73 @@ int main(void) { return zlibVersion() && one() && !gone ? 0 : 1; }
     run(app / "Contents/MacOS/tiny-tool")
 
 
+def unusual_libraries(root):
+    """One library under two names, one per processor, and folders of this Mac in every place they can be."""
+    folder = project(root, "bundle_libraries = true\n")
+    app = folder / "dist/Tiny Tool.app"
+    program, copies = app / "Contents/MacOS/tiny-tool", app / "Contents/Frameworks"
+    old, libs = "-mmacosx-version-min=14.0", root / "libs"
+    (libs / "opt").mkdir(parents=True)
+
+    def library(name, arch="arm64", *more, code=None, at=None):
+        source = root / f"{name}.c"
+        source.write_text(code or f"int {name}(void) {{ return 1; }}\n")
+        run("clang", old, "-arch", arch, "-dynamiclib", source, "-install_name", at or f"@rpath/lib{name}.dylib", *more, "-o", libs / f"lib{name}.dylib")
+        return libs / f"lib{name}.dylib"
+
+    def linked(name, arch, code, *more):
+        (root / f"{name}.c").write_text(code)
+        run("clang", old, "-arch", arch, root / f"{name}.c", *more, "-o", root / name)
+        return root / name
+
+    def ready(binary):
+        said = run(SEAL, "build", "--binary", binary, folder)
+        assert "warning" not in said, said
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        run(SEAL, "doctor", folder)
+        libs.rename(root / "away")
+        run(program)
+        (root / "away").rename(libs)
+        for file in [program, *(copies.iterdir() if copies.exists() else [])]:
+            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+
+    # Two names for one file. macOS refuses a program that names the same library twice.
+    one = library("one", at=libs / "libone.dylib")
+    (root / "opt.c").write_text("int opt(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "opt.c", "-install_name", libs / "opt/libone.dylib", "-o", root / "stub.dylib")
+    main = "int one(void); int opt(void) __attribute__((weak_import)); int main(void) { return one() == 1 && !opt ? 0 : 1; }\n"
+    twice = linked("twice", "arm64", main, one, root / "stub.dylib")
+    (libs / "opt/libone.dylib").symlink_to("../libone.dylib")
+    run(twice)
+    ready(twice)
+    assert [p.name for p in copies.iterdir()] == ["libone.dylib"]
+
+    # Each processor's part with its own library, which loads another one, and its own folder.
+    parts = []
+    for arch, name in (("arm64", "arm"), ("x86_64", "intel")):
+        deep = library(f"deep{name}", arch)
+        more = library(name, arch, deep, f"-Wl,-rpath,{libs}", code=f"int deep{name}(void); int {name}(void) {{ return deep{name}(); }}\n")
+        (root / f"only {name}").mkdir()
+        parts.append(linked(f"part{name}", arch, f"int {name}(void); int main(void) {{ return {name}() == 1 ? 0 : 1; }}\n", more, f"-Wl,-rpath,{libs}", f"-Wl,-rpath,{root}/only {name}"))
+    run("/usr/bin/lipo", "-create", *parts, "-output", root / "parts")
+    ready(root / "parts")
+    assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
+    assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
+
+    # A library that is missing, and may be, leaves nothing to copy.
+    gone = library("gone")
+    maybe = linked("maybe", "arm64", "extern int gone(void) __attribute__((weak_import)); int main(void) { return gone ? 1 : 0; }\n", f"-Wl,-weak_library,{gone}", f"-Wl,-rpath,{libs}")
+    gone.unlink()
+    ready(maybe)
+    assert not copies.exists()
+
+    # No room in the program for even one longer name.
+    short = library("s", at="s")
+    (folder / "s").write_bytes(short.read_bytes())
+    tight = linked("tight", "arm64", "int s(void); int main(void) { return s() == 1 ? 0 : 1; }\n", short, "-Wl,-headerpad,0")
+    assert "-headerpad_max_install_names" in run(SEAL, "build", "--binary", tight, folder, code=1)
+
+
 def first_run(root):
     folder = project(root)
     (folder / "bloodseal.toml").unlink()
@@ -1746,7 +1813,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, library_search, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, library_search, unusual_libraries, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

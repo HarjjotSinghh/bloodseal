@@ -103,14 +103,12 @@ priv fn macos_has(place: str) -> bool needs { std.sys.Process } fails { Problem 
     is_from_macos(path) && ask("/usr/bin/dyld_info", ["-platform", path], "")?.ok
 }
 
-/// The processors on which a program for `archs` needs `load`. A library may be for more of them than
-/// the program that loads it, and what it needs there is no matter.
-priv fn needed_on(load: Load, archs: Vec<str>) -> Vec<str> {
-    if load.archs.is_empty() { return archs.clone() }
-    let out: Vec<str> = []
-    for a in load.archs { if archs.contains(a) { out.push(a.clone()) } }
-    out
-}
+/// Those of `these` that are in `those` too.
+priv fn shared(these: Vec<str>, those: Vec<str>) -> Vec<str> { [a.clone() for a in these if those.contains(a)] }
+
+/// The processors on which `load` is needed by its loader, which runs on `archs`. A library may be for
+/// more of them than the program is, and what it needs there is no matter.
+priv fn needed_on(load: Load, archs: Vec<str>) -> Vec<str> { if load.archs.is_empty() { archs.clone() } else { shared(load.archs, archs) } }
 
 /// What `program`, the main one of `app`, and the libraries next to it ask for.
 pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -124,8 +122,9 @@ pub fn demands(app: str, program: str) -> Demands needs { std.sys.Fs, std.sys.Pr
     for f in files { for searched in searched_by(f.file)? { folders.push(filled_in("$searched/", f.home, program_home, "")) } }
     let archs = archs_of(program)?
     for f in files {
+        let runs_on = shared(archs, archs_of(f.file)?)
         for load in loaded_by(f.file)? {
-            let on = needed_on(load, archs)
+            let on = needed_on(load, runs_on)
             if on.is_empty() { continue }
             let inside = ""
             let part_of_macos = false
@@ -196,6 +195,49 @@ struct Copied {
     from: str,
 }
 
+/// Whether `folder`, where a file looks for libraries, is one of this Mac's own. With it, the app could
+/// load the originals here and nothing elsewhere.
+priv fn is_of_this_mac(folder: str) -> bool { !folder.starts_with("@") && !is_from_macos("$folder/") }
+
+/// Changes the names of libraries in `file`.
+priv fn rename(file: str, changes: Vec<str>) needs { std.sys.Process } fails { Problem } {
+    let args = changes.clone()
+    args.push(file.clone())
+    let ran = ask("/usr/bin/install_name_tool", args, "")?
+    if ran.ok { return }
+    let name = std.path.file_name(file) ?? file
+    if ran.err.contains("do not fit") { fail Problem { message: "$name has no room for the new names of its libraries", fix: "link it again with the linker flag -headerpad_max_install_names" } }
+    fail Problem { message: "pointing $name at the app's own libraries failed: ${ran.err.trim()}" }
+}
+
+/// Makes `changes` in `file`, takes away the folders of this Mac where it looks for libraries, and with
+/// `add` adds the app's own. Each processor's part of the file has its own list of folders.
+priv fn point(file: str, changes: Vec<str>, add: bool) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let searched = searched_by(file)?
+    let foreign = [f.clone() for f in searched if is_of_this_mac(f)]
+    if changes.is_empty() && foreign.is_empty() { return }
+    let archs = archs_of(file)?
+    if archs.len() < 2 {
+        for f in foreign { rename(file, ["-delete_rpath", f.clone()])? }
+        let all = changes.clone()
+        // A program has little room for longer names, so it gets the folder once and short names.
+        if add && !searched.contains(IN_APP) { all.push("-add_rpath"); all.push(IN_APP.clone()) }
+        if !all.is_empty() { rename(file, all)? }
+        return
+    }
+    let joined: Vec<str> = ["-create"]
+    for arch in archs {
+        let piece = "$file.$arch"
+        let _ = must("taking the program apart", "/usr/bin/lipo", [file.clone(), "-thin", arch.clone(), "-output", piece.clone()], "")?
+        point(piece, changes, add)?
+        joined.push(piece)
+    }
+    joined.push("-output")
+    joined.push(file.clone())
+    let _ = must("putting the program together", "/usr/bin/lipo", joined, "")?
+    for arch in archs { std.sys.Fs.remove("$file.$arch") catch { e => fail io_problem("could not tidy up", e) } }
+}
+
 /// Copies the libraries that `program` loads and macOS doesn't have into `app`, with the ones they
 /// load, and points all of them at the copies. `program_home` is the folder the program was in, and
 /// `folder` the app's own, where a name without a folder starts. Gives the names of the copies.
@@ -213,11 +255,13 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) 
         for f in loaders[next].folders { folders.push(f.clone()) }
         let is_program = next == 0
         next = next + 1
+        let runs_on = shared(archs, archs_of(file)?)
         let names: Vec<str> = []
+        let given: Vec<str> = []
         for load in loaded_by(file)? {
             // The name a copy has for itself.
             if !is_program && load.path == "$BY_SEARCH${std.path.file_name(file) ?? ""}" { continue }
-            let on = needed_on(load, archs)
+            let on = needed_on(load, runs_on)
             if on.is_empty() { continue }
             let found = find_library(load, on, places_of(load.path, folders, home, program_home, folder))?
             let from = ""
@@ -231,20 +275,17 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str) 
                 let copy = "$to/$name"
                 copy_plain("the library $name", from, copy)?
                 let _ = must("setting file permissions", "/bin/chmod", ["755", copy.clone()], "")?
-                let _ = must("naming the library $name", "/usr/bin/install_name_tool", ["-id", "$BY_SEARCH$name", copy.clone()], "")?
+                rename(copy, ["-id", "$BY_SEARCH$name"])?
                 loaders.push(Loader { file: copy, home: folder_of(from), folders: folders.clone() })
                 copied.push(Copied { name: name.clone(), from: from.clone() })
             }
-            for w in ["-change", load.path.clone(), "$BY_SEARCH$name"] { names.push(w.clone()) }
+            // macOS refuses a file that names one library twice, as one may that knew it by two names.
+            let new_name = "$BY_SEARCH$name"
+            while given.contains(new_name) { new_name = new_name.replace(BY_SEARCH, "$BY_SEARCH./") }
+            given.push(new_name.clone())
+            for w in ["-change", load.path.clone(), new_name] { names.push(w.clone()) }
         }
-        if names.is_empty() { continue }
-        // Folders of this Mac: with them, the app could load the originals here and nothing elsewhere.
-        // One at a time, as only some of the program's processors may have it.
-        for f in searched { if !f.starts_with("@") && !is_from_macos("$f/") { let _ = ask("/usr/bin/install_name_tool", ["-delete_rpath", f.clone(), file.clone()], "")? } }
-        // A program has little room for longer names, so it gets the folder once and short names.
-        if is_program && !searched.contains(IN_APP) { names.push("-add_rpath"); names.push(IN_APP.clone()) }
-        names.push(file)
-        let _ = must("pointing the app at its own libraries", "/usr/bin/install_name_tool", names, "")?
+        point(file, names, is_program && !names.is_empty())?
     }
     [c.name.clone() for c in copied]
 }
