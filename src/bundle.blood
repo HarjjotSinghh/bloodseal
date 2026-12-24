@@ -376,7 +376,8 @@ priv fn sign(bundle: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, 
         args.push(file)
     }
     args.push(bundle.clone())
-    let _ = must("signing", "/usr/bin/codesign", args, "")?
+    let ran = ask("/usr/bin/codesign", args, "")?
+    if !ran.ok { fail Problem { message: "signing failed: ${ran.err.trim().replace("$bundle/", "")}", fix: signing_hint(ran.err) } }
     check_signature(bundle)?
 }
 

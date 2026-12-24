@@ -1,5 +1,13 @@
 namespace bloodseal
 
+test "a bundle is code only where another one keeps its code" {
+    for path in ["Contents/PlugIns/a.bundle", "Contents/Library/Spotlight/a.bundle", "Versions/A/Frameworks/a.bundle", "Contents/MacOS/deep/a.bundle", "Contents/a.bundle", "Helpers/a.app"] { assert is_code_at(path) }
+    for path in ["Contents/Resources/a.bundle", "Versions/A/Resources/a.bundle", "Contents/Resources/PlugIns/a.bundle", "Contents/Library/Fonts/a.bundle"] { assert !is_code_at(path) }
+    let all: Vec<str> = ["/r/A.app", "/r/A.app/Contents/PlugIns/b.plugin", "/r/A"]
+    assert innermost(all, "/r/A.app/Contents/PlugIns/b.plugin/x") == "/r/A.app/Contents/PlugIns/b.plugin"
+    assert innermost(all, "/r/A.app/x") == "/r/A.app" && innermost(all, "/r/A.app").is_empty()
+}
+
 test "programs in what file says" {
     let all = programs_in("r/a b| application/x-mach-binary\nr/fat| application/x-mach-binary\nr/fat (for architecture arm64):\tapplication/x-mach-binary\nr/t.txt| text/plain\nr/x.o| application/x-mach-binary\n")
     assert join(all, ",") == "r/a b,r/fat"

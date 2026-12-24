@@ -479,6 +479,18 @@ def bundles_by_name(root):
         # On a disk where capitals don't count, codesign finds this one by the app's name.
         shutil.copy(ready_program(), helper / "MacOS/helper")
 
+    # A template of an app has nothing to sign, wherever its files are.
+    for name, files in (("T.app", ["Contents/Info.plist", "README"]), ("U.app", ["Contents/Resources/words"]), ("V.app", ["Contents/MacOS/.keep"])):
+        for file in files:
+            (folder / name / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name / file).write_bytes(plist if file.endswith(".plist") else b"")
+    (folder / "V.app/Contents/MacOS/.keep").unlink()
+    text = (folder / "bloodseal.toml").read_text().replace('["Helper.app"]', '["T.app", "U.app", "V.app"]')
+    (folder / "bloodseal.toml").write_text(text)
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", built)
+    assert not list((built / "Contents/Resources").rglob("_CodeSignature"))
+
     # A framework that codesign can't read is a folder like any other, and so is a data file's name.
     folder = project(root / "third", 'resources = ["fw", "Data.bundle"]\n')
     (folder / "fw/Foo.framework/Versions/A/Resources").mkdir(parents=True)
@@ -1701,6 +1713,42 @@ def names_twice(root):
     run(app / "Contents/Resources/libs/tool", code=1)
 
 
+def helpers_signed_by_others(root):
+    """A helper that comes with a good signature keeps it, whatever is in the helper."""
+    folder = project(root, 'resources = ["Helper.app", "Other.app"]\n')
+    data = plistlib.dumps({"CFBundleIdentifier": "com.test.words", "CFBundlePackageType": "BNDL"})
+    for name in ("Helper", "Other"):
+        helper = folder / f"{name}.app/Contents"
+        framework = helper / "Frameworks/Foo.framework"
+        (helper / "MacOS").mkdir(parents=True)
+        (helper / "Resources/Template.app/Contents").mkdir(parents=True)
+        (framework / "Versions/A/Resources/Kit_Kit.bundle/Contents").mkdir(parents=True)
+        (helper / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "helper", "CFBundleIdentifier": "com.test.helper", "CFBundlePackageType": "APPL"}))
+        (helper / "Resources/Template.app/Contents/Info.plist").write_bytes(data)
+        (framework / "Versions/A/Resources/Kit_Kit.bundle/Contents/Info.plist").write_bytes(data)
+        (framework / "Versions/A/Resources/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Foo", "CFBundleIdentifier": "com.test.foo", "CFBundlePackageType": "FMWK"}))
+        (framework / "Versions/Current").symlink_to("A")
+        for part in ("Foo", "Resources"):
+            (framework / part).symlink_to(f"Versions/Current/{part}")
+        shutil.copy(ready_program(), helper / "MacOS/helper")
+        shutil.copy(ready_program(), framework / "Versions/A/Foo")
+    for path in ("Helper.app/Contents/Frameworks/Foo.framework", "Helper.app", "Other.app/Contents/Frameworks/Foo.framework"):
+        run("codesign", "--force", "--sign", "-", "--options", "runtime", folder / path)
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    built = folder / "dist/Tiny Tool.app"
+    run("codesign", "--verify", "--deep", "--strict", built)
+
+    def mark(path):
+        return [line for line in signature(path).splitlines() if line.startswith(("CDHash=", "CodeDirectory"))]
+    for path in ("Helper.app", "Helper.app/Contents/Frameworks/Foo.framework", "Other.app/Contents/Frameworks/Foo.framework"):
+        assert len(mark(folder / path)) == 2 and mark(folder / path) == mark(built / "Contents/Resources" / path), path
+    run("codesign", "--verify", "--strict", built / "Contents/Resources/Other.app")
+    # One that was changed since gets a new signature.
+    (folder / "Helper.app/Contents/Resources/more").write_text("more")
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    run("codesign", "--verify", "--deep", "--strict", built / "Contents/Resources/Helper.app")
+
+
 def helpers_left_alone(root):
     """Programs among the resources that need nothing from outside the app stay as they are."""
     folder = project(root, 'resources = ["bin", "lib"]\nbundle_libraries = true\n')
@@ -2758,7 +2806,7 @@ def release_workflow(root):
 
 CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
