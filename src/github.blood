@@ -71,7 +71,7 @@ priv fn repository(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
 }
 
 /// Writes the workflow and answers where. Never replaces one that is there.
-pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let top = repository(p.folder)?
     let folder = if p.folder == top { "." } else { p.folder.strip_prefix(top) ?? "" }
     if folder.starts_with("/") { folder = folder.strip_prefix("/") ?? "" }
@@ -91,6 +91,6 @@ pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails {
         tool: if c.tool { tool_name(c) } else { "" },
     })
     std.sys.Fs.make_dir_all("$top/.github/workflows") catch { e => fail io_problem("could not make the folder for the workflow", e) }
-    std.sys.write_text(path, text) catch { e => fail io_problem("could not write the workflow", e) }
+    write_shared(path, text, "could not write the workflow")?
     path
 }

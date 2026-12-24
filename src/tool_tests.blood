@@ -1,0 +1,72 @@
+namespace bloodseal
+
+priv const COUNT: str = "name = \"Line Count\"\nid = \"com.a.count\"\nkind = \"tool\"\nabout = \"Counts the lines in a file\"\n"
+
+test "what a tool is called" {
+    let plain = parse_config(COUNT, "1.2.0")?
+    assert plain.tool && tool_name(plain) == "line-count"
+    let named = parse_config("${COUNT}command = \"Tally\"\n", "1.2.0")?
+    assert tool_name(named) == "Tally" && formula_name(named) == "tally"
+    assert made_in("/d", named) == "/d/Tally"
+    assert archive_name(named, "arm64\n") == "Tally-macos-arm64.tar.gz"
+    assert archive_name(named, "x86_64 arm64") == "Tally-macos-x86_64-arm64.tar.gz"
+    let app = parse_config("name = \"Lamp\"\nid = \"com.a.lamp\"\nkind = \"app\"\n", "1.2.0")?
+    assert !app.tool && made_in("/d", app) == "/d/Lamp.app"
+}
+
+test "settings that a tool can't have" {
+    for line in ["icon = \"a.png\"", "resources = [\"a\"]", "url_schemes = [\"a\"]", "menu_bar_only = true", "bundle_libraries = true", "open_help = false", "[permissions]\ncamera = \"To see\"", "[info]\nA = \"b\""] {
+        let refused = try parse_config("$COUNT$line\n", "1.2.0")
+        let why = if refused is .Err(e) { e.message.clone() } else { "it was taken" }
+        assert why.contains("is for apps, and kind = \"tool\"")
+    }
+    let other = try parse_config("name = \"A\"\nid = \"com.a.b\"\nkind = \"daemon\"\n", "1.2.0")
+    assert other is .Err(_)
+    // The terminal has its own meaning for this one.
+    let shell = try parse_config("${COUNT}command = \"cd\"\n", "1.2.0")
+    assert shell is .Err(_)
+}
+
+test "the class Homebrew looks for" {
+    assert formula_class("tally") == "Tally"
+    assert formula_class("line-count") == "LineCount"
+    assert formula_class("a.b_c2") == "ABC2"
+    assert formula_class("c++") == "Cxx"
+    for name in ["7up", "a--b", "a-", "-a"] { assert formula_class(name) == "" }
+}
+
+test "a formula for a tool on GitHub" {
+    let c = parse_config("${COUNT}homepage = \"https://github.com/a/count\"\nmin_macos = \"14.0\"\n", "1.2.0")?
+    let text = formula_text(c, "arm64\n", "abc")
+    assert text.starts_with("class LineCount < Formula\n  desc \"Counts the lines in a file\"\n  homepage \"https://github.com/a/count\"\n")
+    assert text.contains("  url \"https://github.com/a/count/releases/download/v1.2.0/line-count-macos-arm64.tar.gz\"\n  version \"1.2.0\"\n  sha256 \"abc\"\n")
+    assert text.contains("  depends_on arch: :arm64\n  depends_on macos: :sonoma\n")
+    assert text.contains("    bin.install \"line-count\"\n")
+    let any = formula_text(parse_config("${COUNT}homepage = \"https://github.com/a/count\"\nmin_macos = \"11.0\"\n", "1.2.0")?, "x86_64 arm64", "abc")
+    assert !any.contains("arch:") && any.contains("  depends_on :macos\n")
+}
+
+test "a formula needs a name Ruby can use" {
+    let odd = parse_config("${COUNT}homepage = \"https://github.com/a/count\"\ncommand = \"7up\"\n", "1.2.0")?
+    assert cask_fault(odd) is .Some(_)
+    let fine = parse_config("${COUNT}homepage = \"https://github.com/a/count\"\n", "1.2.0")?
+    assert cask_fault(fine) is .None
+}
+
+test "the first settings of a tool" {
+    let text = first_config(Start { name: "Line Count", id: "com.a.count", icon: "", version: "", tool: true, command: "tally" })
+    let c = parse_config(text, "1.2.0")?
+    assert c.tool && tool_name(c) == "tally"
+    assert !text.contains("icon")
+}
+
+test "a release workflow for a tool" {
+    let whole = Release { folder: ".", blood: "", certificate: false, cask: true, min_macos: "14.0", tool: "tally" }
+    let text = release_workflow(whole)
+    assert text.contains("\"$$ARCHIVE\" \"$$CHECKSUM\" \"$$FORMULA\"\n")
+    assert text.contains("ARCHIVE: $${{ steps.seal.outputs.archive }}\n") && text.contains("FORMULA: $${{ steps.seal.outputs.formula }}\n")
+    assert text.contains("xattr -d com.apple.quarantine tally")
+    assert !text.contains("cask") && !text.contains("DMG") && !text.contains("Applications")
+    let bare = release_workflow(Release { cask: false, ..whole.clone() })
+    assert !bare.contains("FORMULA")
+}

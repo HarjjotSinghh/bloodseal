@@ -1,6 +1,6 @@
 # bloodseal
 
-Turns a program written in [Blood](https://github.com/anomalyco/blood) into a Mac app you can share: an icon, an `.app` that opens from Finder, and a `.dmg` to send people.
+Turns a program written in [Blood](https://github.com/anomalyco/blood) into a Mac app you can share: an icon, an `.app` that opens from Finder, and a `.dmg` to send people. Programs for the terminal get an archive and a Homebrew formula instead.
 
 <img src="docs/lamp.png" width="391" alt="Lamp, the example app: a small dark window with a yellow lamp and a switch">
 
@@ -68,15 +68,27 @@ No icon yet? `bloodseal icon` draws one, the first letter of the app's name on a
 
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. Your app is built with the Blood release it names in `toolchain`, or else the one its packages in `package.lock` are for; Blood downloads that release when you don't have it. To package a program you already compiled, pass `--binary path/to/program`.
 
+## Command-line tools
+
+A program without windows needs no app around it. For one of those, start with `bloodseal init --tool`, which puts `kind = "tool"` in the settings:
+
+```sh
+bloodseal run -- --help   # builds it and runs it in this terminal
+bloodseal install         # builds it and puts it in a folder on your PATH
+bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
+```
+
+`bloodseal run` hands your terminal over to the tool, so input, pipes, Ctrl-C and exit codes work as they will for everyone else. `tar` puts your `LICENSE` file in the archive and writes a checksum next to it. With a `homepage` and an `about` in the settings, it also writes the formula for [Homebrew](docs/homebrew.md#command-line-tools).
+
 ## On GitHub
 
-GitHub can make the `.dmg` for a release, on its own Macs. Run this once and commit the file it writes:
+GitHub can make the `.dmg` or the `.tar.gz` for a release, on its own Macs. Run this once and commit the file it writes:
 
 ```sh
 bloodseal github
 ```
 
-Each tag you push, such as `v1.0.0`, then makes a release with the `.dmg`. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
+Each tag you push, such as `v1.0.0`, then makes a release with that file. The work is done by a GitHub Action in this repository, which you can also use in a workflow of your own. [docs/github.md](docs/github.md) has its settings, and shows how to sign there.
 
 ## With Homebrew
 

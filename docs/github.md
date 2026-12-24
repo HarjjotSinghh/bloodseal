@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.17.0
+        uses: HarjjotSinghh/bloodseal@v0.18.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
           gh release create "$TAG" --verify-tag --notes "$NOTES" --generate-notes "$DMG" "$CHECKSUM"
@@ -45,6 +45,8 @@ If your settings have `homepage` and `about`, the release also gets the file for
 
 The `.dmg` is named after the version in `package.blood`, so change that before you tag. If the tag and the version differ, the workflow stops before it makes a release.
 
+For a [command-line tool](config.md#command-line-tools), the release gets the `.tar.gz` in place of the `.dmg`, and the formula for Homebrew if the settings are enough for one.
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -54,9 +56,9 @@ The `.dmg` is named after the version in `package.blood`, so change that before 
 | `certificate-password` | none | The password of that file. |
 | `sign` | none | Which certificate to use, like `--sign`. Only needed when the `.p12` file holds more than one. `"-"` makes an ad hoc signature. |
 | `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
-| `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). |
+| `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). Tools don't need it: they get their formula either way. |
 
-It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
+It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. A tool has `archive` in place of `dmg`, and `formula` in place of `cask`; `app` is the program itself. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
 
 The action needs an Apple silicon runner: `macos-15` or newer. GitHub doesn't charge public repositories for these.
 
@@ -76,7 +78,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.17.0
+        uses: HarjjotSinghh/bloodseal@v0.18.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}

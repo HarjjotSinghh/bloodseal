@@ -25,7 +25,7 @@ pub fn open_help_text(c: Config) -> str {
 /// Puts the help in `disk`, the folder that becomes the `.dmg`.
 pub fn add_open_help(c: Config, disk: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let file = "$disk/$OPEN_HELP"
-    std.sys.write_text(file, open_help_text(c)) catch { e => fail io_problem("could not write the help", e) }
+    write_shared(file, open_help_text(c), "could not write the help")?
     // Without this, TextEdit takes accented letters for others.
     let _ = must("marking the help", "/usr/bin/xattr", ["-w", "com.apple.TextEncoding", "UTF-8;134217984", file], "")?
 }

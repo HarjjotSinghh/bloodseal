@@ -118,7 +118,7 @@ pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, st
 }
 
 pub fn put_marked(text: str, made: str, path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    std.sys.write_text(made, text) catch { e => fail io_problem("could not write $path", e) }
+    write_shared(made, text, "could not write $path")?
     let _ = must("marking $path", "/usr/bin/xattr", ["-w", MADE_FOR, id.clone(), made.clone()], "")?
     std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put $path in place", e) }
 }

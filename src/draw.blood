@@ -133,9 +133,9 @@ pub fn draw_icon(p: Project, letters: str, color: str) -> Drawn needs { std.sys.
     if said == "refused" { fail Problem { message: "\"$letters\" can't go on an icon", fix: "use one to three letters or digits" } }
     if !is_there(path)? { fail Problem { message: "could not write $path", fix: "check that you may write in that folder" } }
     if !text.is_empty() {
-        std.sys.write_text(settings, text) catch { e => {
+        write_shared(settings, text, "could not write $CONFIG_FILE") catch { e => {
             let _: Option<()> = try std.sys.Fs.remove(path)
-            fail io_problem("could not write $CONFIG_FILE", e)
+            fail e
         } }
     }
     Drawn { path, letters: said, in_settings: has_settings }

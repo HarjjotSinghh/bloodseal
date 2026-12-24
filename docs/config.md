@@ -21,6 +21,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | --- | --- | --- |
 | `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
 | `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. `bloodseal init` uses `io.github.you.lamp` when the app was cloned from your GitHub account. |
+| `kind` | `"app"` | `"tool"` for a program people run in the terminal. See [below](#command-line-tools). |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
 | `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. `bloodseal icon` draws a simple one, saves it as `icon.png` and fills in this setting and the next. |
@@ -38,9 +39,9 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
 | `before_build` | none | A program to run before each build, then its words, such as `["../scripts/deps.sh"]`. See [below](#before-each-build). |
-| `homepage` | none | The app's web page. Only `bloodseal cask` uses this and the next two. See [homebrew.md](homebrew.md). |
-| `about` | none | What the app does, in 80 characters or fewer. |
-| `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
+| `homepage` | none | The app's web page. Only the files for Homebrew use this and the next two. See [homebrew.md](homebrew.md). |
+| `about` | none | What the app or tool does, in 80 characters or fewer. |
+| `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` or `.tar.gz` from. `{version}` stands for the version. |
 
 `bloodseal init` fills in `resources` when your code names what it wants, as in `"$here/../Resources/fonts"`, and the project has a file or folder of that name, either loose or in `assets` or `resources`. When the code builds the name while it runs, or puts the path together from pieces, as in `join(up, "Resources", "fonts")`, bloodseal can't know it. `doctor` and the build tell you about files your code names that the app won't have. That is a note, and never stops a build.
 
@@ -83,9 +84,28 @@ Some things to know:
 
 Frameworks, the folders whose names end in `.framework`, are copied too, such as SDL3's. The app gets the version your program links to, without the headers. bloodseal signs the programs inside a framework, but doesn't check what they need. Homebrew's Python can't be copied this way, because parts of it are links to other folders on your Mac.
 
+## Command-line tools
+
+```toml
+name = "Line Count"
+id = "com.yourname.count"
+kind = "tool"
+command = "count"
+```
+
+With `kind = "tool"`, a build makes one signed program with no app around it, here `dist/count`. `command` is what people type to run it. Without that setting it's the name in lowercase with dashes, `line-count`. The `id` goes into the signature.
+
+These settings work for tools too: `name`, `id`, `version`, `min_macos`, `entry`, `command`, `sign_with`, `build_flags`, `before_build`, `homepage`, `about` and `downloads`. The others describe an app, and bloodseal stops when it finds one of them.
+
+- `bloodseal install` puts a copy of the tool in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. `--to` names another folder. It replaces an earlier version of the same tool, and never another program.
+- `bloodseal tar` packs the tool and your `LICENSE` file as `dist/count-macos-arm64.tar.gz`. There is no version in that name, so a link to your newest release on GitHub stays the same. It stops when the tool needs libraries that other Macs don't have, because a tool can't bring any along.
+- The formula it can write for Homebrew is described in [homebrew.md](homebrew.md#command-line-tools).
+
+macOS blocks a tool that was downloaded in a browser and that Apple hasn't checked. Homebrew and `curl` don't set the mark it goes by. Others can take the mark away with `xattr -d com.apple.quarantine count`.
+
 ## Terminal command
 
-Some apps are useful in the terminal too, to open a file or to print something:
+This part is about apps. Some are useful in the terminal too, to open a file or to print something:
 
 ```toml
 command = "lamp"

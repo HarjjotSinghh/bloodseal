@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- bloodseal now packs command-line tools too. With `kind = "tool"` in the settings, `build` makes one signed program with no app around it, `run` runs it in your terminal, and `install` puts it in a folder on your PATH. `bloodseal init --tool` writes the settings for one.
+- `bloodseal tar` packs a tool as a `.tar.gz` with your license and a checksum. When the settings have a `homepage` and an `about`, it also writes a formula, so that people can install the tool with `brew install you/tap/count`.
+- The GitHub Action and the workflow from `bloodseal github` do the same for tools. The Action has two new outputs, `archive` and `formula`.
+- The files bloodseal writes for you to share can now be read by every account on the Mac. The cask, the workflow, `bloodseal.toml` and "How to open.txt" could only be opened by the account that made them. `brew style` complained about such a cask.
+
 ## 0.17.0
 
 - The `.dmg` now has a file called "How to open.txt" under the two icons. It takes people through the first open of an app that Apple hasn't checked, which macOS blocks without saying what to do. `open_help = false` leaves it out, and an app signed with a Developer ID never gets it.

@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
+import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tarfile, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -2650,6 +2650,7 @@ def homebrew(root):
     run(SEAL, "cask", folder)
     cask = folder / "dist/tiny-tool-x.rb"
     text = cask.read_text()
+    assert stat.S_IMODE(cask.stat().st_mode) == 0o644
     run("/usr/bin/ruby", "-c", cask)
     (root / "read.rb").write_text("""require "json"
 SEEN = {}
@@ -2805,9 +2806,239 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+def tool_project(root, extra="", command="count"):
+    """A command-line tool that says what it was given, and a program for it that needs no Blood compiler."""
+    folder = project(root, f'kind = "tool"\ncommand = "{command}"\nmin_macos = "14.0"\n' + extra, icon=None)
+    (folder / "LICENSE").write_text("Do as you like.\n")
+    (folder / "LICENSE").chmod(0o600)
+    source = root / "count.c"
+    source.write_text(r"""#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    if (n > 1 && !strcmp(said[1], "wait")) { puts("ready"); fflush(stdout); sleep(60); return 9; }
+    if (n > 1 && !strcmp(said[1], "flood")) { for (;;) puts("more"); }
+    if (n > 1 && !strcmp(said[1], "exit")) return atoi(said[2]);
+    int c, lines = 0;
+    while ((c = getchar()) != EOF) lines += c == '\n';
+    printf("%d", lines);
+    for (int i = 1; i < n; i++) printf("|%s", said[i]);
+    printf("|%d\n", isatty(0));
+    return 0;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", source, "-o", root / "count")
+    return folder, root / "count"
+
+
+def tool_runs(root):
+    """`run` hands the terminal over: input, pipes, signals and exit codes are the tool's own."""
+    folder, program = tool_project(root)
+    said = run(SEAL, "build", "--binary", program, folder)
+    tool = folder / "dist/count"
+    assert f"Built {tool}" in said and [p.name for p in (folder / "dist").iterdir()] == ["count"], said
+    assert "Identifier=com.test.tiny" in signature(tool) and tool.stat().st_mode & 0o777 == 0o755
+    run("/usr/bin/codesign", "--verify", "--strict", tool)
+    assert "the built tool is signed and whole" in run(SEAL, "doctor", folder)
+
+    def tried(*words, text=""):
+        return subprocess.run([SEAL, "run", "--no-build", folder, "--", *words], input=text, capture_output=True, text=True, env=ENV, timeout=60)
+    done = tried("a  b", "", "*", "--no-build", text="1\n2\n")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "2|a  b||*|--no-build|0\n", ""), done
+    assert tried("exit", "3").returncode == 3
+    # The tool is stopped the way a shell sees any other program stopped.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        child = subprocess.Popen([SEAL, "run", "--no-build", folder, "--", "wait"], stdout=subprocess.PIPE, text=True, env=ENV)
+        assert child.stdout.readline() == "ready\n"
+        child.send_signal(number)
+        assert child.wait(20) == -number
+        child.stdout.close()
+    # One whose reader went away ends quietly, as it does without bloodseal.
+    child = subprocess.Popen([SEAL, "run", "--no-build", folder, "--", "flood"], stdout=subprocess.PIPE, text=True, env=ENV)
+    assert child.stdout.readline() == "more\n"
+    child.stdout.close()
+    assert child.wait(20) == -signal.SIGPIPE
+    # A build first, and its own lines come before the tool's.
+    said = run(SEAL, "run", "--binary", program, folder, "--", "exit", "0")
+    assert "Built" in said and not leftovers(folder / "dist")
+    tool.unlink()
+    assert "does not exist" in run(SEAL, "run", "--no-build", folder, code=1)
+
+
+def tool_from_blood(root):
+    """The whole way with the Blood compiler, from `init --tool` to the archive."""
+    folder = project(root, icon=None)
+    settings = folder / "bloodseal.toml"
+    settings.unlink()
+    assert "can't be used together" in run(SEAL, "init", "--tool", "--icon", "a.png", folder, code=1)
+    said = run(SEAL, "init", folder)
+    assert "run bloodseal init --tool" in said, said
+    settings.unlink()
+    said = run(SEAL, "init", "--tool", "--name", "Tiny Counter", "--id", "com.test.counter", folder)
+    assert "init --tool" not in said and stat.S_IMODE(settings.stat().st_mode) == 0o644, said
+    text = settings.read_text()
+    assert 'kind = "tool"' in text and 'command = "tiny"' in text, text
+    said = run(SEAL, "tar", folder)
+    assert "tiny runs" in run(folder / "dist/tiny")
+    assert (folder / "dist/tiny-macos-arm64.tar.gz").exists() and "formula" not in said, said
+    assert "No problems found" in run(SEAL, "doctor", folder)
+
+
+def tool_archive(root):
+    """What `tar` makes: a clean archive, its checksum, and a formula Homebrew can read."""
+    folder, program = tool_project(root)
+    settings = folder / "bloodseal.toml"
+    said = run(SEAL, "tar", "--binary", program, folder)
+    packed = folder / "dist/count-macos-arm64.tar.gz"
+    assert f"Packed {packed}" in said and "formula" not in said, said
+    assert run("/usr/bin/shasum", "-a", "256", "-c", packed.name + ".sha256", cwd=packed.parent) == packed.name + ": OK\n"
+    with tarfile.open(packed) as inside:
+        members = inside.getmembers()
+    assert [(m.name, m.mode & 0o777, m.uid, m.gid, m.uname, m.gname, m.pax_headers) for m in members] == [
+        ("count", 0o755, 0, 0, "", "", {}), ("LICENSE", 0o644, 0, 0, "", "", {})], members
+    out = root / "elsewhere"
+    out.mkdir()
+    run("/usr/bin/tar", "-xzf", packed, "-C", out)
+    run("/usr/bin/codesign", "--verify", "--strict", out / "count")
+    # macOS itself notes which app made a file, on every file.
+    assert set(run("/usr/bin/xattr", out / "count").split()) <= {"com.apple.provenance"}
+    run(out / "count", "exit", "0")
+
+    # The formula, once the settings are enough for one.
+    settings.write_text(settings.read_text() + 'homepage = "https://github.com/someone/count"\n')
+    said = run(SEAL, "tar", "--binary", program, folder)
+    assert "no Homebrew formula" in said and "has no about" in said, said
+    settings.write_text(settings.read_text() + 'about = "Counts \\"lines\\" #{fast}"\n')
+    said = run(SEAL, "tar", "--binary", program, folder)
+    formula = folder / "dist/count.rb"
+    assert f"Wrote {formula}" in said and stat.S_IMODE(formula.stat().st_mode) == 0o644, said
+    run("/usr/bin/ruby", "-c", formula)
+    (root / "read.rb").write_text("""require "json"
+SEEN = {}
+class Formula
+  %w[desc homepage url version sha256].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
+  def self.depends_on(what) (SEEN["depends_on"] ||= []) << what end
+  def self.test() end
+  def bin() Class.new { def install(file) SEEN["installs"] = file end }.new end
+end
+load ARGV[0]
+made = Object.const_get(ARGV[1])
+SEEN["parent"] = made.superclass.name
+made.new.install
+puts JSON.generate(SEEN)
+""")
+    seen = json.loads(run("/usr/bin/ruby", "-Ku", root / "read.rb", formula, "Count"))
+    assert seen == {"desc": 'Counts "lines" #{fast}', "homepage": "https://github.com/someone/count", "version": "1.2.0",
+                    "url": "https://github.com/someone/count/releases/download/v1.2.0/count-macos-arm64.tar.gz",
+                    "sha256": Path(f"{packed}.sha256").read_text().split()[0],
+                    "depends_on": [{"arch": "arm64"}, {"macos": "sonoma"}], "parent": "Formula", "installs": "count"}, seen
+    assert not leftovers(folder / "dist")
+
+    # Files bloodseal didn't make are left alone.
+    formula.unlink()
+    formula.write_text("mine")
+    assert "is in the way" in run(SEAL, "tar", "--binary", program, folder, code=1) and formula.read_text() == "mine"
+    formula.unlink()
+    # A tool brings nothing along, so what it loads has to be on the other Mac.
+    (root / "f.c").write_text("int f(void) { return 0; }\n")
+    (root / "g.c").write_text("int f(void); int main(void) { return f(); }\n")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", "-dynamiclib", root / "f.c", "-install_name", root / "libf.dylib", "-o", root / "libf.dylib")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "g.c", root / "libf.dylib", "-o", root / "linked")
+    kept = packed.read_bytes()
+    said = run(SEAL, "tar", "--binary", root / "linked", folder, code=1)
+    assert "other Macs won't have" in said and "bundle_libraries" not in said, said
+    assert "needs macOS 15.0, but the tool says 14.0" in run(SEAL, "tar", "--binary", c_program(root / "late", "15.0"), folder, code=1)
+    assert packed.read_bytes() == kept and not leftovers(folder / "dist")
+
+
+def tool_installed(root):
+    """`install` puts a tool where the terminal finds it, and never in place of another program."""
+    folder, program = tool_project(root)
+    settings = folder / "bloodseal.toml"
+    home, other = root / "home", root / "other"
+    own = home / ".local/bin"
+    other.mkdir()
+
+    def install(*path, to=None, code=0):
+        return run(SEAL, "install", "--binary", program, *(["--to", to] if to else []), folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+    # Nothing suits, so it makes the usual folder, and the line it prints puts that on the PATH.
+    said = install("/usr/bin", "/bin")
+    assert f"Installed {own}/count\n" in said, said
+    line = said.split("new terminal: ")[1].strip()
+    run("/bin/sh", "-c", line, env={**ENV, "HOME": str(home)})
+    assert (home / ".zprofile").read_text() == 'export PATH="$HOME/.local/bin:$PATH"\n'
+    assert run("/bin/zsh", "-lc", "command -v count", env={"HOME": str(home), "PATH": "/usr/bin:/bin"}).strip() == str(own / "count")
+    run("/usr/bin/codesign", "--verify", "--strict", own / "count")
+    said = install("/usr/bin", own)
+    assert "in place of the earlier one" in said and "terminal" not in said, said
+    assert not leftovers(own) and not (own / "count").is_symlink()
+
+    # Another program of that name stays, and one that would hide the tool stops it.
+    (other / "count").write_text("mine")
+    (other / "count").chmod(0o755)
+    assert "is another program" in install(other, own, code=1)
+    assert "is in the way" in install(own, to=other, code=1) and (other / "count").read_text() == "mine"
+    assert "Installed" in install(own, other)
+    assert f"Installed {root}/new/count" in install(own, to=root / "new")
+    settings.write_text(settings.read_text().replace("com.test.tiny", "com.test.another"))
+    assert "is another program" in install(own, code=1)
+    assert "leave out --no-build" in run(SEAL, "install", "--no-build", folder, code=1)
+
+
+def tool_or_app(root):
+    """Commands and settings for the other kind of program say what to do instead."""
+    folder, program = tool_project(root)
+    for command in ("dmg", "zip", "cask"):
+        assert "run bloodseal tar" in run(SEAL, command, folder, code=1)
+    assert "tools have no icon" in run(SEAL, "icon", folder, code=1)
+    settings = folder / "bloodseal.toml"
+    plain = settings.read_text()
+    settings.write_text(plain + 'icon = "icon.png"\n')
+    assert "icon is for apps" in run(SEAL, "build", folder, code=1)
+    settings.write_text(plain.replace('kind = "tool"', 'kind = "app"'))
+    assert "run bloodseal dmg" in run(SEAL, "tar", folder, code=1)
+    settings.write_text(plain)
+    # Something else with the tool's name in the output folder is not replaced.
+    (folder / "dist").mkdir()
+    (folder / "dist/count").write_text("mine")
+    assert "is in the way" in run(SEAL, "build", "--binary", program, folder, code=1)
+    assert (folder / "dist/count").read_text() == "mine"
+
+
+def tool_on_github(root):
+    """The Action and the workflow for a tool."""
+    top = root / "repo"
+    folder, _ = tool_project(top, 'homepage = "https://github.com/a/count"\nabout = "Counts lines"\n')
+    (top / ".git").mkdir()
+    temp, outputs = root / "temp", root / "outputs"
+    temp.mkdir()
+    env = {**ENV, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(outputs), "APP_FOLDER": str(folder),
+           "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": "", "CASK": "true"}
+    here = Path(SEAL).parent.parent
+    run(here / "scripts/action.sh", env=env)
+    dist = folder / "dist"
+    packed = dist / "count-macos-arm64.tar.gz"
+    assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nversion=1.2.0\n", outputs.read_text()
+    said = run(SEAL, "github", folder)
+    path = top / ".github/workflows/release.yml"
+    assert "git tag v1.2.0" in said and stat.S_IMODE(path.stat().st_mode) == 0o644
+    to_json = ("/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts YAML.load(File.read(ARGV[0])).to_json")
+    seal, release = json.loads(run(*to_json, path))["jobs"]["mac"]["steps"][1:]
+    assert seal["with"] == {"folder": "tiny app"}
+    used = {k: v.split(".outputs.")[1].split(" ")[0] for k, v in release["env"].items() if "steps.seal" in v}
+    assert used == {"VERSION": "version", "ARCHIVE": "archive", "CHECKSUM": "checksum", "FORMULA": "formula"}
+    assert set(used.values()) <= set(json.loads(run(*to_json, here / "action.yml"))["outputs"])
+    (root / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
+    (root / "gh").chmod(0o755)
+    said = run("/bin/bash", "-e", "-c", release["run"], env={"PATH": f"{root}:/usr/bin:/bin", "TAG": "v1.2.0", "VERSION": "1.2.0", "ARCHIVE": "/a b/x", "CHECKSUM": "/c", "FORMULA": "/f", "NOTES": "n"})
+    assert said.endswith("[--generate-notes][/a b/x][/c][/f]"), said
+
+
+CASES = [tool_from_blood, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

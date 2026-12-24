@@ -126,6 +126,6 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str, tool: bool)
     let text = first_config(start)
     // Reading it back catches a bad --name or --id before anything is written.
     let _ = parse_config(text, p.manifest.version)?
-    std.sys.write_text(path, text) catch { e => fail io_problem("could not write $CONFIG_FILE", e) }
+    write_shared(path, text, "could not write $CONFIG_FILE")?
     path
 }
