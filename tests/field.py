@@ -64,7 +64,8 @@ def asked(app, top):
                     return found[1]
         if (at / "package.lock").exists():
             # Like bloodseal: Blood's own packages carry the tag of the release they came with.
-            found = set(re.findall(r'url: "https://github.com/anomalyco/blood\.git"\n(?:(?!LockedDep).*\n)*?\s*ref: "refs/tags/v([^"]+)"', (at / "package.lock").read_text()))
+            deps = (at / "package.lock").read_text().split("LockedDep {")
+            found = {tag for dep in deps if '"https://github.com/anomalyco/blood.git"' in dep for tag in re.findall(r'ref: "refs/tags/v([^"]+)"', dep)}
             if len(found) == 1:
                 return found.pop()
         if at == top:
@@ -90,9 +91,10 @@ def one(repo, commit, folder):
     print(tail(said))
     if code:
         return "init", said
-    if script:
-        settings = app / "bloodseal.toml"
-        settings.write_text(f'before_build = ["{script}"]\n' + settings.read_text())
+    # A real id, since doctor rightly complains about the one init makes up.
+    settings = app / "bloodseal.toml"
+    first = f'before_build = ["{script}"]\n' if script else ""
+    settings.write_text(first + settings.read_text().replace('"com.example.', '"dev.bloodseal.field.'))
     start = time.time()
     code, said = run(seal, "dmg", app, env=env)
     print(f"  dmg took {time.time() - start:.0f} s")
