@@ -47,6 +47,7 @@ pub enum Cli {
     @cli.Command(help: "Look for anything that would stop the app from opening, and say how to fix it")
     Doctor {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the app was built (default: dist)") out: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Look for this certificate, not the one in the settings (- for none)") sign: Option<str>,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
 }
@@ -133,10 +134,10 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
             0
         }
-        .Doctor { out, folder } => {
+        .Doctor { out, sign, folder } => {
             let p = open_project(folder ?? ".")?
             let problems: u64 = 0
-            for f in examine(p, out)? {
+            for f in examine(p, out, sign)? {
                 say(f.line())
                 if f.level == .Bad { problems = problems + 1 }
             }

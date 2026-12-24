@@ -5,7 +5,7 @@ usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
-import json, os, plistlib, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
+import json, os, plistlib, shutil, signal, stat, struct, subprocess, sys, tempfile, time, traceback, unicodedata, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -225,6 +225,59 @@ def odd_resources(root):
     refused("holds the folder the app is built in")
 
 
+def locked_files(root):
+    """Files locked in Finder stay locked; their copies in the app don't."""
+    folder = project(root, 'resources = ["data", "note.txt"]\n')
+    (folder / "data").mkdir()
+    (folder / "data/one.txt").write_text("1")
+    (folder / "note.txt").write_text("n")
+    locked = [folder / "data/one.txt", folder / "data", folder / "note.txt"]
+    run("/usr/bin/chflags", "uchg", *locked)
+    try:
+        for _ in range(2):
+            run(SEAL, "build", "--binary", ready_program(), folder)
+            assert not leftovers(folder / "dist")
+        assert all(path.stat().st_flags & stat.UF_IMMUTABLE for path in locked)
+        copies = folder / "dist/Tiny Tool.app/Contents/Resources"
+        assert (copies / "data/one.txt").read_text() == "1"
+        assert not any(path.stat().st_flags & stat.UF_IMMUTABLE for path in copies.rglob("*"))
+
+        # So do a locked program and a locked .icns.
+        shutil.copy(ready_program(), root / "locked")
+        shutil.copy(copies / "AppIcon.icns", folder / "ready.icns")
+        settings = folder / "bloodseal.toml"
+        settings.write_text(settings.read_text().replace("icon.png", "ready.icns"))
+        run("/usr/bin/chflags", "uchg", root / "locked", folder / "ready.icns")
+        for _ in range(2):
+            run(SEAL, "build", "--binary", root / "locked", folder)
+            assert not leftovers(folder / "dist")
+    finally:
+        run("/usr/bin/chflags", "-R", "nouchg", root)
+
+
+def stopped_builds(root):
+    """The next build clears up after one that was stopped, and leaves everything it can't be sure of."""
+    folder = project(root)
+    dist = folder / "dist"
+    gone = subprocess.Popen(["/usr/bin/true"])
+    gone.wait()
+    here = os.getpid()
+    for name in (f"{gone.pid}-0/Tiny Tool.app", f"{gone.pid}-1/last.app", f"{here}-0/Tiny Tool.app", f"{gone.pid}/x", "mine-0/x"):
+        (dist / f".bloodseal-{name}").mkdir(parents=True)
+    # One stopped with the draft of its .dmg open.
+    work = dist / f".bloodseal-{gone.pid}-2"
+    (work / "mounted").mkdir(parents=True)
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "2m", "-fs", "HFS+", "-volname", "draft", work / "draft.dmg")
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", work / "mounted", work / "draft.dmg")
+    # And one that is a link to somewhere else.
+    (root / "elsewhere").mkdir()
+    (root / "elsewhere/kept.txt").write_text("kept")
+    (dist / f".bloodseal-{gone.pid}-3").symlink_to(root / "elsewhere")
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    assert sorted(leftovers(dist)) == sorted(f".bloodseal-{n}" for n in (f"{gone.pid}-1", f"{here}-0", f"{gone.pid}", "mine-0", f"{gone.pid}-3"))
+    assert str(root) not in run("/usr/bin/hdiutil", "info") and (root / "elsewhere/kept.txt").exists()
+
+
 def programs_in_resources(root):
     """Programs and libraries that come along run as well, whoever signs."""
     home = signers(root / "home", "Self made", "Apple Development: tiny")
@@ -256,6 +309,29 @@ def programs_in_resources(root):
                 assert f"Authority={signer}" in signature(inside / part), part
         if not signer.startswith("Apple"):  # a pretend Apple certificate has no team to share
             run(app / "Contents/MacOS/tiny-tool", inside / "l i b.dylib")
+
+
+def action_finds_the_blood_version(root):
+    """The action downloads the release the app asks for, however the manifest is laid out."""
+    folder = project(root)
+    package, workspace = folder / "package.blood", root / "workspace.blood"
+    (root / "bin").mkdir()
+    (root / "bin/curl").write_text('#!/bin/sh\necho "asked for $*" >&2\nexit 22\n')
+    (root / "bin/curl").chmod(0o755)
+    script = Path(SEAL).parent.parent / "scripts/action.sh"
+    env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root), "RUNNER_TEMP": str(root), "APP_FOLDER": str(folder),
+           "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": ""}
+    fields = 'name: "tiny", src: "src", entry: "tiny.main", version: "1.2.0"'
+    plain = package.read_text()
+    for text in [plain, plain.replace("    ", "\t"), "Package { " + fields + ', toolchain: "0.0.22" }\n', plain.replace("toolchain: ", "toolchain:"),
+                 plain.replace("Package {\n", 'Package {\n    // toolchain: "0.0.1"\n')]:
+        package.write_text(text)
+        said = run(script, env=env, code=1)
+        assert "/v0.0.22/" in said, text + said
+    package.write_text("Package { " + fields + " }\n")
+    assert "names no Blood release" in run(script, env=env, code=1)
+    workspace.write_text('Workspace {\n    members: ["tiny app"]\n    toolchain: "0.0.21"\n}\n')
+    assert "/v0.0.21/" in run(script, env=env, code=1)
 
 
 def signing(root):
@@ -494,6 +570,22 @@ def disk_image(root):
     assert sorted(p.suffix for p in (root / "third").iterdir()) == [".dmg", ".sha256"]
 
 
+def full_disk(root):
+    """When the .dmg doesn't fit, the message says so."""
+    folder = project(root, 'resources = ["big"]\n')
+    (folder / "big").write_bytes(os.urandom(2_000_000))
+    small, mount = root / "small.dmg", root / "small"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "3m", "-fs", "HFS+", "-volname", "small", small)
+    mount.mkdir()
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mount, small)
+    try:
+        said = run(SEAL, "dmg", "--binary", ready_program(), "--out", mount, folder, code=1)
+        assert "making the .dmg failed" in said and "No space left on device" in said, said
+        assert not leftovers(mount) and not list(mount.glob("*.dmg*"))
+    finally:
+        run("/usr/bin/hdiutil", "detach", "-force", mount)
+
+
 def finder_records(data):
     """What a .DS_Store says, as (name, code, value), read the way Finder walks it."""
     def numbers(at, count=1):
@@ -619,6 +711,14 @@ def too_new_program(root):
     assert "needs macOS 15.0" in run(SEAL, "doctor", folder, code=1)
 
 
+def for_a_newer_mac(root):
+    """`run` can't open such an app and points to doctor, which has to know why."""
+    folder = project(root, 'min_macos = "99.0"\nmenu_bar_only = true\n')
+    assert "run bloodseal doctor" in run(SEAL, "run", "--binary", ready_program(), folder, code=1)
+    said = run(SEAL, "doctor", folder)
+    assert "the app won't open on it" in said, said
+
+
 def last_build_survives(root):
     """The disk refuses both the new app and putting the old one back."""
     folder = project(root)
@@ -689,6 +789,23 @@ def first_run(root):
     assert (folder / "bloodseal.toml").read_text() == text
     assert "placeholder" in run(SEAL, "doctor", folder, code=1)
     assert "no package.blood" in run(SEAL, "build", root, code=1)
+
+
+def no_compiler(root):
+    folder = project(root)
+    env = {k: v for k, v in ENV.items() if k != "BLOOD"} | {"PATH": "/usr/bin:/bin"}
+    said = run(SEAL, "build", folder, code=1, env=env)
+    assert "can't run the Blood compiler" in said and "install it from" in said and "blood check" not in said, said
+    assert not leftovers(folder / "dist")
+
+
+def broken_tools(root):
+    """Developer tools that are gone are the thing to fix, not the program."""
+    folder = project(root)
+    env = {**ENV, "DEVELOPER_DIR": str(root / "gone")}
+    for args, code in [(("build", "--binary", ready_program()), 1), (("doctor",), 1)]:
+        said = run(SEAL, *args, folder, code=code, env=env)
+        assert "command line tools don't work" in said and "is not a Mac program" not in said, said
 
 
 def not_a_program(root):
@@ -765,6 +882,72 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def app_with_a_helper(root):
+    """`run` is done when the app is, though a helper it started still holds its output."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Parent")
+    (root / "parent.c").write_text("""#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+    if (fork() == 0) { sleep(8); puts("the helper is done"); return 0; }
+    puts("the app is done");
+    return 0;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "parent.c", "-o", root / "parent")
+    run(SEAL, "build", "--binary", root / "parent", folder)
+    with open(root / "said", "w") as said:
+        start = time.monotonic()
+        subprocess.run([SEAL, "run", "--no-build", folder], stdout=said, stderr=said, check=True, timeout=30)
+        took = time.monotonic() - start
+    text = (root / "said").read_text()
+    assert "the app is done" in text and "still running" in text and "helper" not in text and took < 7, (took, text)
+    for _ in range(150):
+        if "the helper is done" in (root / "said").read_text():
+            return
+        time.sleep(0.1)
+    raise AssertionError("the helper's output got lost")
+
+
+def quiet_copies(root):
+    """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet")
+    (root / "quiet.c").write_text("""#include <stdio.h>
+#include <unistd.h>
+int main(void) { freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", stderr); sleep(40); return 0; }
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "quiet.c", "-o", root / "quiet")
+    run(SEAL, "build", "--binary", root / "quiet", folder)
+    app = folder / "dist/Tiny Quiet.app"
+    program = app / "Contents/MacOS/tiny-quiet"
+
+    def until(what, seconds):
+        for _ in range(seconds * 10):
+            if what():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def scripts():
+        listed = subprocess.run(["/bin/ps", "-axwwo", "command="], capture_output=True, text=True).stdout
+        return f"bloodseal {app} {program}" in listed
+    with open(root / "said", "w") as said:
+        child = subprocess.Popen([SEAL, "run", "--no-build", folder], stdout=said, stderr=said, start_new_session=True)
+    try:
+        assert until(lambda: len(running(program)) == 1, 20)
+        run("/usr/bin/open", "-n", app)
+        assert until(lambda: len(running(program)) == 2, 20)
+        assert scripts()
+        time.sleep(1)  # Until both have sent their output away; before that, run can tell which is its own.
+        os.killpg(child.pid, signal.SIGINT)
+        child.wait(10)
+        assert until(lambda: not scripts(), 15), "still looking for the app"
+        assert len(running(program)) == 2
+        assert "quit it yourself" in (root / "said").read_text()
+    finally:
+        for pid in running(program):
+            os.kill(int(pid), signal.SIGKILL)
+
+
 def homebrew(root):
     folder = project(root, 'min_macos = "14.0"\n', name=r'Tiny \"Tool\" #{x}')
     settings = folder / "bloodseal.toml"
@@ -796,6 +979,13 @@ puts JSON.generate(SEEN)
     assert seen["name"] == 'Tiny "Tool" #{x}' and seen["app"] == seen["name"] + ".app" and seen["desc"] == 'Says "hi" and quits'
     assert seen["depends_on"] == {"macos": "sonoma", "arch": "arm64"}, seen
     assert "Open Anyway" in seen["caveats"]
+
+    # The address git clones from is not the one GitHub serves downloads at.
+    plain = settings.read_text()
+    settings.write_text(plain.replace("someone/tiny", "someone/tiny.git"))
+    run(SEAL, "cask", folder)
+    assert f'url "https://github.com/someone/tiny/releases/download/' in cask.read_text(), cask.read_text()
+    settings.write_text(plain)
 
     # Again is fine; a file bloodseal didn't write is left alone.
     run(SEAL, "cask", folder)
@@ -844,6 +1034,14 @@ def github_action(root):
     assert not list(temp.iterdir()), "it left something behind"
     works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test", SIGN="-")
     assert "adhoc" in signature(app)
+    # What docs/github.md says to do for pull requests from forks, which get no certificate.
+    plain = settings.read_text()
+    settings.write_text('sign_with = "Apple Development"\n' + plain)
+    works(SIGN="-")
+    assert "adhoc" in signature(app)
+    stops_at = run(script, env=env, code=1)
+    assert "no certificate for signing" in stops_at, stops_at
+    settings.write_text(plain)
     stops("certificate-password", CERTIFICATE=certificate, CERTIFICATE_PASSWORD="wrong")
     stops("not base64", CERTIFICATE="!")
     stops("no package.blood", APP_FOLDER=str(root))
@@ -901,9 +1099,9 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, release_workflow, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
-         outside_library, first_run, not_a_program, odd_names]
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_files, programs_in_resources, signing, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+         disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, stopped_builds, installed_places,
+         outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

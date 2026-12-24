@@ -30,9 +30,15 @@ pub fn is_web_address(s: str) -> bool {
 /// The address of the folder the `.dmg` is downloaded from, with `{version}` still in it.
 pub fn download_folder(c: Config) -> str {
     let folder = if !c.downloads.is_empty() { c.downloads.clone() }
-        else if c.homepage.starts_with("https://github.com/") { "${without_slash(c.homepage)}/releases/download/v{version}" }
+        else if c.homepage.starts_with("https://github.com/") { "${without_git(c.homepage)}/releases/download/v{version}" }
         else { "" }
     without_slash(folder)
+}
+
+/// A GitHub address without the `.git` that git itself puts there. Downloads don't work with it.
+priv fn without_git(address: str) -> str {
+    let plain = without_slash(address)
+    std.text.strip_suffix(plain, ".git") ?? plain.clone()
 }
 
 priv fn without_slash(address: str) -> str { std.text.strip_suffix(address, "/") ?? address.clone() }
@@ -52,7 +58,8 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
     }
     let out = "cask \"$token\" do\n  version \"${c.version}\"\n  sha256 \"$sum\"\n\n"
     out.push("  url \"$folder/$file\"\n  name ${ruby_text(c.name)}\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n\n")
-    out.push("  depends_on $oldest\n$arch\n")
+    // In the order `brew style` wants.
+    out.push("$arch  depends_on $oldest\n\n")
     out.push("  app ${ruby_text("${c.name}.app")}\n\n")
     out.push("  uninstall quit: \"${c.id}\"\n\n")
     out.push("  zap trash: [\n")
@@ -65,7 +72,7 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
 }
 
 /// Writes the cask for the `.dmg` in `out`, next to it. Answers its path.
-pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if c.homepage.is_empty() { fail Problem { message: "$CONFIG_FILE has no homepage", fix: "add homepage = \"https://github.com/you/${program_name(c)}\"; Homebrew shows it to people" } }
     if c.about.is_empty() { fail Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"Switches a lamp on and off\"; Homebrew shows it to people" } }
     if download_folder(c).is_empty() { fail Problem { message: "don't know where people download the .dmg", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" } }

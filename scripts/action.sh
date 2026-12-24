@@ -38,12 +38,26 @@ if [ ! -x "$seal" ]; then
     seal="$work/bloodseal"
 fi
 
+# The Blood release the app asks for, in its package.blood or the workspace around it, as doctor has it.
+toolchain_in() { sed -nE -e '/^[[:space:]]*\/\//d' -e 's/^(.*[^A-Za-z0-9_])?toolchain[[:space:]]*:[[:space:]]*"([^"]+)".*/\2/p' "$1"; }
+asked_version() {
+    local at found
+    at="$(cd "$APP_FOLDER" && pwd -P)"
+    found="$(toolchain_in "$at/package.blood")"
+    while [ -z "$found" ]; do
+        if [ -f "$at/workspace.blood" ]; then toolchain_in "$at/workspace.blood"; return; fi
+        if [ "$at" = / ]; then return; fi
+        at="$(dirname "$at")"
+    done
+    echo "$found"
+}
+
 # Blood: what an earlier step installed, or the release the app asks for.
 if [ -z "${BLOOD:-}" ]; then
     if [ -z "$BLOOD_VERSION" ] && command -v blood >/dev/null; then
         BLOOD="$(command -v blood)"
     else
-        version="${BLOOD_VERSION:-$(sed -nE 's/^ *toolchain: "([^"]+)".*/\1/p' "$APP_FOLDER/package.blood")}"
+        version="${BLOOD_VERSION:-$(asked_version)}"
         version="${version#v}"
         [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || stop "package.blood names no Blood release; set the input called blood, such as blood: 0.0.22"
         archive="blood-$version-macos-arm64.tar.gz"
@@ -77,7 +91,7 @@ fi
 unset CERTIFICATE CERTIFICATE_PASSWORD
 
 "$seal" dmg ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said"
-"$seal" doctor "$APP_FOLDER"
+"$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER"
 if [ "${CASK:-false}" = true ]; then "$seal" cask "$APP_FOLDER" | tee -a "$work/said"; fi
 for name in app:Built dmg:Packed checksum:"Checksum in" cask:Wrote; do
     echo "${name%%:*}=$(sed -n "s/^${name#*:} //p" "$work/said")" >>"${GITHUB_OUTPUT:-/dev/stdout}"

@@ -105,7 +105,7 @@ pub fn make_icns(from: str, shown: str, shaped: bool, to: str, work: str) needs 
     if shown.ends_with(".icns") {
         // Unpacking it is the check that it is whole.
         let _ = must("reading $shown", "/usr/bin/iconutil", ["-c", "iconset", "-o", set.clone(), from.clone()], "")?
-        let _ = std.sys.Fs.copy_file(from, to) catch { e => fail io_problem("could not copy the icon", e) }
+        copy_plain(shown, from, to)?
         return
     }
     let .Some(size) = png_size(bytes.view_of()) else { fail Problem { message: "$shown is not a PNG" } }

@@ -26,6 +26,12 @@ pub fn must(doing: str, program: str, args: Vec<str>, folder: str) -> str needs 
     ran.out.clone()
 }
 
+/// Copies the file `from` to `to` without what else hangs on it, such as a lock set in Finder:
+/// a locked copy could be neither signed nor removed.
+pub fn copy_plain(what: str, from: str, to: str) needs { std.sys.Process } fails { Problem } {
+    let _ = must("copying $what", "/bin/cp", ["-X", from.clone(), to.clone()], "")?
+}
+
 /// Runs `program` with its output on the screen.
 pub fn show(program: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } fails { Problem } {
     let command = std.sys.command(program)

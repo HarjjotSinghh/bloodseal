@@ -20,7 +20,7 @@ Name one in `bloodseal.toml`:
 sign_with = "Developer ID Application"
 ```
 
-or for one build with `--sign`. Both take the name, a part of it, or the 40-character fingerprint. If more than one certificate matches, bloodseal stops and lists them. `--sign -` makes an ad hoc signature whatever the settings say.
+or for one build with `--sign`. Both take the name, a part of it, or the 40-character fingerprint. If more than one certificate matches, bloodseal stops and lists them. `--sign -` makes an ad hoc signature whatever the settings say. Give `bloodseal doctor` the same `--sign`, so it checks for that certificate.
 
 Programs, libraries and nested apps among your resources get the same signature, from the inside out. They keep their own identifiers and entitlements.
 

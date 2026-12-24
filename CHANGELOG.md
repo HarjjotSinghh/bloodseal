@@ -8,6 +8,17 @@
 - The disk that opens from the `.dmg` shows your app's icon.
 - A file with an accented name, such as `Ünï.txt`, no longer breaks the app's signature inside the `.dmg`. The disk is now APFS, which keeps names as they were signed.
 
+Fixed:
+
+- The GitHub Action no longer fails a good build when its `sign` input differs from `sign_with`. `bloodseal doctor` has `--sign` for this too.
+- The GitHub Action finds the Blood version in a `package.blood` on one line or indented with tabs, and in the `workspace.blood` around it.
+- `bloodseal run` returns when the app quits, even if something the app started is still running. After Ctrl-C it no longer keeps looking for an app it can't tell from other copies.
+- Resources, icons and programs that are locked in Finder no longer break the build.
+- The next build removes what a stopped one left in `dist`. It keeps a folder that holds your last good app.
+- A cask works when `homepage` ends in `.git`.
+- bloodseal won't build into the Applications folder of another disk.
+- Clearer messages when Blood is missing, when Apple's command line tools don't work, and when a `.dmg` can't be made. `doctor` says when this Mac is too old for the app.
+
 ## 0.4.0
 
 - `bloodseal run` builds the app and opens it the way Finder does, with its output in your terminal. Ctrl-C stops it.

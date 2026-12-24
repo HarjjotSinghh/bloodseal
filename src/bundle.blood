@@ -36,7 +36,8 @@ pub fn is_installed_place(folder: str) -> bool {
     let parts = [in_lowercase(part) for part in folder.split("/")]
     if parts.len() < 2 { return false }
     if parts[1] == "applications" || parts[1] == "system" || parts[1] == "library" { return true }
-    parts[1] == "users" && parts.len() > 3 && parts[3] == "applications"
+    // Another person's Applications folder, or the one on another disk.
+    (parts[1] == "users" || parts[1] == "volumes") && parts.len() > 3 && parts[3] == "applications"
 }
 
 priv fn refuse_installed_place(folder: str) fails { Problem } {
@@ -80,8 +81,28 @@ pub fn out_folder(p: Project, asked: str) -> str needs { std.sys.Fs } fails { Pr
 
 pub const WORK_PREFIX: str = ".bloodseal-"
 
+/// Removes what builds that were stopped halfway left in `out`. A folder stays when its bloodseal
+/// still runs, or when it holds the last good app.
+priv fn clear_stopped(out: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let entries = std.sys.Fs.list(out) catch { e => fail io_problem("could not look in $out", e) }
+    for e in entries {
+        if e.kind != .Dir { continue }
+        let rest = std.text.strip_prefix(e.name, WORK_PREFIX) catch { std.NotFound => continue }
+        let parts = rest.split("-")
+        if parts.len() != 2 || !is_version(parts[0]) || parts[0].contains(".") { continue }
+        if ask("/bin/ps", ["-p", parts[0].clone()], "")?.ok { continue }
+        let work = "$out/${e.name}"
+        if is_there("$work/last.app")? { continue }
+        // It may have been stopped with a disk open.
+        let _ = try close_disks(work)
+        // It is only tidying up, so a folder that won't go is no reason to stop this build.
+        std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
+    }
+}
+
 /// A new, empty folder in `out` to work in. It never takes over one that is already there.
-pub fn make_work_folder(out: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn make_work_folder(out: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    clear_stopped(out)?
     let pid = std.sys.Process.pid()
     for n in 0..64 {
         let work = "$out/$WORK_PREFIX$pid-$n"
@@ -189,9 +210,12 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     let blood = compiler_path()?
     say("Building ${entry} with Blood")
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
-    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood, "build", entry, "--release", "-o", to.clone()]
+    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
     for f in c.build_flags { args.push(f.clone()) }
-    if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" } }
+    if !show("/usr/bin/env", args, p.folder)? {
+        let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
+        fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" }
+    }
 }
 
 /// Builds, signs and checks the app, then puts it in place of the last build.
@@ -225,9 +249,12 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     copy_resources(p, c, resources)?
 
     if options.binary.is_empty() { compile(p, c, program)? }
-    else { let _ = std.sys.Fs.copy_file(options.binary, program) catch { e => fail io_problem("could not copy the program", e) } }
+    else { copy_plain(options.binary, options.binary, program)? }
     let kind = ask("/usr/bin/lipo", ["-archs", program.clone()], "")?
-    if !kind.ok { fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" } }
+    if !kind.ok {
+        if tools_fault()? is .Some(fault) { fail fault }
+        fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
+    }
 
     let plist = "$bundle/Contents/Info.plist"
     std.sys.write_text(plist, info_plist(c, !c.icon.is_empty(), from)) catch { e => fail io_problem("could not write Info.plist", e) }

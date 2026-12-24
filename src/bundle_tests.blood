@@ -48,6 +48,8 @@ test "installed places" {
     assert is_installed_place("/Applications/Utilities")
     assert is_installed_place("/applications")
     assert is_installed_place("/Users/me/Applications")
+    assert is_installed_place("/Volumes/Backup/Applications")
+    assert !is_installed_place("/Volumes/Work/code")
     assert is_installed_place("/System/Library")
     assert !is_installed_place("/Users/me/code/Applications")
     assert !is_installed_place("/tmp/x")
@@ -66,3 +68,9 @@ test "first settings" {
 }
 
 test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }
+
+test "the disks still open from a build" {
+    let info = "framework       : 683\n====\nimage-path      : /a/dist/.bloodseal-7-0/draft.dmg\nprocess ID      : 1\n/dev/disk5\tGUID_partition_scheme\t\n/dev/disk5s1\t48465300\t/Volumes/A\n====\nimage-path      : /a/dist/.bloodseal-70-0/draft.dmg\n/dev/disk6\t\t\n====\nimage-path      : /a/dist/.bloodseal-7-0/A.dmg\n/dev/disk7          \t\t\n"
+    assert disks_from(info, "/a/dist/.bloodseal-7-0") == ["/dev/disk5", "/dev/disk7"]
+    assert disks_from(info, "/a/dist/.bloodseal-8-0").is_empty()
+}

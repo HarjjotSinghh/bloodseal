@@ -49,10 +49,35 @@ pub fn make_dmg(p: Project, c: Config, app: str, out: str, by: Signer) -> Dmg ne
     check_ours("$out/$name.sha256", c.id)?
     let work = make_work_folder(out)?
     let result = try pack(c, app, work, name, out, by)
+    if result is .Err(_) { let _ = try close_disks(work) }
     std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
     match move result {
         .Ok(dmg) => dmg,
         .Err(e) => fail e,
+    }
+}
+
+/// The devices of the disks that `info`, from `hdiutil info`, says came from files in the folder
+/// `work`.
+pub fn disks_from(info: str, work: str) -> Vec<str> {
+    let devices: Vec<str> = []
+    let ours = false
+    for line in info.split("\n") {
+        if line.starts_with("image-path") { ours = line.contains(": $work/") }
+        // The first device is the whole disk, the ones after it are its parts.
+        if ours && line.starts_with("/dev/") {
+            devices.push(line.split("\t")[0].trim())
+            ours = false
+        }
+    }
+    devices
+}
+
+/// Closes the disks still open from files in `work`. On a busy Mac hdiutil sometimes makes an APFS
+/// image and leaves it open, and then nothing else may use the file.
+pub fn close_disks(work: str) needs { std.sys.Process } fails { Problem } {
+    for device in disks_from(must("looking for open disks", "/usr/bin/hdiutil", ["info"], "")?, work) {
+        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", device.clone()], "")?
     }
 }
 
@@ -62,11 +87,11 @@ priv const HAS_ICON: str = "0000000000000000040000000000000000000000000000000000
 /// Tells Finder that the disk in `image` has its own icon, mounting it at `at` for a moment.
 priv fn mark_disk_icon(image: str, at: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     std.sys.Fs.make_dir_all(at) catch { e => fail io_problem("could not make a folder for the disk", e) }
-    let _ = must("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "")?
+    let _ = must("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "")?
     let marked = try must("setting the disk's icon", "/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", HAS_ICON, at.clone()], "")
     // Something like Spotlight may be looking at the disk just then.
     if !ask("/usr/bin/hdiutil", ["detach", "-quiet", at.clone()], "")?.ok {
-        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-quiet", "-force", at.clone()], "")?
+        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-force", at.clone()], "")?
     }
     if marked is .Err(e) { fail e.clone() }
 }
@@ -86,18 +111,20 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) ->
         // The mark that says a disk has its own icon can only be set on a mounted disk that takes
         // changes. Without a partition map, hdiutil turns that disk into the final one at once.
         let draft = "$work/draft.dmg"
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDRW", draft.clone()], "")?
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDRW", draft.clone()], "")?
+        close_disks(work)?
         mark_disk_icon(draft, "$work/mounted")?
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["convert", "-quiet", draft, "-format", "UDZO", "-o", made.clone()], "")?
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["convert", draft, "-format", "UDZO", "-o", made.clone()], "")?
     } else {
-        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDZO", made.clone()], "")?
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDZO", made.clone()], "")?
     }
+    close_disks(work)?
     if !by.is_ad_hoc() {
         let args = sign_args(by)
         args.push(made.clone())
         let _ = must("signing the .dmg", "/usr/bin/codesign", args, "")?
     }
-    let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", "-quiet", made.clone()], "")?
+    let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", made.clone()], "")?
     let sum = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", name.clone()], work)?
     let made_sums = "$made.sha256"
     std.sys.write_text(made_sums, sum) catch { e => fail io_problem("could not write the checksum", e) }

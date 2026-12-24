@@ -7,8 +7,9 @@ namespace bloodseal
 /// `$1` is the app, `$2` the program in it, and the rest are the app's own arguments. `open` brings
 /// the output back through two pipes, and stays until the app has quit. It has no way to stop the
 /// app, so on Ctrl-C the script looks for the process that runs this very file and writes to these
-/// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy. The
-/// search is by file, because macOS may spell the path of a running program differently.
+/// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy; with
+/// several, the script says so and leaves them all open. The search is by file, because macOS may
+/// spell the path of a running program differently.
 priv const LAUNCH: str = r#"
 app="$1"; program="$2"; shift 2
 running() { /usr/sbin/lsof -t -w -a -d txt -- "$program" 2>/dev/null; }
@@ -37,13 +38,26 @@ while kill -0 $opened 2>/dev/null; do
     # Asked to stop: two seconds to do it, and then without asking.
     stopping=$((stopping + 1))
     if [ $stopping -gt 20 ]; then stop KILL; else stop TERM; fi
+    if [ $stopping -gt 20 ] && [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then
+        echo "bloodseal: several copies of the app are open, and it's not clear which one to stop; quit it yourself" >&2
+        kill $opened 2>/dev/null
+        break
+    fi
     /bin/sleep 0.1
 done
 if [ $stopping -gt 0 ]; then code=0; fi
+if [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then kill $out $err 2>/dev/null; fi
 # The app did open, and quit before open could start waiting for it.
 if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
 if [ $code -ne 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
-wait $out $err 2>/dev/null
+# The rest of the output. Something the app started may keep the pipes open long after it: then the
+# readers stay for its output, and the terminal is free again, as after any other command.
+tries=0
+while kill -0 $out 2>/dev/null || kill -0 $err 2>/dev/null; do
+    if [ $tries -ge 20 ]; then echo "bloodseal: the app has quit, but something it started is still running" >&2; break; fi
+    tries=$((tries + 1))
+    /bin/sleep 0.05
+done
 /bin/rm -r "$pipes"
 exit $code
 "#

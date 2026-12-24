@@ -30,15 +30,23 @@ pub fn version_in(said: str) -> str {
     ""
 }
 
+/// Why Apple's developer tools can't be used, or `.None` when they can. Without them, several
+/// programs in /usr/bin are stand-ins that only offer to install them.
+pub fn tools_fault() -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    let developer = ask("/usr/bin/xcode-select", ["-p"], "")?
+    if !developer.ok { return .Some(Problem { message: "Apple's command line tools are not installed", fix: "run xcode-select --install" }) }
+    // The folder may be one that was deleted since, or that DEVELOPER_DIR gets wrong.
+    if !ask("/usr/bin/xcrun", ["--find", "lipo"], "")?.ok { return .Some(Problem { message: "Apple's command line tools don't work in ${developer.out.trim()}", fix: "check DEVELOPER_DIR if you set it, or run sudo xcode-select --reset" }) }
+    .None
+}
+
 priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let missing: Vec<str> = []
     let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "osascript", "otool", "plutil", "security", "shasum", "sips", "vtool", "xattr"]
     for t in tools {
         if !is_there("/usr/bin/$t")? { missing.push(t.clone()) }
     }
-    // Without Apple's developer tools, several of these are stand-ins that only offer to install them.
-    let developer = ask("/usr/bin/xcode-select", ["-p"], "")?
-    if !developer.ok { bad(mut all, "Apple's command line tools are not installed", "run xcode-select --install") }
+    if tools_fault()? is .Some(fault) { bad(mut all, fault.message, fault.fix) }
     else if missing.is_empty() { good(mut all, "the Mac tools are here") }
     else { bad(mut all, "missing Mac tools: ${join(missing, ", ")}", "run xcode-select --install") }
 }
@@ -46,7 +54,8 @@ priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process
 priv fn look_at_compiler(mut all: Vec<Finding>, p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let blood = compiler()
     let ran = ask(blood, ["--version"], "") catch { e => {
-        bad(mut all, "can't run the Blood compiler: ${e.message}", "install it from https://github.com/anomalyco/blood, or set BLOOD to its path")
+        let fault = no_compiler(e)
+        bad(mut all, fault.message, fault.fix)
         return
     } }
     let have = version_in(ran.out)
@@ -73,8 +82,11 @@ priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.s
     good(mut all, "icon ${c.icon}")
 }
 
-priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs } fails { Problem } {
+priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     good(mut all, "${c.name} ${c.version}, ${c.id}, for macOS ${c.min_macos} and later")
+    let here = ask("/usr/bin/sw_vers", ["-productVersion"], "")?.out.trim()
+    // Not a problem: an app may be built on an older Mac than it is for.
+    if !here.is_empty() && is_newer(c.min_macos, here) { note(mut all, "this Mac has macOS $here, so the app won't open on it", "set min_macos = \"$here\" or lower to run it here") }
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
     for r in c.resources {
@@ -103,9 +115,9 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
 }
 
-priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    if c.sign_with.is_empty() { return }
-    let found: Result<Signer, Problem> = try find_signer(.None, c)
+priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if c.sign_with.is_empty() && asked is .None { return }
+    let found: Result<Signer, Problem> = try find_signer(asked, c)
     match found {
         .Err(e) => bad(mut all, e.message, e.fix),
         .Ok(s) => {
@@ -117,8 +129,8 @@ priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str) needs { std.s
     }
 }
 
-/// Everything there is to say about the app in `p`.
-pub fn examine(p: Project, out: str) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Everything there is to say about the app in `p`. `asked` is the signer named on the command line.
+pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let all: Vec<Finding> = []
     look_at_tools(mut all)?
     look_at_compiler(mut all, p)?
@@ -130,7 +142,7 @@ pub fn examine(p: Project, out: str) -> Vec<Finding> needs { std.sys.Env, std.sy
             look_at_icon(mut all, p, c)
             let folder = if out.is_empty() { "${p.folder}/dist" } else { out.clone() }
             look_at_app(mut all, p, c, "$folder/${c.name}.app")?
-            look_at_signer(mut all, c, "$folder/${c.name}.app")?
+            look_at_signer(mut all, c, "$folder/${c.name}.app", asked)?
             for app in stranded_apps(folder)? { note(mut all, "a stopped build left your last app in $app", "move it back if you need it, then delete that folder") }
         }
     }
