@@ -23,19 +23,18 @@ To build it yourself, clone the repository and run `make build`. The program lan
 
 ## Use
 
+Starting from nothing? [A first app](docs/first-app.md) goes from an empty folder to a `.dmg` in a few minutes.
+
 In the folder with your `package.blood`:
 
 ```sh
 bloodseal init      # writes bloodseal.toml; check the name and id in it
-bloodseal build     # makes dist/Lamp.app
-bloodseal run       # builds it and opens it, with its output in your terminal
-bloodseal install   # builds it and puts it in your Applications folder
-bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg
 bloodseal doctor    # looks for problems and changes nothing
-bloodseal inspect dist/lamp-1.0.0-arm64.dmg   # tells what people will meet when they open it
+bloodseal run       # builds the app and opens it, with its output in your terminal
+bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg to send people
 ```
 
-The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it. While it's open, its disk shows your app's icon. If you'd rather send a `.zip`, use `bloodseal zip`. Finder and `unzip` open it as it was; if your app has files with accented names, some other unpacking tools misspell them, which breaks the signature.
+For a program without windows, use [`bloodseal init --tool`](#command-line-tools) instead. If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`.
 
 The settings file is short:
 
@@ -46,7 +45,27 @@ icon = "icon.png"
 min_macos = "15.0"
 ```
 
-The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, texts in other languages, bundled files, menu bar apps, a command for the terminal, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
+The `id` is a domain you own, backwards, then the app's name. Without a domain, `io.github.yourname.lamp` is fine. Settle it before you share the app, because it can't change once people have it. The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, texts in other languages, bundled files, menu bar apps, a command for the terminal, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
+
+No icon yet? `bloodseal icon` draws one, the first letter of the app's name on a color, saves it as `icon.png` and adds it to `bloodseal.toml`. `--letters QJ --color 2f6fed` picks your own.
+
+bloodseal makes everything in a folder named `dist`. Add `dist/` to your `.gitignore`.
+
+### Building and running
+
+`bloodseal build` makes `dist/Lamp.app` and stops there. Every build is optimized, so there is no option for it. It uses the Blood release your app names in `toolchain`, or else the one its packages in `package.lock` are for; Blood downloads that release when you don't have it. To package a program you already compiled, pass `--binary path/to/program`.
+
+`bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. If the app crashes, bloodseal says what happened. With `--watch`, each file you save builds the app again and opens the new copy. [docs/run.md](docs/run.md) has the details.
+
+`bloodseal install` puts the app in your Applications folder, and `--to ~/Applications` installs it for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
+
+### Sending it to people
+
+The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it. While it's open, its disk shows your app's icon. If you'd rather send a `.zip`, use `bloodseal zip`. Finder and `unzip` open it as it was; if your app has files with accented names, some other unpacking tools misspell them, which breaks the signature.
+
+macOS blocks the first open of an app that Apple hasn't checked. [What people see when they open it](#what-people-see-when-they-open-it) says how they get past that.
+
+### Finding problems
 
 `doctor` prints one line per check and exits with 1 if it finds a problem, so it works in CI:
 
@@ -61,17 +80,13 @@ note     not built yet
          fix: run bloodseal build
 ```
 
-`inspect` does the same for a finished file, before you send it to anyone. It takes a `.dmg`, `.zip`, `.tar.gz` or `.app`, or a program for the terminal, from any project. It says which macOS and processors the app is for, whose signature it has, what macOS does when someone opens it after a download, and whether it needs a library that only your Mac has. It doesn't run the app or change the file, and it asks nothing over the network. It exits with 1 if it finds a problem.
+`inspect` does the same for a finished file, before you send it to anyone:
 
-`bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`. If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1. The error code comes from the macOS log, which only administrators may read. On another account, bloodseal says that it can't tell.
+```sh
+bloodseal inspect dist/lamp-1.0.0-arm64.dmg
+```
 
-With `bloodseal run --watch`, you see each change right away. When you save a file, bloodseal builds the app again and opens the new copy in place of the old one, behind the window you are typing in. When a build fails, the last copy that did build stays open. Quit the app or press Ctrl-C to end it. The old copy is stopped the way Ctrl-C stops it, so it may not ask to save anything. After a crash, bloodseal waits for your next change. Every file in the project counts, not only code, and in a workspace those of the other packages too. Hidden files, an editor's backups, linked folders, and folders named `dist`, `out` or `node_modules` don't count, unless they are among your `resources`. When the app itself keeps writing a file in its project, bloodseal notices after three builds and leaves that file out. If only your `before_build` script reads a file, save it after the script has run, or the change waits for the next build.
-
-`bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
-
-No icon yet? `bloodseal icon` draws one, the first letter of the app's name on a color, saves it as `icon.png` and adds it to `bloodseal.toml`. `--letters QJ --color 2f6fed` picks your own.
-
-If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. Your app is built with the Blood release it names in `toolchain`, or else the one its packages in `package.lock` are for; Blood downloads that release when you don't have it. To package a program you already compiled, pass `--binary path/to/program`.
+It takes a `.dmg`, `.zip`, `.tar.gz` or `.app`, or a program for the terminal, from any project. It says which macOS and processors the app is for, whose signature it has, what macOS does when someone opens it after a download, and whether it needs a library that only your Mac has. It doesn't run the app or change the file, and it asks nothing over the network. It exits with 1 if it finds a problem.
 
 ## Command-line tools
 
@@ -87,7 +102,7 @@ bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
 
 ## On GitHub
 
-GitHub can make the `.dmg` or the `.tar.gz` for a release, on its own Macs. Run this once and commit the file it writes:
+GitHub can make the `.dmg` or the `.tar.gz` for a release, on its own Macs. Name the Blood release your app is for in `package.blood`, such as `toolchain: "0.0.22"`, so that GitHub builds with the same one. Then run this once and commit the file it writes:
 
 ```sh
 bloodseal github
