@@ -4206,6 +4206,13 @@ def inspects_downloads(root):
     shutil.copytree(next(dist.glob("*.app")), trick / "x\n/Applications/Safari.app")
     run("/usr/bin/tar", "-czf", root / "trick.tar.gz", "-C", trick, ".")
     refused(root / "trick.tar.gz", "line break in its name")
+    # A link that only leads outside by way of another one.
+    with tarfile.open(root / "round.tar.gz", "w:gz") as bad:
+        for name, target in (("q/r/s", ".."), ("link", "q/r/s/../../..")):
+            member = tarfile.TarInfo(name)
+            member.type, member.linkname = tarfile.SYMTYPE, target
+            bad.addfile(member)
+    refused(root / "round.tar.gz", "the link link in", "leads out of it")
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 

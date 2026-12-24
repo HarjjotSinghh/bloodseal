@@ -156,7 +156,11 @@ priv fn unpack(path: str, name: str, is_zip: bool, to: str) -> str needs { std.s
     for link in links_among(to)? {
         let at = link.strip_prefix("$to/") ?? link
         let target = ask("/usr/bin/readlink", ["-n", link.clone()], "")?.out
-        if leads_out(at, target) { fail Problem { message: "the link $at in $name leads out of it, to $target", fix: "pack it again without that link" } }
+        let far = Problem { message: "the link $at in $name leads out of it, to $target", fix: "pack it again without that link" }
+        if leads_out(at, target) { fail far }
+        // Links to other links can lead further than their names say.
+        let real = std.sys.Fs.resolve(link) ?? continue
+        if !"$real/".starts_with("$to/") { fail far }
     }
     to.clone()
 }
