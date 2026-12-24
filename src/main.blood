@@ -74,6 +74,10 @@ pub enum Cli {
     Github {
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
+    @cli.Command(help: "Print what CHANGELOG.md says about this version")
+    Notes {
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
     @cli.Command(help: "Make a certificate of your own, so your Mac remembers what your apps may do")
     Certificate {
         @cli.Command(positional: true, value_name: "NAME", help: "What to call it (default: My Mac apps)") name: Option<str>,
@@ -288,6 +292,11 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Env, std.sys.Fs, std.s
             }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
+            0
+        }
+        .Notes { folder } => {
+            let p = open_project(folder ?? ".")?
+            say(changes_of(p, load_config(p)?)?)
             0
         }
         .Certificate { name } => {
