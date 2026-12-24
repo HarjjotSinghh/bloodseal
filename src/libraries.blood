@@ -218,7 +218,11 @@ priv fn point(file: str, changes: Vec<str>, add: bool) needs { std.sys.Fs, std.s
     if changes.is_empty() && foreign.is_empty() { return }
     let archs = archs_of(file)?
     if archs.len() < 2 {
-        for f in foreign { rename(file, ["-delete_rpath", f.clone()])? }
+        // One that is listed twice has to go twice.
+        while !foreign.is_empty() {
+            for f in foreign { rename(file, ["-delete_rpath", f.clone()])? }
+            foreign = [f.clone() for f in searched_by(file)? if is_of_this_mac(f)]
+        }
         let all = changes.clone()
         // A program has little room for longer names, so it gets the folder once and short names.
         if add && !searched.contains(IN_APP) { all.push("-add_rpath"); all.push(IN_APP.clone()) }

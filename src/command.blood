@@ -64,6 +64,11 @@ priv fn is_writable(folder: str) -> bool needs { std.sys.Process } fails { Probl
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-d", path.clone()], "")?.ok }
 
+/// Whether a shell can start what is at `path`. It passes over a file it can't run and a link to nowhere.
+priv fn can_run(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    ask("/bin/test", ["-f", path.clone(), "-a", "-x", path.clone()], "")?.ok
+}
+
 /// Whether there is something at `path`. A folder that can't be opened has nothing in it, as for a shell.
 priv fn is_seen(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-e", path.clone()], "")?.ok }
 
@@ -110,7 +115,10 @@ pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs,
         }
         if end == script { return "Type ${c.command} in the terminal to start it (linked in $folder)" }
         let other = our_app(c, end)?
-        if other.is_empty() { return "note: $link is another command, so typing ${c.command} won't start the app" }
+        if other.is_empty() {
+            if can_run(link)? { return "note: $link is another command, so typing ${c.command} won't start the app" }
+            continue
+        }
         if !places.contains(folder) { return "note: typing ${c.command} starts $other, where $link leads" }
         // An old link further down does no harm once there is a new one before it.
         if best.is_empty() {

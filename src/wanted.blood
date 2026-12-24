@@ -43,27 +43,35 @@ priv fn read_name(mut all: Wanted, text: str) {
 
 /// The line up to a comment. Two slashes in a text, as in an address, don't start one.
 priv fn without_comment(line: str) -> str {
-    let quotes: u64 = 0
-    let last: u8 = 0
-    for i in 0..line.len() {
-        let b = std.text.byte(line, i)
-        if b == 34 && last != 92 { quotes = quotes + 1 }
-        last = b
-        if b == 47 && quotes % 2 == 0 && line[i..line.len()].starts_with("//") { return line[0..i].clone() }
+    // What ends the text that `at` is in. "" outside of any.
+    let ends = ""
+    let at: u64 = 0
+    while at < line.len() {
+        let b = std.text.byte(line, at)
+        // A backslash takes the next character with it, but not in a raw text.
+        if b == 92 && ends == "\"" { at = at + 2; continue }
+        // A cut may only come where a character starts, which these always do.
+        let rest = if b == 34 || b == 47 || b == 114 { line[at..line.len()] } else { "" }
+        if !ends.is_empty() {
+            if rest.starts_with(ends) { at = at + ends.len(); ends = "" } else { at = at + 1 }
+        }
+        else if rest.starts_with("//") { return line[0..at].clone() }
+        else if rest.starts_with("r#\"") { ends = "\"#"; at = at + 3 }
+        else { if b == 34 { ends = "\"" }; at = at + 1 }
     }
     line.clone()
 }
 
 /// Whether a path in the code can lead into the app, by what comes `before` its `Resources`. A
-/// framework has a folder of that name too, and so does a path to somewhere else on the Mac.
+/// framework has a folder of that name too, and so does a path to somewhere else, such as another app.
 priv fn in_the_app(before: str) -> bool {
     let start = before
     for part in before.split("\"") { start = part }
-    if start.contains(".framework/") { return false }
+    for other in [".framework/", ".app/", "/Library/", "://"] { if start.contains(other) { return false } }
     !start.starts_with("/") || start == "/" || start.starts_with("/..") || start.starts_with("/Contents")
 }
 
-priv fn is_plain(b: u8) -> bool { is_letter_or_digit(b) || b == 32 || b == 43 || b == 45 || b == 46 || b == 95 }
+priv fn is_plain(b: u8) -> bool { is_letter_or_digit(b) || b == 32 || b == 43 || b == 45 || b == 46 || b == 64 || b == 95 }
 
 /// What the app's own code looks for. The code of a package inside its folder isn't the app's, and
 /// tests don't run in an app.
@@ -99,7 +107,11 @@ priv fn resource_called(p: Project, name: str) -> str needs { std.sys.Fs } {
         for place in ["", "assets/", "resources/", "Resources/"] {
             let path = "$up$place$name"
             // One that holds the folder apps are built in can't go into the app.
-            if (try own_file(p, path, path)) is .Ok(real) { if !"${p.folder}/dist/".starts_with("$real/") { return path } }
+            if (try own_file(p, path, path)) is .Ok(real) {
+                if holds(real, "${p.folder}/dist") { continue }
+                // The settings don't take a path that looks like an option.
+                return if path.starts_with("-") { "./$path" } else { path }
+            }
         }
         if std.path.normalize("${p.folder}/$up") == p.top { break }
         up.push("../")
@@ -137,7 +149,10 @@ pub fn resources_line(paths: Vec<str>) -> str { "resources = [${join([toml.forma
 /// nothing that goes wrong here stops a build.
 pub fn wanted_fault(p: Project, c: Config) -> Option<Problem> needs { std.sys.Fs, std.sys.Process } {
     let all = wanted(p)
-    let missing = left_out(p, all, c.resources)
+    let have = c.resources.clone()
+    // The command's own folder is always there, and the project's can't take its place.
+    if !c.command.is_empty() { have.push("bin") }
+    let missing = left_out(p, all, have)
     if !missing.here.is_empty() {
         let whole = c.resources.clone()
         for path in missing.here { whole.push(path.clone()) }
