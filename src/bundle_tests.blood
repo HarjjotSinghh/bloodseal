@@ -84,7 +84,8 @@ test "names from packages" {
     // These endings are part of the name, not a kind of program.
     assert known_as("my_app") == "my_app"
     assert known_as("lamp.site") == "lamp.site"
-    assert known_as("app").is_empty()
+    for package in ["app", "App", "app.cli", "cli.main"] { assert known_as(package).is_empty() }
+    assert known_as("lamp.cli.main") == "lamp"
     let p = Project { folder: "/x/desk-lamp/app", top: "/x/desk-lamp", manifest: Manifest { name: "app" } }
     assert first_name(p, "https://github.com/ann/night-light.git") == "Night Light"
     assert first_name(p, "") == "Desk Lamp"

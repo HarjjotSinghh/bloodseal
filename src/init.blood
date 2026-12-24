@@ -20,9 +20,10 @@ pub fn title(name: str) -> str {
 pub fn known_as(package: str) -> str {
     for kind in [".cli", ".app", ".main", "-cli", "_cli"] {
         let rest = package.strip_suffix(kind) ?? ""
-        if !rest.is_empty() { return rest }
+        // `app.cli` says as little as `cli`.
+        if !rest.is_empty() { return known_as(rest) }
     }
-    if package == "cli" || package == "app" || package == "main" { "" } else { package.clone() }
+    if "/app/cli/main/".contains("/${in_lowercase(package)}/") { "" } else { package.clone() }
 }
 
 /// The command for a tool with this package. "" when its name does: nobody types `lamp.site`.
