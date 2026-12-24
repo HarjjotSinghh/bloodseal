@@ -9,11 +9,9 @@ import os, pathlib, plistlib, re, subprocess, sys, time
 APPS = """
 cyriltovena/leech 6be0d4ef995dfdd44d54abe9baad9d23f284ed6b .
 needle-tools/bloodwork 56a5bbd5753a56290ef50127645bcb09c7ea429e bloodwork
-bentsignal/vial e7e9870916e311ab62122278a144fddcb3d7508a library
 s2-streamstore/afterimage 809b6f5763c5a845ecee26df8ab3221d66c556fe .
 ryanmiville/bloodtype fa84bfd4d4244b788fec31e0a7893fdfa668afe8 app
 Steven-N/bmd 6a800bf98665123ef24eed6b3ac6d9f053383493 .
-adonm/vixen 2f1bff3e2d6dd6e2be508299dbc7749f4ade3342 app
 ryanmiville/platelet dbd9d448f016e81a0a9523c9ec3941349577e634 app
 akshat-OwO/bloodstream a187e05f5f791f6d20f01faf556a11ee7e502014 apps/bloodstream_ui
 praveenjuge/viyal 480e6d1d49559262e8b4465829bdcb1d977c7897 .
