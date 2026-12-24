@@ -59,6 +59,7 @@ pub fn no_program(p: Project) -> Problem needs { std.sys.Fs, std.sys.Process } {
     let entries = [entry_in(text) for text in own_code(p) if !entry_in(text).is_empty()]
     let there = go_to_program(folders_with_programs(p.top))
     if entries.len() == 1 { return Problem { message: "package.blood has no entry, so bloodseal doesn't know which program to pack", fix: "if ${entries[0]} is the program, add entry: \"${entries[0]}\" to package.blood${if there.is_empty() { "" } else { "; if not, $there" }}" } }
+    if entries.len() > 1 { return Problem { message: "package.blood has no entry, and ${entries.len()} source files have a main function", fix: "add the entry of the program to pack, such as entry: \"${entries[0]}\", to package.blood${if there.is_empty() { "" } else { "; or $there" }}" } }
     Problem {
         message: "package.blood has no entry, so this is a library or code for a web page, not a program that can run on a Mac",
         fix: if there.is_empty() { "if it is a program, add entry: \"app.main\" to package.blood, with the namespace of its main function" } else { there },

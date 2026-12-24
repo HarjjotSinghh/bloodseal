@@ -2955,6 +2955,8 @@ def no_program_here(root):
     # A program whose entry was forgotten.
     (core / "core.blood").write_text("namespace lamp.core\n\npub fn main() -> u8 { 0 }\n")
     assert 'add entry: "lamp.core.main" to package.blood; if not, run bloodseal in a folder' in run(SEAL, "doctor", core, code=1)
+    (core / "more.blood").write_text("namespace lamp.more\n\npub fn main() -> u8 { 0 }\n")
+    assert "2 source files have a main function" in run(SEAL, "doctor", core, code=1)
 
     said = run(SEAL, "init", "--tool", command)
     text = (command / "bloodseal.toml").read_text()
