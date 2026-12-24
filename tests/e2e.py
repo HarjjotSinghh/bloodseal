@@ -4168,6 +4168,15 @@ def inspects_downloads(root):
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
 
+    # An app may start with a script, but not with any text.
+    program.write_text("#!/bin/sh\nexit 0\n")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app)
+    assert "note     the app starts with a script, " in said and "macOS blocks the first open" in said and "runs on" not in said, said
+    program.write_text("hello\n")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "problem  the app has no program in it" in look(app, code=1)
+
     # A library that only this Mac has.
     (root / "lib.c").write_text("int f(void) { return 0; }\n")
     (root / "main.c").write_text("int f(void); int main(void) { return f(); }\n")

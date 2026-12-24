@@ -228,16 +228,31 @@ priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.F
     let called = bundle_text(app, "CFBundleExecutable")? ?? ""
     let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not look in the app", e) }
     let program = if called.is_empty() { "" } else { in_app(whole, "$whole/Contents/MacOS/$called")? }
-    if program.is_empty() || !is_program(program)? { bad(mut all, "the app has no program in it, so it can't open", "build it again"); return }
-    let others: u64 = 0
-    for path in programs_among(whole)? { if path != program && is_program(path)? { others = others + 1 } }
-    if others > 0 { note(mut all, "the app holds ${others + 1} programs; what follows about macOS, processors and libraries is about $called", "") }
-    look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
+    let is_script = !program.is_empty() && !is_program(program)? && runs_as_script(program)?
+    if program.is_empty() || !(is_script || is_program(program)?) { bad(mut all, "the app has no program in it, so it can't open", "build it again"); return }
+    if is_script {
+        note(mut all, "the app starts with a script, $called, so bloodseal can't tell which macOS, processors and libraries it needs", "")
+        look_at_mark(mut all, program)?
+    } else { look_at_programs(mut all, app, whole, program)? }
 
     let signature = signature_of(app, program)?
     all.push(told_signature(signature, "app"))
     let stapled = found.ticket || has_ticket(app)?
     if first_open(signature, stapled, "") is .Some(finding) { all.push(finding) }
+}
+
+/// Whether macOS hands the file at `path` to another program to run, as its first line says.
+priv fn runs_as_script(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    let kind = ask("/usr/bin/file", ["-b", path.clone()], "")?.out
+    kind.contains("script") && kind.contains("executable")
+}
+
+/// Looks at `program`, the main one of the app `app`, which is really at `whole`.
+priv fn look_at_programs(mut all: Vec<Finding>, app: str, whole: str, program: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let others: u64 = 0
+    for path in programs_among(whole)? { if path != program && is_program(path)? { others = others + 1 } }
+    if others > 0 { note(mut all, "the app holds ${others + 1} programs; what follows about macOS, processors and libraries is about ${std.path.file_name(program) ?? program}", "") }
+    look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
 }
 
 priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -268,10 +283,14 @@ priv fn look_at_program(mut all: Vec<Finding>, asks: Demands, program: str, prom
         all.push(told_macos(least, because_of, promised))
     }
     all.push(told_archs(archs))
-    if !can_run(program)? { bad(mut all, "${std.path.file_name(program) ?? program} is not marked as a program, so nobody can start it", "run chmod 755 on it, then sign and pack it again") }
+    look_at_mark(mut all, program)?
     if !asks.unfit.is_empty() { bad(mut all, asks.unfit, "use a library for the same processors as the program") }
     if asks.outside.is_empty() { good(mut all, "every library it needs comes along or is part of macOS") }
     else { bad(mut all, "it needs ${join(asks.outside, ", ")}, which other Macs won't have", fix) }
+}
+
+priv fn look_at_mark(mut all: Vec<Finding>, program: str) needs { std.sys.Process } fails { Problem } {
+    if !can_run(program)? { bad(mut all, "${std.path.file_name(program) ?? program} is not marked as a program, so nobody can start it", "run chmod 755 on it, then sign and pack it again") }
 }
 
 /// The oldest macOS that the halves for Intel in `files` allow, and the library that asks for it. That
