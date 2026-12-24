@@ -60,6 +60,9 @@ test "first settings" {
     let c = parse_config(text, "")?
     assert c.name == "La\"mp"
     assert c.version == "0.1.0"
+    assert !c.mac_icon_shape
+    let square = first_config(Start { name: "Lamp", id: "com.example.lamp", icon: "icon.png", version: "", square_icon: true })
+    assert parse_config(square, "1.0")?.mac_icon_shape
 }
 
 test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }

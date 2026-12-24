@@ -136,9 +136,9 @@ priv fn binary_plist(inside: str, work: str) -> Vec<u8> needs { std.sys.Fs, std.
     std.sys.Fs.read(file) catch { e => fail io_problem("could not read the window's settings", e) }
 }
 
-/// `name` spelled the way a Mac disk keeps it, with each accent after its letter. Finder looks
-/// for that spelling, and an app it can't find is missing from the window.
-priv fn as_on_disk(name: str, work: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// `name` spelled the way Finder looks for it, with each accent after its letter. An app it can't
+/// find is missing from the window.
+pub fn as_on_disk(name: str, work: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     // iconv garbles emoji. They stay the same on the disk, so they sit this out: a control
     // character, which no name has, keeps the place of each.
     let sent = ""

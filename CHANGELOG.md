@@ -4,6 +4,9 @@
 
 - `bloodseal github` writes the workflow that makes a GitHub release from each tag. It fits the app: its folder, its signing and its Homebrew settings.
 - The GitHub Action also hands back the app's `version`.
+- `mac_icon_shape = true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. `bloodseal init` turns it on when the PNG it finds has no transparency.
+- The disk that opens from the `.dmg` shows your app's icon.
+- A file with an accented name, such as `Ünï.txt`, no longer breaks the app's signature inside the `.dmg`. The disk is now APFS, which keeps names as they were signed.
 
 ## 0.4.0
 

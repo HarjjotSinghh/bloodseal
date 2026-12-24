@@ -32,7 +32,7 @@ pub fn version_in(said: str) -> str {
 
 priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let missing: Vec<str> = []
-    let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "otool", "plutil", "security", "shasum", "sips", "vtool", "xattr"]
+    let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "osascript", "otool", "plutil", "security", "shasum", "sips", "vtool", "xattr"]
     for t in tools {
         if !is_there("/usr/bin/$t")? { missing.push(t.clone()) }
     }

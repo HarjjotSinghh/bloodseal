@@ -56,13 +56,42 @@ pub fn make_dmg(p: Project, c: Config, app: str, out: str, by: Signer) -> Dmg ne
     }
 }
 
+/// Finder's notes on a folder, 32 bytes that only say it has an icon of its own.
+priv const HAS_ICON: str = "0000000000000000040000000000000000000000000000000000000000000000"
+
+/// Tells Finder that the disk in `image` has its own icon, mounting it at `at` for a moment.
+priv fn mark_disk_icon(image: str, at: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    std.sys.Fs.make_dir_all(at) catch { e => fail io_problem("could not make a folder for the disk", e) }
+    let _ = must("opening the .dmg", "/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", at.clone(), image.clone()], "")?
+    let marked = try must("setting the disk's icon", "/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", HAS_ICON, at.clone()], "")
+    // Something like Spotlight may be looking at the disk just then.
+    if !ask("/usr/bin/hdiutil", ["detach", "-quiet", at.clone()], "")?.ok {
+        let _ = must("closing the .dmg", "/usr/bin/hdiutil", ["detach", "-quiet", "-force", at.clone()], "")?
+    }
+    if marked is .Err(e) { fail e.clone() }
+}
+
 priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) -> Dmg needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let disk = "$work/disk"
-    let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), "$disk/${c.name}.app"], "")?
+    // The name in the spelling the window's settings use, or Finder would not place the icon.
+    let inside = "$disk/${as_on_disk("${c.name}.app", work)?}"
+    let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), inside.clone()], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
     arrange_window(disk, c.name, work)?
     let made = "$work/$name"
-    let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
+    // APFS, because HFS+ respells accented file names, and the app's signature covers its names.
+    let icon = "$inside/Contents/Resources/AppIcon.icns"
+    if is_there(icon)? {
+        let _ = std.sys.Fs.copy_file(icon, "$disk/.VolumeIcon.icns") catch { e => fail io_problem("could not copy the icon", e) }
+        // The mark that says a disk has its own icon can only be set on a mounted disk that takes
+        // changes. Without a partition map, hdiutil turns that disk into the final one at once.
+        let draft = "$work/draft.dmg"
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDRW", draft.clone()], "")?
+        mark_disk_icon(draft, "$work/mounted")?
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["convert", "-quiet", draft, "-format", "UDZO", "-o", made.clone()], "")?
+    } else {
+        let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "APFS", "-layout", "NONE", "-format", "UDZO", made.clone()], "")?
+    }
     if !by.is_ad_hoc() {
         let args = sign_args(by)
         args.push(made.clone())

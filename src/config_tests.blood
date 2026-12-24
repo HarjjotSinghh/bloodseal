@@ -22,6 +22,8 @@ test "every setting is read" {
     assert c.version == "2.0"
     assert c.build == "7"
     assert c.icon == "i.png"
+    assert !c.mac_icon_shape
+    assert parse_config("name = \"A\"\nid = \"b.c\"\nicon = \"i.png\"\nmac_icon_shape = true\n", "1.0")?.mac_icon_shape
     assert c.min_macos == "13.0"
     assert c.entry == "x.main"
     assert c.menu_bar_only
@@ -41,6 +43,9 @@ test "mistakes are named" {
     assert refusal("$SMALL\n[permissions]\ncamera = \" \"").contains("is empty")
     assert refusal("${SMALL}version = \"1.0-beta\"").contains("won't work on a Mac")
     assert refusal("${SMALL}icon = \"../x.png\"").contains("inside the app's folder")
+    assert refusal("${SMALL}icon = \"a.icns\"\nmac_icon_shape = true").contains("can't change an .icns")
+    assert refusal("${SMALL}[info]\nmac_icon_shape = true").contains("is under [info]")
+    assert refusal("${SMALL}mac_icon_shape = \"yes\"").contains("mac_icon_shape")
     assert refusal("${SMALL}resources = [\"/etc/passwd\"]").contains("inside the app's folder")
 }
 

@@ -108,6 +108,8 @@ pub fn made_from(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Proce
         lines.sort()
         all.push(join(lines, "\n"))
     }
+    // Only when it is on, so that apps built before there was such a setting stay up to date.
+    if c.mac_icon_shape { all.push("mac_icon_shape") }
     let sum = std.crypto.sha256(std.bytes.of_str(join(all, "\n")).view_of())
     let out = ""
     for i in 0..32 {
