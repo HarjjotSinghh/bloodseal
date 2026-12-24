@@ -3619,7 +3619,15 @@ def raises_the_version(root):
     def git(*words):
         return run("/usr/bin/git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false", *words)
 
+    # What the pages certainly say about the repository on GitHub goes along. The rest is for a person.
+    page = "uses: Ann/lamp@v1.2.0, ann/lamp/tap@v1.2.0\nhttps://github.com/Ann/lamp/releases/tag/v1.2.0\nSince 1.2.0, like Bo/lamp@v1.2.0\n"
+    raised = page.replace("nn/lamp@v1.2.0", "nn/lamp@v1.3.0").replace("lamp/tap@v1.2.0", "lamp/tap@v1.3.0")
+    pages = [folder / "README.md", folder / "docs/deep/use.md", folder / "docs/CHANGELOG.md", folder / "NOTES.md", top / "README.md"]
+    pages[1].parent.mkdir(parents=True)
+    for one in pages:
+        one.write_text(page)
     git("init", "-q")
+    git("remote", "add", "origin", "git@github.com:Ann/Lamp.git")
     git("add", "-A")
     git("commit", "-q", "-m", "First")
     git("tag", "v2.0.0")
@@ -3629,7 +3637,10 @@ def raises_the_version(root):
 
     said = run(SEAL, "bump", "minor", folder)
     line = next(l for l in said.splitlines() if l.startswith("Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, "))
-    assert sorted(line.split(", ")[2:]) == ["src/main.blood", "src/out/more.blood"], said
+    assert sorted(line.split(", ")[2:]) == ["README.md", "docs/deep/use.md", "src/main.blood", "src/out/more.blood"], said
+    assert [one.read_text() for one in pages] == [raised, raised, page, page, page]
+    noted = [l for l in said.splitlines() if l.endswith(" still has 1.2.0")]
+    assert noted == [f"note: {where} still has 1.2.0" for where in ("README.md:2", "docs/deep/use.md:2", f"{top.resolve()}/README.md:1", f"{top.resolve()}/README.md:2")], said
     assert (folder / "src/out/more.blood").read_text() == constant.replace("1.2.0", "1.3.0")
     assert (folder / "helper/src/lib.blood").read_text() == (folder / "tools/count.blood").read_text() == constant
     assert 'note: tools/count.blood:1 still has "1.2.0"' in said and "helper" not in said, said
@@ -3657,6 +3668,21 @@ def raises_the_version(root):
     said = run(SEAL, "bump", "patch", folder)
     assert "Version 1.2.0 is now 1.2.1 in bloodseal.toml" in said and "package.blood still says 1.3.1" in said, said
     assert 'build = "2026.12"' in said and "note" in said
+
+
+def raises_bloodseal(root):
+    """After a bump of bloodseal itself, its own check finds the new version everywhere."""
+    here = Path(__file__).resolve().parent.parent
+    for name in ("src", "docs", "scripts"):
+        shutil.copytree(here / name, root / name)
+    for name in ("package.blood", "bloodseal.toml", "README.md", "CHANGELOG.md"):
+        shutil.copy(here / name, root / name)
+    run("/usr/bin/git", "init", "-q", root)
+    run("/usr/bin/git", "-C", root, "remote", "add", "origin", "https://github.com/HarjjotSinghh/bloodseal.git")
+    assert run("/bin/sh", root / "scripts/check-version.sh") == ""
+    said = run(SEAL, "bump", "minor", root)
+    assert run("/bin/sh", root / "scripts/check-version.sh") == "", said
+    assert "README.md" in said and "docs/github.md" in said and "still has" not in said, said
 
 
 def raises_all_or_nothing(root):
@@ -4382,7 +4408,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
