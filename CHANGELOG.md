@@ -20,7 +20,7 @@ New in 0.29.0 itself:
 - `bloodseal init` and `bloodseal github` tell you when git doesn't ignore `dist` yet. `init` names only the lines it wrote as the ones to check.
 - `--no-build` prints a note when your code changed after the build it uses.
 - A build names an app in `dist` that was left there under an earlier name.
-- On a busy Mac `bloodseal run` could take an app that quit at once with an error for one that ended well, and `run --watch` stopped without a word. macOS sometimes notes the error in its log a moment late, and bloodseal now waits for it.
+- On a busy Mac `bloodseal run` could take an app that quit at once with an error for one that ended well, and `run --watch` stopped without a word. macOS sometimes notes the error in its log a moment late, and bloodseal now waits for it. This doesn't cover every case: on GitHub's macOS 15 it still misses the error code of such an app now and then.
 - `bloodseal run` reports the error code of an app that quits at once and leaves a copy of itself running. It used to take that for a good end.
 - `bloodseal run` stops the app when only bloodseal is asked to end, as another program or `kill` does it. Before, only Ctrl-C and a closed terminal did. Ctrl-C no longer leaves a small folder behind in the temporary files. `nohup bloodseal run --watch` goes on after the terminal has closed.
 - `bloodseal help`, `bloodseal help build` and `bloodseal -v` work, and `bloodseal` alone lists the commands. `--release` gets the answer that every build is already optimized.

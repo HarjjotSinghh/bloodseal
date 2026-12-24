@@ -1,6 +1,6 @@
 # What is on main but not released
 
-The latest release is 0.14.0, and the other pages here describe it. The code on `main` is further along. It calls itself 0.29.0, but that version was never released, and its tests don't all pass on GitHub's Macs. There is no date for a next release.
+The latest release is 0.14.0, and the other pages here describe it. The code on `main` is further along. It calls itself 0.29.0, but that version was never released, and one of its tests, `crashed_app`, sometimes fails on GitHub's macOS 15: `bloodseal run` can [miss an app's error code](../SUPPORT.md#known-problems-in-0140). There is no date for a next release.
 
 To try it, clone the repository, run `make build` and use `out/bloodseal`. It adds:
 

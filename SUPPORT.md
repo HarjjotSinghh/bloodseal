@@ -19,7 +19,7 @@ For any other message, run `bloodseal doctor` in the app's folder on the Mac you
 | What happens | What to do |
 | --- | --- |
 | `bloodseal dmg` stops with "Resource busy" or "detach failed" on a busy Mac | Run it again |
-| `bloodseal run` exits with 0 although the app quit with an error code, when macOS logs the code late | Read what the app printed, and don't let a script depend on the exit code |
+| `bloodseal run` sometimes exits with 0 although the app quit at once with an error code. The code on `main` can still do this | Read what the app printed, and don't let a script depend on the exit code |
 | Only your account can read the settings, cask and workflow files that bloodseal writes | Run `chmod 644` on the file if another account needs it |
 | An app among your `resources` that has no `Info.plist` gets a broken signature, without a warning | Give that app an `Info.plist` |
 
