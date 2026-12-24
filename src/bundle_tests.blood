@@ -1,0 +1,65 @@
+namespace bloodseal
+
+test "a manifest's own fields are read, not its dependencies'" {
+    let m = parse_manifest("/// name: \"no\"\nPackage {\n  name: \"lamp\" // name: \"no\"\n  deps: [Dep { name: \"ui\", version: \"9\" }]\n  entry: \"lamp.main\"\n  version: \"1.0.0\"\n  toolchain: \"0.0.21\"\n}")
+    assert m.name == "lamp"
+    assert m.entry == "lamp.main"
+    assert m.version == "1.0.0"
+    assert m.toolchain == "0.0.21"
+}
+
+test "broken manifests don't trap" {
+    assert parse_manifest("").name == ""
+    assert parse_manifest("Package { name: \"x").name == ""
+    assert parse_manifest("}}}] name: \"x\"").name == ""
+    assert parse_manifest("Package { name: \"x\\").name == ""
+}
+
+test "the plist escapes text" {
+    let c = parse_config("name = \"Salt & <Pepper>\"\nid = \"a.b\"\nmenu_bar_only = true", "1.0")?
+    let text = info_plist(c, true)
+    assert text.contains("<string>Salt &amp; &lt;Pepper&gt;</string>")
+    assert text.contains("<key>LSUIElement</key>")
+    assert text.contains("<key>CFBundleIconFile</key>")
+    assert !info_plist(c, false).contains("CFBundleIconFile")
+}
+
+test "png headers" {
+    let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 4, 0, 0, 0, 2, 0]
+    assert png_size(png.view_of()) == Option.Some(PngSize { width: 1024, height: 512 })
+    assert png_size(b"GIF89a") is .None
+    assert icon_fault("a.png", png.view_of()) is .Some(_)
+    assert icon_fault("a.icns", b"nope") is .Some(_)
+}
+
+test "libraries from outside macOS" {
+    let said = "/x/lamp:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n\t/opt/homebrew/lib/libfoo.dylib (compatibility version 1.0.0)\n\t/System/Library/Frameworks/AppKit.framework/AppKit (x)\n\t@rpath/libbar.dylib (x)\n"
+    assert outside_libraries(said) == ["/opt/homebrew/lib/libfoo.dylib", "@rpath/libbar.dylib"]
+}
+
+test "the oldest macOS a program allows" {
+    assert program_minimum("x:\nLoad command 9\n      cmd LC_BUILD_VERSION\n    minos 15.0\n      sdk 26.0\n") == "15.0"
+    assert program_minimum("") == ""
+    assert program_minimum(" minos 11.0\n minos 26.0\n") == "26.0"
+}
+
+test "installed places" {
+    assert is_installed_place("/Applications")
+    assert is_installed_place("/Applications/Utilities")
+    assert is_installed_place("/applications")
+    assert is_installed_place("/Users/me/Applications")
+    assert is_installed_place("/System/Library")
+    assert !is_installed_place("/Users/me/code/Applications")
+    assert !is_installed_place("/tmp/x")
+}
+
+test "first settings" {
+    assert title("my_app") == "My App"
+    assert title("lamp") == "Lamp"
+    let text = first_config(Start { name: "La\"mp", id: "com.example.lamp", icon: "", version: "0.1.0" })
+    let c = parse_config(text, "")?
+    assert c.name == "La\"mp"
+    assert c.version == "0.1.0"
+}
+
+test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }

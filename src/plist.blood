@@ -1,0 +1,33 @@
+/// `Info.plist`: how macOS knows an app's name, version, icon and what it may ask for.
+namespace bloodseal
+
+pub fn escape_xml(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn push_text(mut out: str, key: str, value: str) {
+    out.push("    <key>${escape_xml(key)}</key>\n    <string>${escape_xml(value)}</string>\n")
+}
+
+/// The whole file for `c`. `icon` says whether the bundle has an `AppIcon.icns`.
+pub fn info_plist(c: Config, icon: bool) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
+    push_text(mut out, "CFBundleDevelopmentRegion", "en")
+    push_text(mut out, "CFBundleDisplayName", c.name)
+    push_text(mut out, "CFBundleExecutable", program_name(c))
+    if icon { push_text(mut out, "CFBundleIconFile", "AppIcon") }
+    push_text(mut out, "CFBundleIdentifier", c.id)
+    push_text(mut out, "CFBundleInfoDictionaryVersion", "6.0")
+    push_text(mut out, "CFBundleName", c.name)
+    push_text(mut out, "CFBundlePackageType", "APPL")
+    push_text(mut out, "CFBundleShortVersionString", c.version)
+    push_text(mut out, "CFBundleVersion", c.build)
+    push_text(mut out, "LSMinimumSystemVersion", c.min_macos)
+    if !c.category.is_empty() { push_text(mut out, "LSApplicationCategoryType", c.category) }
+    if !c.copyright.is_empty() { push_text(mut out, "NSHumanReadableCopyright", c.copyright) }
+    for p in c.permissions { push_text(mut out, p.key, p.reason) }
+    out.push("    <key>NSHighResolutionCapable</key>\n    <true/>\n")
+    if c.menu_bar_only { out.push("    <key>LSUIElement</key>\n    <true/>\n") }
+    out.push("</dict>\n</plist>\n")
+    out
+}

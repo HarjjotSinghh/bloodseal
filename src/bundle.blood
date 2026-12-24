@@ -1,0 +1,273 @@
+/// Building `Name.app`: everything is put together in a work folder and only swapped into place
+/// once it is signed and checked, so a failed build never damages the last good one.
+namespace bloodseal
+
+pub struct BuildOptions {
+    /// Where the finished app goes. The app's own `dist` folder when empty.
+    out: str = "",
+    /// A program that is already built, to package as it is.
+    binary: str = "",
+}
+
+pub struct Built {
+    app: str,
+    /// Libraries the program loads that other Macs won't have.
+    outside: Vec<str>,
+    /// The oldest macOS the program itself allows, when it says so.
+    program_min: str,
+}
+
+/// `text` for comparing: A to Z in lowercase, because Mac disks usually treat the two as the same,
+/// and `_` for each byte outside ASCII.
+priv fn in_lowercase(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = std.text.byte(text, i)
+        if b >= 65 && b <= 90 { out.push_byte(b + 32) }
+        else if b < 128 { out.push_byte(b) }
+        else { out.push("_") }
+    }
+    out
+}
+
+/// Whether `folder` is where installed or system apps live. bloodseal never writes there.
+pub fn is_installed_place(folder: str) -> bool {
+    let parts = [in_lowercase(part) for part in folder.split("/")]
+    if parts.len() < 2 { return false }
+    if parts[1] == "applications" || parts[1] == "system" || parts[1] == "library" { return true }
+    parts[1] == "users" && parts.len() > 3 && parts[3] == "applications"
+}
+
+priv fn refuse_installed_place(folder: str) fails { Problem } {
+    if is_installed_place(folder) {
+        fail Problem { message: "not building into $folder", fix: "build somewhere else, then copy the app there yourself" }
+    }
+}
+
+/// Where `folder` really is, links followed, even when its last parts don't exist yet.
+priv fn whole_path(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let at = std.path.normalize(folder)
+    if !at.starts_with("/") {
+        let here = std.sys.Fs.resolve(".") catch { e => fail io_problem("could not open this folder", e) }
+        at = std.path.normalize("$here/$at")
+    }
+    let rest = ""
+    for _ in 0..256 {
+        if at == "/" || is_there(at)? { break }
+        let name = std.path.file_name(at) catch { std.NotFound => break }
+        rest = "/$name$rest"
+        at = std.path.parent(at) catch { std.NotFound => break }
+    }
+    let real = std.sys.Fs.resolve(at) catch { e => fail io_problem("could not open the output folder", e) }
+    if real == "/" { rest } else { "$real$rest" }
+}
+
+/// The folder to put results in, made if it is missing. `asked` is what the person named, or
+/// empty for the app's own `dist`.
+pub fn out_folder(p: Project, asked: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let folder = if asked.is_empty() { "${p.folder}/dist" } else { asked.clone() }
+    // Before making anything, so that a refusal leaves nothing behind.
+    refuse_installed_place(whole_path(folder)?)?
+    // `link/..` as macOS reads it: the folder above the one the link leads to.
+    let follows = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not open the output folder", e) }
+    refuse_installed_place(follows)?
+    std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not make the output folder", e) }
+    let whole = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not open the output folder", e) }
+    refuse_installed_place(whole)?
+    whole
+}
+
+pub const WORK_PREFIX: str = ".bloodseal-"
+
+/// A new, empty folder in `out` to work in. It never takes over one that is already there.
+pub fn make_work_folder(out: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let pid = std.sys.Process.pid()
+    for n in 0..64 {
+        let work = "$out/$WORK_PREFIX$pid-$n"
+        let made = try {
+            std.sys.Fs.create_dir_mode(work, 448u32)?
+            true
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => false,
+            e => fail io_problem("could not make a work folder", e),
+        }
+        if made { return work }
+    }
+    fail Problem { message: "$out is full of folders from stopped builds", fix: "delete the $WORK_PREFIX folders in it" }
+}
+
+/// Work folders in `out` that hold the app a stopped build had moved aside.
+pub fn stranded_apps(out: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let found: Vec<str> = []
+    if !is_there(out)? { return found }
+    let entries = std.sys.Fs.list(out) catch { e => fail io_problem("could not look in $out", e) }
+    for e in entries {
+        if !e.name.starts_with(WORK_PREFIX) { continue }
+        let app = "$out/${e.name}/last.app"
+        if is_there(app)? { found.push(app) }
+    }
+    found
+}
+
+/// A text value from the Info.plist of the bundle at `app`, or `.None` when it can't be read.
+pub fn bundle_text(app: str, key: str) -> Option<str> needs { std.sys.Process } fails { Problem } {
+    let ran = ask("/usr/bin/plutil", ["-extract", key.clone(), "raw", "-o", "-", "$app/Contents/Info.plist"], "")?
+    if ran.ok { .Some(ran.out.trim()) } else { .None }
+}
+
+pub fn bundle_id(app: str) -> Option<str> needs { std.sys.Process } fails { Problem } { bundle_text(app, "CFBundleIdentifier")? }
+
+/// How the bundle at `app` is out of step with the settings, or `.None` when it isn't.
+pub fn stale_fault(app: str, c: Config) -> Option<str> needs { std.sys.Process } fails { Problem } {
+    let version = bundle_text(app, "CFBundleShortVersionString")? ?? ""
+    let build = bundle_text(app, "CFBundleVersion")? ?? ""
+    if version != c.version { return .Some("the built app is version $version, and the settings say ${c.version}") }
+    if build != c.build { return .Some("the built app is build $build, and the settings say ${c.build}") }
+    let least = bundle_text(app, "LSMinimumSystemVersion")? ?? ""
+    if least != c.min_macos { return .Some("the built app is for macOS $least, and the settings say ${c.min_macos}") }
+    .None
+}
+
+/// Stops unless `app` is missing or an earlier build of the same app.
+pub fn check_replaceable(app: str, id: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if !is_there(app)? { return false }
+    let found = bundle_id(app)? ?? ""
+    if found != id {
+        let whose = if found.is_empty() { "is not an app bloodseal can recognise" } else { "is a different app ($found)" }
+        fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or build into another folder with --out" }
+    }
+    true
+}
+
+/// The libraries in `otool -L` output that don't come with macOS.
+pub fn outside_libraries(otool: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in otool.split("\n") {
+        if !line.starts_with("\t") { continue }
+        let path = line.trim()
+        let end = std.text.find(path, " (") ?? path.len()
+        path = std.text.from_utf8_lossy(std.bytes.of_str(path).view_of()[0..end])
+        if path.starts_with("/usr/lib/") || path.starts_with("/System/Library/") { continue }
+        if !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+/// The oldest macOS that `vtool -show-build` output allows. With code for several processors, the
+/// strictest of them counts.
+pub fn program_minimum(vtool: str) -> str {
+    let least = ""
+    for line in vtool.split("\n") {
+        let words = line.trim()
+        if !words.starts_with("minos ") { continue }
+        let found = (std.text.strip_prefix(words, "minos ") ?? "").trim()
+        if least.is_empty() || is_newer(found, least) { least = found }
+    }
+    least
+}
+
+/// What to say when the program can't run on every macOS the settings promise, or "".
+pub fn minimum_fault(program_min: str, c: Config) -> str {
+    if program_min.is_empty() || !is_newer(program_min, c.min_macos) { "" }
+    else { "the program needs macOS $program_min, but the app says ${c.min_macos}" }
+}
+
+/// The compiler as a path that still works from another folder.
+priv fn compiler_path() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let program = compiler()
+    if !program.contains("/") { return program }
+    std.sys.Fs.resolve(program) catch { e => fail io_problem("could not find the compiler in BLOOD", e) }
+}
+
+priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let entry = if c.entry.is_empty() { p.manifest.entry.clone() } else { c.entry.clone() }
+    if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
+    let blood = compiler_path()?
+    say("Building ${entry} with Blood")
+    let args: Vec<str> = ["MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood, "build", entry, "--release", "-o", to.clone()]
+    if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" } }
+}
+
+priv fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    for r in c.resources {
+        let path = std.path.normalize(r)
+        let from = "${p.folder}/$path"
+        if !is_there(from)? { fail Problem { message: "resource \"$r\" does not exist", fix: "check the path in $CONFIG_FILE" } }
+        let name = std.path.file_name(path) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
+        let target = "$to/$name"
+        if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
+        let _ = must("copying $r", "/usr/bin/ditto", [from, target], "")?
+    }
+}
+
+/// Builds, signs and checks the app, then puts it in place of the last build.
+pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let out = out_folder(p, options.out)?
+    let app = "$out/${c.name}.app"
+    // Asked now, so that nobody waits for a build that can't be saved.
+    let _ = check_replaceable(app, c.id)?
+    let work = make_work_folder(out)?
+    let result = try assemble(p, c, options, work, app)
+    let old = "$work/last.app"
+    if result is .Err(_) && is_there(old)? { say("note: the last build is safe in $old") }
+    else { std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") } }
+    match move result {
+        .Ok(built) => built,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let bundle = "$work/${c.name}.app"
+    let resources = "$bundle/Contents/Resources"
+    let program = "$bundle/Contents/MacOS/${program_name(c)}"
+    std.sys.Fs.make_dir_all("$bundle/Contents/MacOS") catch { e => fail io_problem("could not make the app", e) }
+    std.sys.Fs.make_dir_all(resources) catch { e => fail io_problem("could not make the app", e) }
+
+    // The icon first: it is quick, and a bad one should not cost a whole build.
+    if !c.icon.is_empty() { make_icns("${p.folder}/${c.icon}", c.icon, "$resources/AppIcon.icns", work)? }
+    copy_resources(p, c, resources)?
+
+    if options.binary.is_empty() { compile(p, c, program)? }
+    else { let _ = std.sys.Fs.copy_file(options.binary, program) catch { e => fail io_problem("could not copy the program", e) } }
+    let kind = ask("/usr/bin/lipo", ["-archs", program.clone()], "")?
+    if !kind.ok { fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" } }
+
+    let plist = "$bundle/Contents/Info.plist"
+    std.sys.write_text(plist, info_plist(c, !c.icon.is_empty())) catch { e => fail io_problem("could not write Info.plist", e) }
+    let _ = must("checking Info.plist", "/usr/bin/plutil", ["-lint", plist], "")?
+    let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
+    let _ = must("setting file permissions", "/bin/chmod", ["755", program.clone()], "")?
+    sign(bundle, c.id)?
+
+    let libraries = must("reading the program's libraries", "/usr/bin/otool", ["-L", program.clone()], "")?
+    let built_for = ask("/usr/bin/vtool", ["-show-build", program.clone()], "")?
+    swap(bundle, app, work, c.id)?
+    Built { app: app.clone(), outside: outside_libraries(libraries), program_min: program_minimum(built_for.out) }
+}
+
+/// Signs with no identity ("ad hoc"), which Apple silicon needs before it will run anything.
+priv fn sign(bundle: str, id: str) needs { std.sys.Process } fails { Problem } {
+    // Finder tags and download marks make codesign refuse.
+    let _ = must("cleaning file tags", "/usr/bin/xattr", ["-cr", bundle.clone()], "")?
+    let _ = must("signing", "/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", id.clone(), "--timestamp=none", bundle.clone()], "")?
+    check_signature(bundle)?
+}
+
+pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {
+    let ran = ask("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", app.clone()], "")?
+    if !ran.ok { fail Problem { message: "the signature on $app is broken: ${ran.err.trim()}", fix: "run bloodseal build again, and don't change files inside the app afterwards" } }
+}
+
+/// Moves the new bundle to `app`, keeping the old one until the new one is there.
+priv fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let replaces = check_replaceable(app, id)?
+    let old = "$work/last.app"
+    if replaces { std.sys.Fs.rename(app, old) catch { e => fail io_problem("could not replace the last build", e) } }
+    std.sys.Fs.rename(bundle, app) catch { e => {
+        if replaces {
+            std.sys.Fs.rename(old, app) catch { back => fail io_problem("could not put the last build back", back) }
+        }
+        fail io_problem("could not put the app in place", e)
+    } }
+}

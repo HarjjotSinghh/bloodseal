@@ -1,0 +1,227 @@
+/// `bloodseal.toml`: what the Mac needs to know about an app that its code doesn't say.
+namespace bloodseal
+
+pub const CONFIG_FILE: str = "bloodseal.toml"
+/// What Blood builds for when nobody says otherwise.
+pub const DEFAULT_MIN_MACOS: str = "15.0"
+pub const PLACEHOLDER_ID: str = "com.example."
+
+pub struct Permission {
+    /// The Info.plist key.
+    key: str,
+    reason: str,
+}
+
+pub struct Config {
+    name: str,
+    id: str,
+    version: str,
+    /// `CFBundleVersion`: goes up with every build you hand out. The version when not set.
+    build: str,
+    icon: str = "",
+    min_macos: str = DEFAULT_MIN_MACOS,
+    entry: str = "",
+    category: str = "",
+    copyright: str = "",
+    menu_bar_only: bool = false,
+    resources: Vec<str> = [],
+    permissions: Vec<Permission> = [],
+}
+
+/// The short names `[permissions]` takes, and the Info.plist key each stands for.
+pub fn permission_keys() -> Vec<(str, str)> {
+    [
+        ("audio_capture", "NSAudioCaptureUsageDescription"),
+        ("apple_events", "NSAppleEventsUsageDescription"),
+        ("bluetooth", "NSBluetoothAlwaysUsageDescription"),
+        ("calendars", "NSCalendarsFullAccessUsageDescription"),
+        ("camera", "NSCameraUsageDescription"),
+        ("contacts", "NSContactsUsageDescription"),
+        ("desktop_folder", "NSDesktopFolderUsageDescription"),
+        ("documents_folder", "NSDocumentsFolderUsageDescription"),
+        ("downloads_folder", "NSDownloadsFolderUsageDescription"),
+        ("local_network", "NSLocalNetworkUsageDescription"),
+        ("location", "NSLocationUsageDescription"),
+        ("microphone", "NSMicrophoneUsageDescription"),
+        ("photos", "NSPhotoLibraryUsageDescription"),
+        ("reminders", "NSRemindersFullAccessUsageDescription"),
+        ("speech", "NSSpeechRecognitionUsageDescription"),
+    ]
+}
+
+priv fn permission_key(name: str) -> str fails { Problem } {
+    if name.starts_with("NS") && name.ends_with("UsageDescription") { return name.clone() }
+    let names: Vec<str> = []
+    for (short, key) in permission_keys() {
+        if short == name { return key.clone() }
+        names.push(short.clone())
+    }
+    fail Problem { message: "$CONFIG_FILE: no permission is called \"$name\"", fix: "use one of ${join(names, ", ")}, or the full Info.plist key" }
+}
+
+pub fn join(parts: Vec<str>, between: str) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(between) }
+        out.push(parts[i])
+    }
+    out
+}
+
+priv fn text_of(key: str, v: toml.Value) -> str fails { Problem } {
+    match v {
+        .Str { v: s } => s.clone(),
+        _ => fail Problem { message: "$CONFIG_FILE: $key must be text", fix: "put it in quotes" },
+    }
+}
+
+/// Reads `bloodseal.toml`'s text. `package_version` is the version in `package.blood`, used when
+/// the file doesn't give one.
+pub fn parse_config(text: str, package_version: str) -> Config fails { Problem } {
+    let doc = toml.parse(text) catch { e =>
+        fail Problem { message: "$CONFIG_FILE, line ${e.line}: ${e.msg}" }
+    }
+    let c = Config { name: "", id: "", version: package_version.clone(), build: "" }
+    let .Table { entries } = doc else { fail Problem { message: "$CONFIG_FILE is not a table" } }
+    for e in entries {
+        if e.key == "name" { c.name = text_of(e.key, e.value)? }
+        else if e.key == "id" { c.id = text_of(e.key, e.value)? }
+        else if e.key == "version" { c.version = text_of(e.key, e.value)? }
+        else if e.key == "build" { c.build = text_of(e.key, e.value)? }
+        else if e.key == "icon" { c.icon = text_of(e.key, e.value)? }
+        else if e.key == "min_macos" { c.min_macos = text_of(e.key, e.value)? }
+        else if e.key == "entry" { c.entry = text_of(e.key, e.value)? }
+        else if e.key == "category" { c.category = text_of(e.key, e.value)? }
+        else if e.key == "copyright" { c.copyright = text_of(e.key, e.value)? }
+        else if e.key == "menu_bar_only" {
+            let .Bool { v } = e.value else { fail Problem { message: "$CONFIG_FILE: menu_bar_only must be true or false" } }
+            c.menu_bar_only = v
+        }
+        else if e.key == "resources" {
+            let .Array { items } = e.value else { fail Problem { message: "$CONFIG_FILE: resources must be a list of paths" } }
+            for item in items { c.resources.push(text_of("each path in resources", item)?) }
+        }
+        else if e.key == "permissions" {
+            let .Table { entries: asked } = e.value else { fail Problem { message: "$CONFIG_FILE: permissions must be a table", fix: "write [permissions] on its own line, then one permission per line" } }
+            for p in asked {
+                let reason = text_of("permissions.${p.key}", p.value)?
+                if reason.trim().is_empty() {
+                    fail Problem { message: "$CONFIG_FILE: permissions.${p.key} is empty", fix: "say why the app needs it; macOS shows this text when it asks" }
+                }
+                c.permissions.push(Permission { key: permission_key(p.key)?, reason })
+            }
+        }
+        else {
+            fail Problem { message: "$CONFIG_FILE: \"${e.key}\" is not a setting", fix: "remove it or check the spelling; docs/config.md lists every setting" }
+        }
+    }
+    if c.build.is_empty() { c.build = c.version.clone() }
+    check_config(c)?
+    c
+}
+
+priv fn check_config(c: Config) fails { Problem } {
+    if name_fault(c.name) is .Some(why) { fail Problem { message: "$CONFIG_FILE: name $why", fix: "name = \"My App\"" } }
+    if id_fault(c.id) is .Some(why) { fail Problem { message: "$CONFIG_FILE: id $why", fix: "use your domain backwards and the app's name, such as id = \"com.yourname.myapp\"" } }
+    if c.version.is_empty() { fail Problem { message: "no version found", fix: "add version = \"0.1.0\" to $CONFIG_FILE or package.blood" } }
+    if !is_version(c.version) { fail Problem { message: "version \"${c.version}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 1.2.0" } }
+    if !is_version(c.build) { fail Problem { message: "$CONFIG_FILE: build \"${c.build}\" won't work on a Mac", fix: "use one to three numbers with dots, such as 42" } }
+    if !is_version(c.min_macos) { fail Problem { message: "$CONFIG_FILE: min_macos \"${c.min_macos}\" is not a macOS version", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
+    if !c.icon.is_empty() && !stays_inside(c.icon) { fail Problem { message: "$CONFIG_FILE: icon must be a path inside the app's folder" } }
+    for r in c.resources {
+        if !stays_inside(r) { fail Problem { message: "$CONFIG_FILE: resource \"$r\" must be a path inside the app's folder" } }
+    }
+}
+
+/// What is wrong with `name` as an app's name.
+pub fn name_fault(name: str) -> Option<str> {
+    if name.trim().is_empty() { return .Some("is missing") }
+    if name.trim() != name { return .Some("starts or ends with a space") }
+    if name.len() > 100 { return .Some("is too long") }
+    if name.starts_with(".") { return .Some("starts with a dot, which hides the app") }
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        if b == 47 || b == 58 { return .Some("has a / or a : in it") }
+        if b < 32 || b == 127 { return .Some("has a control character in it") }
+    }
+    .None
+}
+
+/// What is wrong with `id` as a bundle identifier.
+pub fn id_fault(id: str) -> Option<str> {
+    if id.is_empty() { return .Some("is missing") }
+    if id.len() > 155 { return .Some("is too long") }
+    let parts: u64 = 0
+    for part in id.split(".") {
+        if part.is_empty() { return .Some("has an empty part") }
+        parts = parts + 1
+    }
+    if parts < 2 { return .Some("needs at least two parts with a dot between them") }
+    for i in 0..id.len() {
+        let b = std.text.byte(id, i)
+        if !(is_letter_or_digit(b) || b == 45 || b == 46) { return .Some("may only have letters, digits, dots and hyphens") }
+    }
+    .None
+}
+
+pub fn is_letter_or_digit(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+/// One to three numbers with dots between them.
+pub fn is_version(v: str) -> bool {
+    let parts: u64 = 0
+    for part in v.split(".") {
+        if part.is_empty() || part.len() > 9 { return false }
+        for i in 0..part.len() {
+            let b = std.text.byte(part, i)
+            if b < 48 || b > 57 { return false }
+        }
+        parts = parts + 1
+    }
+    parts >= 1 && parts <= 3
+}
+
+priv fn version_part(v: str, at: u64) -> u64 {
+    let i: u64 = 0
+    for part in v.split(".") {
+        if i == at { return std.text.parse_u64(part) ?? 0 }
+        i = i + 1
+    }
+    0
+}
+
+/// Whether version `a` comes after `b`. A missing part counts as 0.
+pub fn is_newer(a: str, b: str) -> bool {
+    for i in 0..3 {
+        let x = version_part(a, i)
+        let y = version_part(b, i)
+        if x != y { return x > y }
+    }
+    false
+}
+
+/// Whether a path from the config stays in the app's folder.
+pub fn stays_inside(path: str) -> bool {
+    if path.trim().is_empty() || path.starts_with("/") || path.starts_with("~") || path.starts_with("-") { return false }
+    for part in path.split("/") { if part == ".." { return false } }
+    true
+}
+
+/// The program's file name inside the bundle, and the start of the `.dmg`'s name.
+pub fn program_name(c: Config) -> str {
+    let name = slug(c.name)
+    // A name with no Latin letters or digits: the id always has some.
+    if name.is_empty() { name = slug(c.id) }
+    if name.is_empty() { "app" } else { name }
+}
+
+/// `name` in lowercase letters, digits and hyphens. Empty when nothing in it can be kept.
+pub fn slug(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        if is_letter_or_digit(b) { out.push_byte((if b >= 65 && b <= 90 { b + 32 } else { b }) & 127) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = std.text.strip_suffix(out, "-") ?? "" }
+    out
+}

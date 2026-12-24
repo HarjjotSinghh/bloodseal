@@ -1,0 +1,7 @@
+# How bloodseal turns this program into a Mac app.
+# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md
+
+name = "Lamp"
+id = "io.github.harjjotsinghh.lamp"
+icon = "icon.png"
+min_macos = "15.0"

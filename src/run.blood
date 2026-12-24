@@ -1,0 +1,45 @@
+/// Running the Mac's own tools.
+namespace bloodseal
+
+pub struct Ran {
+    ok: bool,
+    out: str,
+    err: str,
+}
+
+/// Runs `program` and keeps what it says, whether or not it works.
+pub fn ask(program: str, args: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.cwd = folder.clone()
+    let ended = std.sys.Process.run_status(command) catch { e => fail io_problem("could not run $program", e) }
+    Ran { ok: ended.status is .Code { code: 0 }, out: ended.stdout.clone(), err: ended.stderr.clone() }
+}
+
+/// Runs `program`, which must work. Answers what it printed.
+pub fn must(doing: str, program: str, args: Vec<str>, folder: str) -> str needs { std.sys.Process } fails { Problem } {
+    let ran = ask(program, args, folder)?
+    if !ran.ok {
+        let said = if ran.err.trim().is_empty() { ran.out.trim() } else { ran.err.trim() }
+        fail Problem { message: "$doing failed: $said" }
+    }
+    ran.out.clone()
+}
+
+/// Runs `program` with its output on the screen.
+pub fn show(program: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.cwd = folder.clone()
+    command.stdout = .Inherit
+    command.stderr = .Inherit
+    let ended = std.sys.Process.run_status(command) catch { e => fail io_problem("could not run $program", e) }
+    ended.status is .Code { code: 0 }
+}
+
+/// Prints one line. When nobody can read it any more, as in `bloodseal doctor | head -1`, there is
+/// nobody left to tell, so the last resort is the error output.
+pub fn say(line: str) needs { std.sys.Stdio } {
+    let text = "$line\n"
+    try { std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())? } catch { e => std.sys.Stdio.eprintln("can't print: ${e.kind}") }
+}

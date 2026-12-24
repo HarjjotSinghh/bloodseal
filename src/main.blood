@@ -1,0 +1,98 @@
+/// `bloodseal`: Mac apps from Blood programs.
+namespace bloodseal
+
+pub const VERSION: str = "0.1.0"
+
+@derive(cli.Command)
+@cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
+pub enum Cli {
+    @cli.Command(help: "Write a first bloodseal.toml for the app in this folder")
+    Init {
+        @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "The app's name, as people will see it") name: str,
+        @cli.Command(last_wins: true, default: "", value_name: "ID", help: "The app's identifier, such as com.yourname.myapp") id: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "A square PNG, 1024 by 1024 pixels") icon: str,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Build Name.app, with its icon, details and signature")
+    Build {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the app (default: dist)") out: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Build the app and pack it in a .dmg to share")
+    Dmg {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the .dmg (default: dist)") out: str,
+        @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Look for anything that would stop the app from opening, and say how to fix it")
+    Doctor {
+        @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where the app was built (default: dist)") out: str,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+}
+
+priv fn tell_built(b: Built, c: Config) needs { std.sys.Stdio } {
+    say("Built ${b.app}")
+    if !b.outside.is_empty() { say("warning: it needs ${join(b.outside, ", ")}, which other Macs won't have") }
+    let too_new = minimum_fault(b.program_min, c)
+    if !too_new.is_empty() { say("warning: $too_new") }
+}
+
+priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    match command {
+        .Init { name, id, icon, folder } => {
+            let p = open_project(folder ?? ".")?
+            let path = write_first_config(p, name, id, icon)?
+            say("Wrote $path")
+            say("Next: check the name, id and icon in it, then run bloodseal build")
+            0
+        }
+        .Build { out, binary, folder } => {
+            let p = open_project(folder ?? ".")?
+            let c = load_config(p)?
+            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone() })?, c)
+            0
+        }
+        .Dmg { out, binary, no_build, folder } => {
+            if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
+            let p = open_project(folder ?? ".")?
+            let c = load_config(p)?
+            let to = out_folder(p, out)?
+            let app = "${out_folder(p, "")?}/${c.name}.app"
+            if !no_build { tell_built(build_app(p, c, BuildOptions { binary: binary.clone() })?, c) }
+            let dmg = make_dmg(c, app, to)?
+            say("Packed ${dmg.path}")
+            say("Checksum in ${dmg.sums}")
+            say("")
+            say("Apple has not checked this app, so a Mac that downloads it blocks the first open.")
+            say("Tell people: open it once, then System Settings, Privacy & Security, Open Anyway.")
+            0
+        }
+        .Doctor { out, folder } => {
+            let p = open_project(folder ?? ".")?
+            let problems: u64 = 0
+            for f in examine(p, out)? {
+                say(f.line())
+                if f.level == .Bad { problems = problems + 1 }
+            }
+            say("")
+            if problems == 0 { say("No problems found."); return 0 }
+            say(if problems == 1 { "1 problem found." } else { "$problems problems found." })
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        cli.run_as<Cli>("bloodseal", VERSION) { command =>
+            try { run(command)? } catch { e => {
+                std.sys.Stdio.eprintln("bloodseal: ${e.text()}")
+                1
+            } }
+        }
+    }
+}

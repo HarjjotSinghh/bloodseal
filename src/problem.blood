@@ -1,0 +1,17 @@
+namespace bloodseal
+
+/// Something that stopped a command, and what to do about it.
+@derive(Eq, Show)
+pub struct Problem {
+    message: str,
+    fix: str = "",
+}
+
+/// A `Problem` for a file that could not be read or written.
+pub fn io_problem(doing: str, e: std.sys.IoError) -> Problem {
+    Problem { message: "$doing: ${e.path}: ${e.kind}" }
+}
+
+pub fn Problem.text(p: Problem) -> str {
+    if p.fix.is_empty() { p.message.clone() } else { "${p.message}\n  fix: ${p.fix}" }
+}

@@ -1,0 +1,36 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag, the package and the changelog agree
+        run: |
+          version="${TAG#v}"
+          grep -qF "version: \"$version\"" package.blood
+          grep -qF "VERSION: str = \"$version\"" src/main.blood
+          awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          grep -q '[a-z]' notes.md
+      - name: Install Blood
+        run: scripts/install-blood.sh .tools
+      - name: Test, then pack
+        run: make test example package
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloodseal ${TAG#v}" --notes-file notes.md \
+            out/bloodseal-macos-arm64.tar.gz out/bloodseal-macos-arm64.tar.gz.sha256

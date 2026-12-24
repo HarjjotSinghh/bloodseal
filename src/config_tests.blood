@@ -1,0 +1,90 @@
+namespace bloodseal
+
+priv const SMALL: str = "name = \"Lamp\"\nid = \"com.you.lamp\"\n"
+
+/// What stops `text` from being read, or "" when nothing does.
+priv fn refusal(text: str) -> str {
+    let read: Result<Config, Problem> = try parse_config(text, "1.2.3")
+    match read { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+test "a small config takes the package's version" {
+    let c = parse_config(SMALL, "1.2.3")?
+    assert c.name == "Lamp"
+    assert c.version == "1.2.3"
+    assert c.build == "1.2.3"
+    assert c.min_macos == DEFAULT_MIN_MACOS
+    assert !c.menu_bar_only
+}
+
+test "every setting is read" {
+    let c = parse_config("name = \"A\"\nid = \"b.c\"\nversion = \"2.0\"\nbuild = \"7\"\nicon = \"i.png\"\nmin_macos = \"13.0\"\nentry = \"x.main\"\ncategory = \"public.app-category.utilities\"\ncopyright = \"Me\"\nmenu_bar_only = true\nresources = [\"a\", \"b/c\"]\n[permissions]\ncamera = \"To see\"\nNSFooUsageDescription = \"Foo\"\n", "1.0")?
+    assert c.version == "2.0"
+    assert c.build == "7"
+    assert c.icon == "i.png"
+    assert c.min_macos == "13.0"
+    assert c.entry == "x.main"
+    assert c.menu_bar_only
+    assert c.resources.len() == 2
+    assert c.permissions[0].key == "NSCameraUsageDescription"
+    assert c.permissions[1].key == "NSFooUsageDescription"
+}
+
+test "mistakes are named" {
+    assert refusal(SMALL) == ""
+    assert refusal("id = \"a.b\"") == "bloodseal.toml: name is missing"
+    assert refusal("name = \"A\"") == "bloodseal.toml: id is missing"
+    assert refusal("name = 3").contains("name must be text")
+    assert refusal("name = \"A\"\nid = \"a.b\"\ncolour = 1").contains("\"colour\" is not a setting")
+    assert refusal("name = \n").contains("line 1")
+    assert refusal("$SMALL\n[permissions]\ncamrea = \"x\"").contains("no permission is called \"camrea\"")
+    assert refusal("$SMALL\n[permissions]\ncamera = \" \"").contains("is empty")
+    assert refusal("${SMALL}version = \"1.0-beta\"").contains("won't work on a Mac")
+    assert refusal("${SMALL}icon = \"../x.png\"").contains("inside the app's folder")
+    assert refusal("${SMALL}resources = [\"/etc/passwd\"]").contains("inside the app's folder")
+}
+
+test "names and ids" {
+    assert name_fault("Lamp") is .None
+    assert name_fault("Über Lampe") is .None
+    assert name_fault("a/b") is .Some(_)
+    assert name_fault("a:b") is .Some(_)
+    assert name_fault(".a") is .Some(_)
+    assert name_fault(" a") is .Some(_)
+    assert name_fault("a\nb") is .Some(_)
+    assert id_fault("com.you.my-app2") is .None
+    assert id_fault("app") is .Some(_)
+    assert id_fault("com..app") is .Some(_)
+    assert id_fault("com.you.my_app") is .Some(_)
+    assert id_fault("com.you.my app") is .Some(_)
+}
+
+test "versions" {
+    assert is_version("1")
+    assert is_version("1.20.3")
+    assert !is_version("")
+    assert !is_version("1.")
+    assert !is_version("1.2.3.4")
+    assert !is_version("v1")
+    assert is_newer("15.0", "14.6")
+    assert is_newer("1.10", "1.9")
+    assert !is_newer("15", "15.0")
+    assert !is_newer("14.0", "15.0")
+}
+
+test "slugs" {
+    assert slug("My Great App!") == "my-great-app"
+    assert slug("Lamp") == "lamp"
+    assert slug("ランプ") == ""
+    assert program_name(parse_config("name = \"ランプ\"\nid = \"com.you.lamp\"", "1.0")?) == "com-you-lamp"
+}
+
+test "paths stay inside" {
+    assert stays_inside("icon.png")
+    assert stays_inside("a/b.png")
+    assert !stays_inside("a/../../b")
+    assert !stays_inside("/a")
+    assert !stays_inside("~/a")
+    assert !stays_inside("-rf")
+    assert !stays_inside("")
+}

@@ -1,0 +1,7 @@
+.tools/
+.build/
+.blood/
+out/
+dist/
+.DS_Store
+handover/

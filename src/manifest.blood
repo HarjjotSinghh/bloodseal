@@ -1,0 +1,55 @@
+/// The few fields bloodseal reads from `package.blood` and `workspace.blood`.
+namespace bloodseal
+
+pub struct Manifest {
+    name: str = "",
+    version: str = "",
+    entry: str = "",
+    toolchain: str = "",
+}
+
+/// Reads the text fields at the top level of a manifest. Comments, and anything inside `deps`
+/// and other nested values, are passed over.
+pub fn parse_manifest(text: str) -> Manifest {
+    let m = Manifest {}
+    let n = text.len()
+    let depth: u64 = 0
+    let key = ""
+    let word = ""
+    let i: u64 = 0
+    for _ in 0..n {
+        if i >= n { break }
+        let b = std.text.byte(text, i)
+        if b == 47 && i + 1 < n && std.text.byte(text, i + 1) == 47 {
+            i = std.text.find_from(text, "\n", i) ?? n
+            continue
+        }
+        if b == 34 {
+            let start = i + 1
+            let end = start
+            for _ in start..n {
+                if end >= n || std.text.byte(text, end) == 34 { break }
+                end = if std.text.byte(text, end) == 92 { end + 2 } else { end + 1 }
+            }
+            if depth == 1 && end < n {
+                let value = std.text.from_utf8_lossy(std.bytes.of_str(text).view_of()[start..end])
+                if key == "name" { m.name = value }
+                else if key == "version" { m.version = value }
+                else if key == "entry" { m.entry = value }
+                else if key == "toolchain" { m.toolchain = value }
+            }
+            key = ""
+            i = end + 1
+            continue
+        }
+        if b == 123 || b == 91 || b == 40 { depth = depth + 1; key = "" }
+        if (b == 125 || b == 93 || b == 41) && depth > 0 { depth = depth - 1; key = "" }
+        if is_letter_or_digit(b) || b == 95 { word.push_byte(b & 127) }
+        else {
+            if b == 58 { key = word.clone() }
+            word = ""
+        }
+        i = i + 1
+    }
+    m
+}

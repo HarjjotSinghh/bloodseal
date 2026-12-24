@@ -1,0 +1,53 @@
+/// The app being packaged: its folder, its manifest, its settings and its compiler.
+namespace bloodseal
+
+pub struct Project {
+    /// The app's folder, in full.
+    folder: str,
+    manifest: Manifest,
+}
+
+pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem } {
+    let whole = std.sys.Fs.resolve(folder) catch { e => fail io_problem("could not open the app's folder", e) }
+    let path = "$whole/package.blood"
+    if !is_there(path)? { fail Problem { message: "no package.blood in $whole", fix: "run bloodseal in the folder of a Blood app, or name that folder" } }
+    let text = read_text(path)?
+    Project { folder: whole, manifest: parse_manifest(text) }
+}
+
+/// Whether anything is at `path`.
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.exists(path) catch { e => fail io_problem("could not look for a file", e) }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: p } => fail Problem { message: "could not read $p: $kind" },
+        std.Malformed { .. } => fail Problem { message: "$path is not UTF-8 text" },
+    }
+}
+
+pub fn load_config(p: Project) -> Config needs { std.sys.Fs } fails { Problem } {
+    let path = "${p.folder}/$CONFIG_FILE"
+    if !is_there(path)? { fail Problem { message: "no $CONFIG_FILE in ${p.folder}", fix: "run bloodseal init" } }
+    parse_config(read_text(path)?, p.manifest.version)?
+}
+
+/// The compiler: `$$BLOOD` when set, else `blood` on the `PATH`.
+pub fn compiler() -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("BLOOD") ?? ""
+    if set.is_empty() { "blood" } else { set }
+}
+
+/// The compiler version this app asks for, from its manifest or the workspace it is in.
+pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    if !p.manifest.toolchain.is_empty() { return p.manifest.toolchain.clone() }
+    let at = p.folder.clone()
+    for _ in 0..32 {
+        let path = if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" }
+        if is_there(path)? { return parse_manifest(read_text(path)?).toolchain.clone() }
+        if at == "/" || at.is_empty() { return "" }
+        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
+    }
+    ""
+}

@@ -1,0 +1,9 @@
+/// `bloodseal`: turns a program written in Blood into a Mac app people can open.
+Package {
+    name: "bloodseal"
+    src: "src"
+    entry: "bloodseal.main"
+    version: "0.1.0"
+    toolchain: "0.0.21"
+    deps: [Dep { name: "toml", source: .Blood, caps: [] }]
+}
