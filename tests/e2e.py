@@ -3031,9 +3031,10 @@ while [ "$1" != "-o" ]; do shift; done
 
 def crashed_app(root):
     """`run` says how the app ended, and why it crashed."""
-    # A new name each time: macOS writes only so many reports a day about one program.
-    name = f"Tiny Crash With Many Words {os.getpid()}"
-    folder = project(root, "menu_bar_only = true\n", name=name, app_id="com.test.crash")
+    # A new name each time: macOS writes only so many reports a day about one program. Its log cuts names
+    # after 16 characters, so the number comes early, or a second run of the tests would look like this one.
+    name = f"Tiny Crash {os.getpid()} With Many Words"
+    folder = project(root, "menu_bar_only = true\n", name=name, app_id=f"com.test.crash{os.getpid()}")
     (root / "crash.c").write_text("""#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -3054,7 +3055,7 @@ int main(int n, char **said) {
     run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "crash.c", "-o", root / "crash")
     run(SEAL, "build", "--binary", root / "crash", folder)
     reports = Path.home() / "Library/Logs/DiagnosticReports"
-    there = set(reports.glob("tiny-crash-*.ips"))
+    there = set(reports.glob(f"tiny-crash-{os.getpid()}-*.ips"))
     try:
         for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
@@ -3065,9 +3066,10 @@ int main(int n, char **said) {
             assert "it opened" in said and why in said and "crash" not in said, said
         # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
         for how in ["", "helper"]:
-            assert "bloodseal:" not in run(SEAL, "run", "--no-build", folder, "--", how)
+            said = run(SEAL, "run", "--no-build", folder, "--", how)
+            assert "bloodseal:" not in said, (how, said)
     finally:
-        for report in set(reports.glob("tiny-crash-*.ips")) - there:
+        for report in set(reports.glob(f"tiny-crash-{os.getpid()}-*.ips")) - there:
             report.unlink()
 
 
