@@ -38,6 +38,11 @@ pub fn release_workflow(r: Release) -> str {
     out.push("    runs-on: $runner\n    steps:\n")
     out.push("      - uses: actions/checkout@v7\n")
     if r.history { out.push("        with:\n          # The build number counts the commits.\n          fetch-depth: 0\n") }
+    if !r.tap.is_empty() {
+        // The same release can't be made twice, so a missing key has to stop the job before there is one.
+        out.push("      - run: |\n          [ \"$$KEY_IS_SET\" = true ] || { echo \"::error::nothing is released yet: the secret HOMEBREW_TAP_KEY is missing. Add it, then run this job again\"; exit 1; }\n")
+        out.push("        env:\n          KEY_IS_SET: $${{ secrets.HOMEBREW_TAP_KEY != '' }}\n")
+    }
     out.push("      - id: seal\n        uses: HarjjotSinghh/bloodseal@v$VERSION\n")
     if !settings.is_empty() { out.push("        with:\n$settings") }
     out.push("      - run: |\n          [ \"$$TAG\" = \"v$$VERSION\" ] || { echo \"::error::the tag is $$TAG, but the ${if r.tool.is_empty() { "app" } else { "tool" }} is version $$VERSION\"; exit 1; }\n")
@@ -71,10 +76,16 @@ pub fn release_workflow(r: Release) -> str {
 /// The repository of a tap that people call `you/tap` or `you/homebrew-tap`, the way Homebrew has it.
 pub fn tap_repository(said: str) -> str fails { Problem } {
     let parts: Vec<str> = [part.clone() for part in said.split("/")]
-    let name = if parts.len() == 2 { std.text.strip_prefix(parts[1], "homebrew-") ?? parts[1].clone() } else { "" }
+    let name = if parts.len() == 2 { tap_name(parts[1]) } else { "" }
     let fine = !name.is_empty() && !parts[0].is_empty() && !parts[0].starts_with("-") && only_has(parts[0], "-") && only_has(name, "-_.")
     if !fine { fail Problem { message: "a tap can't be called $said", fix: "name its GitHub repository, such as --tap you/homebrew-tap" } }
     "${parts[0]}/homebrew-$name"
+}
+
+/// What comes after `homebrew-` in a repository's name. GitHub doesn't tell capitals apart.
+priv fn tap_name(repository: str) -> str {
+    let name = std.text.strip_suffix(repository, ".git") ?? repository
+    if in_lowercase(name).starts_with("homebrew-") { name[9..].clone() } else { name.clone() }
 }
 
 /// Whether `text` has nothing but plain letters, digits and `marks` in it.
