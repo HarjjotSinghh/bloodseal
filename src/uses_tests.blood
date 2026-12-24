@@ -13,3 +13,17 @@ test "every sign is for a permission that the settings take" {
     let known: Vec<str> = [short.clone() for (short, _) in permission_keys()]
     for (permission, _) in signs() { assert known.contains(permission) }
 }
+
+test "a name counts when it is whole" {
+    assert has_name(b"\0NSAppleScript\0", "NSAppleScript")
+    assert has_name(b"NSAppleScript\0", "NSAppleScript")
+    assert has_name(b"\x01\x02NSAppleScript\0", "NSAppleScript")
+    assert has_name(b"\0_OBJC_CLASS_$_NSAppleScript\0", "NSAppleScript")
+    assert has_name(b"\0_AudioQueueNewInput\0", "AudioQueueNewInput")
+    assert has_name(b"MyNSAppleScript\0x\0NSAppleScript\0", "NSAppleScript")
+    for other in ["MyNSAppleScript\0", "_OBJC_CLASS_$$_MyNSAppleScript\0", "NSAppleScripts\0", "NSAppleScript", ""] {
+        assert !has_name(std.bytes.of_str(other).view_of(), "NSAppleScript")
+    }
+    assert has_name(b"a\0vide\0", "vide")
+    assert !has_name(b"provide\0\x01vide\0 vide\0", "vide")
+}

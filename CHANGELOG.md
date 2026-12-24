@@ -2,7 +2,7 @@
 
 ## 0.13.0
 
-- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`.
+- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`. This needs an administrator account, because only those may read the macOS log. On another one, `bloodseal run` says that it can't tell.
 - macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then waited 30 seconds for one. Now it says within a few seconds that the app crashed, with the signal, and that there is no report.
 
 ## 0.12.0
