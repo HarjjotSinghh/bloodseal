@@ -1,0 +1,8 @@
+/// What bloodseal notices on the way and tells people, without stopping for it.
+namespace bloodseal
+
+/// Prints `fault` as something to know, not as an error.
+pub fn say_note(fault: Problem) needs { std.sys.Stdio } {
+    say("note: ${fault.message}")
+    say("  fix: ${fault.fix}")
+}

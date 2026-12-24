@@ -117,8 +117,7 @@ priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.
     }
     for advice in all {
         if advice is .Some(fault) {
-            say("note: ${fault.message}")
-            say("  fix: ${fault.fix}")
+            say_note(fault)
         }
     }
 }
@@ -163,6 +162,7 @@ priv fn share(m: Making, out: str, kind: Kind) -> u8 needs { std.sys.Env, std.sy
     refuse_tool(load_config(p)?, if kind == .Dmg { "dmg" } else { "zip" })?
     if !out.is_empty() { let _ = out_folder(p, out)? }
     let made = make_app(m)?
+    if placeholder_fault(made.config) is .Some(fault) { say_note(fault) }
     let packed = pack_app(made.project, made.config, made.app, out_folder(made.project, out)?, made.signer, kind)?
     say("Packed ${packed.path}")
     say("Checksum in ${packed.sums}")
@@ -178,6 +178,7 @@ priv fn share_tool(p: Project, out: str, binary: str, sign: Option<str>) -> u8 n
     if !c.tool { fail Problem { message: "bloodseal tar is for command-line tools, and ${c.name} is an app", fix: "run bloodseal dmg or bloodseal zip; if it has no windows, add kind = \"tool\" to $CONFIG_FILE" } }
     let into = out_folder(p, out)?
     let signer = find_signer(sign, c)?
+    if placeholder_fault(c) is .Some(fault) { say_note(fault) }
     let made = pack_tool(p, c, build_any(p, c, BuildOptions { binary: binary.clone(), signer })?, into)?
     say("Packed ${made.packed.path}")
     say("Checksum in ${made.packed.sums}")
@@ -290,6 +291,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             refuse_tool(c, "cask")?
+            if placeholder_fault(c) is .Some(fault) { say_note(fault) }
             say("Wrote ${write_cask(p, c, out_folder(p, out)?)?}")
             say("Next: publish the .dmg, then put this file in the Casks folder of your homebrew-tap repository.")
             0
