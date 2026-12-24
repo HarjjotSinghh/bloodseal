@@ -32,6 +32,7 @@ bloodseal run       # builds it and opens it, with its output in your terminal
 bloodseal install   # builds it and puts it in your Applications folder
 bloodseal dmg       # builds, then packs dist/lamp-1.0.0-arm64.dmg
 bloodseal doctor    # looks for problems and changes nothing
+bloodseal inspect dist/lamp-1.0.0-arm64.dmg   # tells what people will meet when they open it
 ```
 
 The `.dmg` opens as a small window with your app on the left and the Applications folder on the right, so people can see where to drag it. While it's open, its disk shows your app's icon. If you'd rather send a `.zip`, use `bloodseal zip`. Finder and `unzip` open it as it was; if your app has files with accented names, some other unpacking tools misspell them, which breaks the signature.
@@ -59,6 +60,8 @@ ok       icon icon.png
 note     not built yet
          fix: run bloodseal build
 ```
+
+`inspect` does the same for a finished file, before you send it to anyone. It takes a `.dmg`, `.zip`, `.tar.gz` or `.app`, or a program for the terminal, from any project. It says which macOS and processors the app is for, whose signature it has, what macOS does when someone opens it after a download, and whether it needs a library that only your Mac has. It doesn't run the app or change the file, and it asks nothing over the network. It exits with 1 if it finds a problem.
 
 `bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`. If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1. The error code comes from the macOS log, which only administrators may read. On another account, bloodseal says that it can't tell.
 
