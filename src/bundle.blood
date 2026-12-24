@@ -213,7 +213,7 @@ pub fn is_all_programs(otool: str) -> bool {
 }
 
 pub fn is_program(path: str) -> bool needs { std.sys.Process } fails { Problem } {
-    is_all_programs(ask("/usr/bin/otool", ["-h", "-v", "-arch", "all", path.clone()], "")?.out)
+    is_all_programs(ask("/usr/bin/otool", ["-m", "-h", "-v", "-arch", "all", path.clone()], "")?.out)
 }
 
 /// The oldest macOS that `vtool -show-build` output allows. With code for several processors, the
@@ -334,10 +334,12 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
         fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
     }
 
+    let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
+
     if c.bundle_libraries {
         let from = if options.binary.is_empty() { p.folder.clone() } else { std.sys.Fs.resolve(options.binary) catch { e => fail io_problem("could not open the program", e) } }
         let home = if options.binary.is_empty() { from } else { folder_of(from) }
-        let done = bundle_libraries(bundle, program, home, p.folder, extras_of(p, c, bundle, home)?)?
+        let done = bundle_libraries(bundle, program, home, p.folder, extras_of(p, c, bundle, home)?, work)?
         if !done.names.is_empty() { say("Copied ${join(done.names, ", ")} into the app") }
         for l in done.left {
             say("note: ${l.message}")
@@ -348,6 +350,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     let plist = "$bundle/Contents/Info.plist"
     std.sys.write_text(plist, info_plist(c, !c.icon.is_empty(), from)) catch { e => fail io_problem("could not write Info.plist", e) }
     let _ = must("checking Info.plist", "/usr/bin/plutil", ["-lint", plist], "")?
+    // Again, for the libraries and Info.plist.
     let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
     let _ = must("setting file permissions", "/bin/chmod", ["755", program.clone()], "")?
     sign(bundle, c, options.signer, work)?

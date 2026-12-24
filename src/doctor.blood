@@ -120,14 +120,14 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
         .Err(e) => bad(mut all, e.message, e.fix),
     }
     let program = "$app/Contents/MacOS/${program_name(c)}"
-    let libraries = ask("/usr/bin/otool", ["-L", program.clone()], "")?
+    let libraries = ask("/usr/bin/otool", ["-m", "-L", program.clone()], "")?
     if !libraries.ok || !is_program(program)? { bad(mut all, "the built app has no program in it", "run bloodseal build"); return }
     let asks = demands(app, program)?
     if outside_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
     else if is_there("$app/$LIBRARIES")? { good(mut all, "every library it needs is in the app or comes with macOS") }
     else { good(mut all, "it needs only libraries that come with macOS") }
     if minimum_fault(asks, c) is .Some(fault) { bad(mut all, fault.message, fault.fix) }
-    let resources = resource_faults(app, c)?
+    let resources = resource_faults(app, c, asks)?
     if resources.libraries is .Some(fault) { note(mut all, fault.message, fault.fix) }
     if resources.minimum is .Some(fault) { note(mut all, fault.message, fault.fix) }
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
