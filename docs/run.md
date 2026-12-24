@@ -8,7 +8,7 @@
 
 ## When the app stops by itself
 
-If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1. When you stop the app with Ctrl-C it exits with 130, as other commands do, and with 143 after `kill`.
+If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1. When you stop the app with Ctrl-C it exits with 130, as other commands do, with 143 after `kill`, and with 129 when the terminal closes. With `--watch` it exits with 0 when you end it.
 
 The error code comes from the macOS log, which only administrators may read. On another account, bloodseal says that it can't tell.
 
