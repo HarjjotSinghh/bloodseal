@@ -79,7 +79,7 @@ test "where a program looks for libraries" {
 
 test "terminal commands" {
     for good in ["lamp", "g++", "x86_64-lamp", "7z", "a.b"] { assert is_command(good) }
-    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp", "if", "test"] { assert !is_command(bad) }
+    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp", "if", "test", "log", "history", "help"] { assert !is_command(bad) }
     assert shell_word("/Ann's Apps") == "'/Ann'\\''s Apps'"
 }
 

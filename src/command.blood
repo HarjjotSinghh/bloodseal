@@ -5,8 +5,8 @@ namespace bloodseal
 /// Where the script is in the app.
 pub const COMMANDS: str = "Contents/Resources/bin"
 
-/// Words that shells keep for themselves, so typing one never starts a program.
-const SHELL_WORDS: str = " alias bg break builtin case cd command continue coproc declare disown do done echo elif else end esac eval exec exit export false fc fg fi for foreach function getopts hash if in jobs kill let local logout noglob popd print printf pushd pwd read readonly rehash repeat return select set setopt shift source suspend test then time times trap true type typeset ulimit umask unalias unset until wait whence where which while "
+/// Words that zsh and bash keep for themselves, so typing one never starts a program.
+const SHELL_WORDS: str = " alias autoload bg bind bindkey break builtin bye caller case cd chdir command compadd comparguments compcall compctl compdescribe compfiles compgen compgroups complete compquote compset comptags comptry compvalues continue coproc declare dirs disable disown do done echo echotc echoti elif else emulate enable end esac eval exec exit export false fc fg fi float for foreach function functions getln getopts hash help history if in integer jobs kill let limit local log logout nocorrect noglob popd print printf private pushd pushln pwd r read readonly rehash repeat return sched select set setopt shift shopt source suspend test then time times trap true ttyctl type typeset ulimit umask unalias unfunction unhash unlimit unset unsetopt until vared wait whence where which while zcompile zformat zle zmodload zparseopts zregexparse zstyle "
 
 /// Whether `s` is easy to type and safe as a file name.
 pub fn is_command(s: str) -> bool {
@@ -41,6 +41,7 @@ pub fn command_script(c: Config) -> str {
 /// Puts the script in the app being built, once its resources are there.
 pub fn add_command(bundle: str, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let folder = "$bundle/$COMMANDS"
+    if is_there(folder)? && !is_folder(folder)? { fail Problem { message: "the resource \"bin\" is a file, and the app's command goes into a folder of that name", fix: "rename the file" } }
     let script = "$folder/${c.command}"
     if is_there(script)? { fail Problem { message: "the resource \"bin\" already has a file called ${c.command}, the name of the app's command", fix: "rename the file, or the command" } }
     std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not make a place for the command", e) }
@@ -61,10 +62,26 @@ priv fn is_writable(folder: str) -> bool needs { std.sys.Process } fails { Probl
     ask("/bin/test", ["-d", folder.clone(), "-a", "-w", folder.clone()], "")?.ok
 }
 
-/// Where the link `path` leads, or "" when it isn't one.
+priv fn is_folder(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-d", path.clone()], "")?.ok }
+
+/// Whether a shell can start what is at `path`. It passes over a file it can't run and a link to nowhere.
+priv fn can_run(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    ask("/bin/test", ["-f", path.clone(), "-a", "-x", path.clone()], "")?.ok
+}
+
+/// Whether there is something at `path`. A folder that can't be opened has nothing in it, as for a shell.
+priv fn is_seen(path: str) -> bool needs { std.sys.Process } fails { Problem } { ask("/bin/test", ["-e", path.clone()], "")?.ok }
+
+/// Where the link `path` leads in the end, or "" when it isn't one.
 priv fn end_of_link(path: str) -> str needs { std.sys.Process } fails { Problem } {
-    let end = ask("/usr/bin/readlink", [path.clone()], "")?.out.trim()
-    if end.is_empty() || end.starts_with("/") { end } else { std.path.normalize("${folder_of(path)}/$end") }
+    let at = path.clone()
+    // As many links in a row as macOS follows.
+    for _ in 0..32 {
+        let next = ask("/usr/bin/readlink", [at.clone()], "")?.out.trim()
+        if next.is_empty() { break }
+        at = if next.starts_with("/") { next } else { std.path.normalize("${folder_of(at)}/$next") }
+    }
+    if at == path { "" } else { at }
 }
 
 /// The app whose command is at `script`, when it is this one, another copy of it or an earlier
@@ -82,19 +99,26 @@ pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs,
     let script = "$app/$COMMANDS/${c.command}"
     let places = command_folders()
     let best = ""
+    let on_path = false
     // The terminal takes the first command of that name on the PATH, so that one decides.
     for entry in (std.sys.Env.var("PATH") ?? "").split(":") {
         if !entry.starts_with("/") { continue }
         let folder = std.path.normalize(entry)
+        if folder == "/usr/local/bin" { on_path = true }
         let link = "$folder/${c.command}"
+        // The terminal passes over a folder of that name.
+        if is_folder(link)? { continue }
         let end = end_of_link(link)?
-        if end.is_empty() && !is_there(link)? {
+        if end.is_empty() && !is_seen(link)? {
             if best.is_empty() && places.contains(folder) && is_writable(folder)? { best = folder }
             continue
         }
         if end == script { return "Type ${c.command} in the terminal to start it (linked in $folder)" }
         let other = our_app(c, end)?
-        if other.is_empty() { return "note: $link is another command, so typing ${c.command} won't start the app" }
+        if other.is_empty() {
+            if can_run(link)? { return "note: $link is another command, so typing ${c.command} won't start the app" }
+            continue
+        }
         if !places.contains(folder) { return "note: typing ${c.command} starts $other, where $link leads" }
         // An old link further down does no harm once there is a new one before it.
         if best.is_empty() {
@@ -108,8 +132,8 @@ pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs,
         let end = end_of_link(link)?
         if end == script { return "To start it by typing ${c.command}, add /usr/local/bin to your PATH" }
         let old = !our_app(c, end)?.is_empty()
-        if !old && (!end.is_empty() || is_there(link)?) { return "note: $link is another command, so typing ${c.command} won't start the app" }
-        return "To start it by typing ${c.command}, run: sudo mkdir -p /usr/local/bin && sudo ln ${if old { "-sfh" } else { "-s" }} ${shell_word(script)} $link"
+        if !old && (!end.is_empty() || is_seen(link)?) { return "note: $link is another command, so typing ${c.command} won't start the app" }
+        return "To start it by typing ${c.command}, ${if on_path { "" } else { "add /usr/local/bin to your PATH and " }}run: sudo mkdir -p /usr/local/bin && sudo ln ${if old { "-sfh" } else { "-s" }} ${shell_word(script)} $link"
     }
     let _ = must("linking the command", "/bin/ln", ["-sfh", script, "$best/${c.command}"], "")?
     "Type ${c.command} in the terminal to start it (linked in $best)"
@@ -120,7 +144,9 @@ pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs,
 pub fn drop_old_links(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let pattern = "$app/$COMMANDS/"
     for special in ["\\", "*", "?", "[", "]"] { pattern = pattern.replace(special, "\\$special") }
-    let args = command_folders()
+    // Such a folder may be a link itself, which `-H` follows.
+    let args: Vec<str> = ["-H"]
+    for f in command_folders() { args.push(f.clone()) }
     for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*"] { args.push(a.clone()) }
     let said: Vec<str> = []
     // It complains about folders that aren't there, which is fine.

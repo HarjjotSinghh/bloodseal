@@ -11,6 +11,22 @@ test "what the code looks for in Resources" {
     assert !all.others
 }
 
+test "paths that don't lead into the app's Resources" {
+    let all = Wanted { names: [] }
+    for line in ["let x = 1 // was \"../Resources/old\"", "\"$$up/Resources/../Frameworks/x\"", "\"/System/Library/Frameworks/Foo.framework/Resources/docs/a\"", "\"$$up/Foo.framework/Resources/docs/a\"", "\"/Library/Resources\"", "\"/Applications/Other.app/Contents/Resources/a/b\"",
+        "\"https://example.org/Resources/logo.png\"", "\"$$home/Library/Foo/Resources/themes/x\"", "\"$$apps/Other.app/Contents/Resources/fonts/x\"",
+        "let a = \"a\\\\\" // \"../Resources/old/x\"", "let a = r#\"a \" b\"# // was \"../Resources/old/x\"", "let a = \"é\" // \"../Resources/old/x\""] { read_wanted(mut all, line) }
+    assert all.names.is_empty()
+    assert !all.others
+}
+
+test "other ways to write such a path" {
+    let all = Wanted { names: [] }
+    for line in ["\"$$h/../Resources/./fonts/x\"", "join(h, \"Resources/sounds\")", "h + \"/Resources/a\"", "h + \"/../Resources/b\"", "h + \"/Contents/Resources/c\"", "f(\"https://example.org\", \"../Resources/d\") // e", "f(\"\\\\\", \"http://x\", \"$$h/../Resources/e/x\")", "g(r#\"//\"#, \"../Resources/logo@2x.png\")"] { read_wanted(mut all, line) }
+    assert all.names == ["fonts", "sounds", "a", "b", "c", "d", "e", "logo@2x.png"]
+    assert !all.others
+}
+
 test "names that can't be read from the code" {
     for line in ["\"$$up/../Resources/$$what\"", "\"$$up/../Resources/font-$$size.ttf\"", "\"$$app/Contents/Resources\"", "\"$$up/../Resources/\""] {
         let all = Wanted { names: [] }

@@ -1,0 +1,189 @@
+/// How an app that `bloodseal run` opened has ended. `open` says nothing about it, but macOS notes
+/// the app's exit code or signal in its log, and writes a report about each crash.
+namespace bloodseal
+
+/// `$1` is the program. The reporters stay around for hours, so what tells is how long they have
+/// worked, which each crash adds to.
+priv const REPORTS: str = r#"
+folder="$HOME/Library/Logs/DiagnosticReports"
+reporters() { /bin/ps -axwwo pid=,time=,comm= | /usr/bin/grep '/ReportCrash$'; }
+reports() { for report in "$folder/$1"-[0-9][0-9][0-9][0-9]-*.ips; do if [ -f "$report" ]; then printf '%s\n' "$report"; fi; done; }
+"#
+
+/// `$2` is the app's id, and `$3` what the script above said before the app opened, with the time as
+/// its last line. A report can take many seconds. So this only waits when a reporter got to work, and
+/// waits long only once the log says that it is for this program. Prints the report's path and then
+/// the report, or an empty line for a crash whose report never came. Without a report it prints how
+/// the app ended, as the log has it, such as `exit(1)`, and nothing for `exit(0)`. With `$4` empty it
+/// only looks for crashes.
+priv const NEW_REPORT: str = r#"
+at() { /bin/date "$@" '+%Y-%m-%d %H:%M:%S'; }
+opened="$(printf '%s\n' "$3" | /usr/bin/tail -n 1)"
+latest="$(at -j -f '%Y-%m-%d %H:%M:%S' -v+60S "$opened")"
+since="$(at -v-15S)"
+if [ "$since" \< "$opened" ]; then since="$opened"; fi
+# Only administrators may read the log. An earlier run may have ended within the same second, so the
+# last one counts.
+ended=""
+if [ -n "$4" ]; then ended="$(/usr/bin/log show --start "$since" --style compact --predicate 'process == "launchd" AND subsystem CONTAINS "/application.'"$2"'." AND eventMessage BEGINSWITH "exited due to "' 2>/dev/null |
+    /usr/bin/awk -v id="/application.$2." '(at = index($0, id)) && substr($0, at + length(id)) ~ /^[0-9]/ { sub(/.*\] exited due to /, ""); sub(/, ran for [^,]*$/, ""); print }' | /usr/bin/tail -n 1)"; fi
+case "$ended" in
+    "exit(0)") exit 0 ;;
+    "exit("*) printf '%s\n' "$ended"; exit 0 ;;
+esac
+tries=0
+while case "$3" in "$(reporters)"*) true ;; *) false ;; esac; do
+    if [ $tries -ge 5 ]; then if [ -n "$ended" ]; then printf '%s\n' "$ended"; fi; exit 0; fi
+    tries=$((tries + 1))
+    /bin/sleep 0.05
+done
+value() { /usr/bin/sed -n 's/^ *"'"$1"'" : "\{0,1\}\([^",]*\).*/\1/p' "$2" | /usr/bin/head -n 1; }
+# Whether the report is about the copy that `run` opened, which only just quit. The app's helpers
+# have the app as their parent, and an app that was opened has none.
+ours() {
+    parent="$(value parentPid "$1")"; launched="$(value procLaunch "$1")"; crashed="$(value captureTime "$1")"
+    [ "${parent:-1}" = 1 ] || return 1
+    if [ -n "$launched" ] && { [ "$launched" \< "$opened" ] || [ "$launched" \> "$latest" ]; }; then return 1; fi
+    [ -z "$crashed" ] || [ ! "$crashed" \< "$since" ]
+}
+# 1 when it printed the report, and 2 when there is a new one that isn't about this copy.
+look() {
+    reports "$1" | {
+        answer=0
+        while IFS= read -r report; do
+            if printf '%s\n' "$3" | /usr/bin/grep -qxF -- "$report"; then continue; fi
+            if ! /usr/bin/head -n 1 "$report" | /usr/bin/grep -qF "\"bundleID\":\"$2\""; then continue; fi
+            case "$(/usr/bin/tail -c 4 "$report")" in *"}"*) ;; *) continue ;; esac
+            if ! ours "$report"; then answer=2; continue; fi
+            printf '%s\n' "$report"
+            /bin/cat "$report"
+            exit 1
+        done
+        exit $answer
+    }
+}
+# The log cuts names after 16 characters.
+name="'$(printf '%.16s' "$1")'"
+tries=0; last=100; sure=""; other=""; full=""
+while [ $tries -lt $last ]; do
+    look "$@"
+    case $? in
+        1) exit 0 ;;
+        2) if [ -z "$other" ]; then other=1; last=$((tries + 10)); fi ;;
+    esac
+    # macOS writes only so many reports a day about one program. The log says when it stops.
+    if [ -z "$other" ] && { [ $tries -eq 5 ] || [ $tries -eq 15 ] || { [ -n "$sure" ] && [ $((tries % 50)) -eq 0 ]; }; }; then
+        if said="$(/usr/bin/log show --start "$since" --info --style compact --predicate 'process == "ReportCrash"' 2>/dev/null)"; then
+            case "$said" in *"$name"*"Log limit exceeded"*) full=1; break ;; *"$name"*) sure=1; last=300 ;; *) if [ $tries -eq 15 ]; then last=17; fi ;; esac
+        else
+            last=30
+        fi
+    fi
+    tries=$((tries + 1))
+    /bin/sleep 0.1
+done
+if [ -n "$sure" ] && [ -z "$other$full" ]; then echo; elif [ -n "$ended" ]; then printf '%s\n' "$ended"; fi
+"#
+
+/// What to give `crash_of` later: the reports there are before the app opens, and the time.
+pub fn before_a_crash(c: Config) -> str needs { std.sys.Process } fails { Problem } {
+    ask("/bin/sh", ["-c", "$REPORTS reporters; reports \"$$1\"; /bin/date '+%Y-%m-%d %H:%M:%S'", "bloodseal", program_name(c)], "")?.out.trim().clone()
+}
+
+/// What ended `c`'s app, unless it quit the way it should. `before` is from `before_a_crash`,
+/// and `by_itself` is whether nobody told it to quit.
+pub fn crash_of(c: Config, before: str, by_itself: bool) -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    let said = ask("/bin/sh", ["-c", "$REPORTS$NEW_REPORT", "bloodseal", program_name(c), c.id.clone(), before.clone(), if by_itself { "yes" } else { "" }], "")?.out.clone()
+    if said == "\n" { return .Some(Problem { message: "${c.name} crashed", fix: "macOS is still writing its report; look for ${program_name(c)} in ~/Library/Logs/DiagnosticReports" }) }
+    let parts = std.text.splitn(said, "\n", 2)
+    if parts.len() < 2 { return .None }
+    if !parts[0].starts_with("/") { return .Some(ending_problem(c, parts[0])) }
+    .Some(crash_problem(c, parts[0], parts[1]))
+}
+
+/// `ended` is how the log puts it: `exit(1)`, or `SIGTERM | sent by killall[123]`.
+pub fn ending_problem(c: Config, ended: str) -> Problem {
+    if ended.starts_with("exit(") {
+        let code = std.text.replace(std.text.replace(ended, "exit(", ""), ")", "")
+        // Blood and Rust programs end with this code after an error in the code, and say where it was.
+        let why = if code == "101" { "the program stopped at an error in its own code, and printed where it was" } else { "the program chose this code itself; what it printed may say why" }
+        return Problem { message: "${c.name} quit with exit code $code", fix: why }
+    }
+    let signal = std.text.splitn(ended, " ", 2)[0]
+    let crashes: Vec<str> = ["SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGSYS", "SIGTRAP"]
+    if crashes.contains(signal) {
+        return Problem { message: "${c.name} crashed: $signal", fix: "macOS wrote no report about it, and stops writing them after too many of one app in a day; try again tomorrow, or run it in lldb" }
+    }
+    Problem { message: "${c.name} did not quit by itself: ${std.text.replace(ended, " | ", ", ")}", fix: "if that wasn't you, look at what else was running" }
+}
+
+/// The text that `path` leads to in `v`, with "0" for the first in a list. Empty when there is none.
+priv fn text_at(v: std.json.Value, path: Vec<str>) -> str {
+    let at = v.clone()
+    for key in path {
+        let next: Option<std.json.Value> = if key == "0" { try at.at(0) } else { try at.get(key) }
+        if next is .Some(found) { at = found.clone() } else { return "" }
+    }
+    (at.as_str() ?? "").trim().clone()
+}
+
+/// The `Info.plist` key that `text` says is missing.
+priv fn wanted_key(text: str) -> str {
+    for word in std.text.split(text, " ") {
+        if word.starts_with("NS") && word.ends_with("UsageDescription") { return word.clone() }
+    }
+    ""
+}
+
+priv const ALLOW_JIT: str = "com.apple.security.cs.allow-jit"
+
+/// What the program or a library said as it gave up, such as an exception nobody caught.
+priv fn last_words(body: std.json.Value) -> str {
+    let .Object { values, .. } = body.get("asi") ?? .Null else { return "" }
+    for i in 0..values.len() {
+        let .List { items } = values.get(i) else { continue }
+        for j in 0..items.len() {
+            let said = std.text.lines((items.get(j).as_str() ?? "").trim())
+            if said.len() > 0 && said[0] != "abort() called" { return said[0].clone() }
+        }
+    }
+    ""
+}
+
+/// `report` is one line about the crash and then the crash itself, each in JSON.
+pub fn crash_problem(c: Config, path: str, report: str) -> Problem {
+    let app = c.name
+    let whole = "the whole report is $path"
+    let unclear = Problem { message: "$app crashed", fix: whole.clone() }
+    let parts = std.text.splitn(report, "\n", 2)
+    if parts.len() < 2 { return unclear }
+    let body = std.json.decode<std.json.Value>(parts[1]) catch { std.json.Bad { .. } => return unclear }
+    let kind = text_at(body, ["termination", "namespace"])
+    let sign = text_at(body, ["termination", "indicator"])
+    if kind == "TCC" {
+        let key = wanted_key(text_at(body, ["termination", "details", "0"]))
+        if !key.is_empty() {
+            for had in c.permissions {
+                if had.key == key { return Problem { message: "macOS closed $app: it was built before $CONFIG_FILE had a text for $key", fix: "build it again: run it without --no-build" } }
+            }
+            let name = key.clone()
+            for (short, long) in permission_keys() { if long == key { name = short.clone() } }
+            return Problem { message: "macOS closed $app: it asked for the permission \"$name\", and the app has no text that says why", fix: "put this under [permissions] in $CONFIG_FILE, with your own reason: $name = \"...\"" }
+        }
+    }
+    if kind == "DYLD" {
+        let reason = text_at(body, ["termination", "reasons", "0"])
+        return Problem { message: "$app could not start: ${if reason.is_empty() { sign } else { reason }}", fix: "run bloodseal doctor, which looks through the libraries; $whole" }
+    }
+    if kind == "CODESIGNING" {
+        let makes_code = false
+        for e in c.entitlements { if e.key == ALLOW_JIT { makes_code = true } }
+        if sign.contains("Invalid Page") && !makes_code { return Problem { message: "macOS closed $app, because it ran code that its signature doesn't cover: $sign", fix: "if the app makes code while it runs, put \"$ALLOW_JIT\" = true under [entitlements] in $CONFIG_FILE; if not, build it again; $whole" } }
+        return Problem { message: "macOS closed $app, because its signature is wrong: $sign", fix: "build it again; $whole" }
+    }
+    let why = if sign.is_empty() { kind.clone() } else { sign.clone() }
+    for more in [text_at(body, ["exception", "subtype"]), last_words(body)] {
+        if !more.is_empty() { why = if why.is_empty() { more.clone() } else { "$why, $more" } }
+    }
+    Problem { message: if why.is_empty() { "$app crashed" } else { "$app crashed: $why" }, fix: whole }
+}

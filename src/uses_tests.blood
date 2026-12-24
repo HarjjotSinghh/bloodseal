@@ -1,0 +1,15 @@
+namespace bloodseal
+
+test "what a program can ask for" {
+    let uses = uses_of(["AVCaptureDevice", "AVMediaTypeVideo", "AudioQueueNewInput", "AVAudioRecorder", "EKEventStore"])
+    assert [u.permission.clone() for u in uses] == ["camera", "microphone"]
+    // One of a pair says too little: the calendar and the reminders share a class.
+    assert [u.by.clone() for u in uses] == ["AVCaptureDevice and AVMediaTypeVideo", "AVAudioRecorder"]
+    assert uses_of(["AVCaptureDevice", "EKEventStore"]).is_empty()
+    assert [u.permission.clone() for u in uses_of(["AVCaptureDevice", "soun"])] == ["microphone"]
+}
+
+test "every sign is for a permission that the settings take" {
+    let known: Vec<str> = [short.clone() for (short, _) in permission_keys()]
+    for (permission, _) in signs() { assert known.contains(permission) }
+}

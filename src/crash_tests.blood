@@ -1,0 +1,56 @@
+namespace bloodseal
+
+priv fn lamp() -> Config { Config { name: "Lamp", id: "a.b", version: "1", build: "1" } }
+
+priv fn problem_from(body: str) -> str { crash_problem(lamp(), "/r.ips", "{\"bundleID\":\"a.b\"}\n$body").text() }
+
+test "a permission without a text" {
+    let said = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["This app has crashed because it attempted to access privacy-sensitive data without a usage description.  The app's Info.plist must contain an NSMicrophoneUsageDescription key with a string value explaining to the user how the app uses this data."]}}"#)
+    assert said.contains("macOS closed Lamp: it asked for the permission \"microphone\"")
+    assert said.contains("under [permissions] in bloodseal.toml, with your own reason: microphone = \"...\"")
+    // One that has no short name goes by its key, which the settings take too.
+    let other = problem_from(r#"{"termination": {"namespace": "TCC", "details": ["must contain an NSHomeKitUsageDescription key"]}}"#)
+    assert other.contains(": NSHomeKitUsageDescription = \"...\"")
+}
+
+test "an app that was built before the settings had the text" {
+    let c = lamp()
+    c.permissions.push(Permission { key: "NSCameraUsageDescription", reason: "to see" })
+    let said = crash_problem(c, "/r.ips", "{}\n{\"termination\": {\"namespace\": \"TCC\", \"details\": [\"must contain an NSCameraUsageDescription key\"]}}")
+    assert said.fix.contains("without --no-build")
+}
+
+test "an app that ended in another way than a crash with a report" {
+    assert ending_problem(lamp(), "exit(3)").message == "Lamp quit with exit code 3"
+    assert ending_problem(lamp(), "exit(101)").fix.contains("printed where it was")
+    assert ending_problem(lamp(), "SIGSEGV | sent by exc handler[12]").message == "Lamp crashed: SIGSEGV"
+    assert ending_problem(lamp(), "SIGTERM | sent by killall[12]").message == "Lamp did not quit by itself: SIGTERM, sent by killall[12]"
+}
+
+test "code that the signature doesn't cover" {
+    let body = r#"{"termination": {"namespace": "CODESIGNING", "indicator": "Invalid Page"}}"#
+    assert problem_from(body).contains("put \"com.apple.security.cs.allow-jit\" = true under [entitlements]")
+    let c = lamp()
+    c.entitlements.push(Extra { key: "com.apple.security.cs.allow-jit", value: "<true/>" })
+    assert crash_problem(c, "/r.ips", "{}\n$body").fix.starts_with("build it again")
+}
+
+test "a library that could not be loaded" {
+    let said = problem_from(r#"{"termination": {"namespace": "DYLD", "indicator": "Library missing", "reasons": ["Library not loaded: @rpath/liba.dylib", "Referenced from: x"]}}"#)
+    assert said.starts_with("Lamp could not start: Library not loaded: @rpath/liba.dylib\n")
+    assert said.contains("run bloodseal doctor")
+}
+
+test "a crash in the code" {
+    let said = problem_from(r#"{"termination": {"namespace": "SIGNAL", "indicator": "Segmentation fault: 11"}, "exception": {"subtype": "KERN_INVALID_ADDRESS at 0x10"}}"#)
+    assert said == "Lamp crashed: Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x10\n  fix: the whole report is /r.ips"
+    let thrown = problem_from(r#"{"termination": {"namespace": "SIGNAL", "indicator": "Abort trap: 6"}, "asi": {"libsystem_c.dylib": ["abort() called"], "CoreFoundation": ["*** Terminating app: no window\nmore"]}}"#)
+    assert thrown.starts_with("Lamp crashed: Abort trap: 6, *** Terminating app: no window\n")
+}
+
+test "a report that says little" {
+    for body in ["", "no JSON", "[]", "{}", r#"{"termination": 3, "asi": [1]}"#, r#"{"termination": {"namespace": "TCC"}, "asi": {"a": 1, "b": [2]}}"#] {
+        assert problem_from(body).ends_with("  fix: the whole report is /r.ips")
+    }
+    assert crash_problem(lamp(), "/r.ips", "").message == "Lamp crashed"
+}

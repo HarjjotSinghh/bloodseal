@@ -44,14 +44,15 @@ def close_disk(at):
     run("/usr/bin/hdiutil", "detach", "-force", at)
 
 
-def project(root, extra="", icon=(1024, 1024), name="Tiny Tool"):
+# Cases run side by side, so those that open their app give it its own id.
+def project(root, extra="", icon=(1024, 1024), name="Tiny Tool", app_id="com.test.tiny"):
     folder = root / "tiny app"
     (folder / "src").mkdir(parents=True)
     (folder / "package.blood").write_text('Package {\n    name: "tiny"\n    src: "src"\n    entry: "tiny.main"\n    version: "1.2.0"\n    toolchain: "0.0.22"\n}\n')
     (folder / "src/main.blood").write_text('namespace tiny\n\npub fn main() -> u8 {\n    provide { std.sys.Host } { std.sys.Stdio.eprintln("tiny runs") }\n    0\n}\n')
     if icon:
         png(folder / "icon.png", *icon)
-    (folder / "bloodseal.toml").write_text(f'name = "{name}"\nid = "com.test.tiny"\n' + ('icon = "icon.png"\n' if icon else "") + extra)
+    (folder / "bloodseal.toml").write_text(f'name = "{name}"\nid = "{app_id}"\n' + ('icon = "icon.png"\n' if icon else "") + extra)
     return folder
 
 
@@ -1297,7 +1298,7 @@ int main(int count, char **words) {
     # Nowhere to put a link: the line it prints makes one.
     said = install("/usr/bin", "/bin", own)
     line = said.split("run: ")[1].strip()
-    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -s "), said
+    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -s ") and "add /usr/local/bin to your PATH and run: " in said, said
     by_hand = root / "by hand"
     run("/bin/sh", "-c", line.split("&& sudo ")[1].replace("/usr/local/bin/tiny", f"'{by_hand}'"))
     assert run(by_hand, "a b", "$x", "", code=3) == "com.test.tiny|a b|$x|"
@@ -1321,15 +1322,28 @@ int main(int count, char **words) {
     assert run(f"apps/{name}.app/Contents/Resources/bin/tiny", cwd=root, env={**ENV, "CDPATH": f"{root}:/"}, code=3) == "com.test.tiny"
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
-    # Someone else's command stays, wherever on the PATH it is.
+    # A shell passes over a folder of that name, and one it can't open. A link to the link is fine too.
+    (other / "tiny").mkdir()
+    shut = root / "shut"
+    shut.mkdir(mode=0)
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install(shut, other, own)
+    (other / "tiny").rmdir()
+    (other / "tiny").symlink_to("again")
+    assert f"Type tiny in the terminal to start it (linked in {other})" in install(other, own)
+    (other / "tiny").unlink()
+
+    # Someone else's command stays, wherever on the PATH it is. A shell passes over what it can't run.
     (other / "tiny").write_text("mine")
+    (own / "tiny").unlink()
+    assert f"Type tiny in the terminal to start it (linked in {own})" in install(other, own)
+    (other / "tiny").chmod(0o755)
     assert f"note: {other}/tiny is another command" in install(other, own)
     assert f"Type tiny in the terminal to start it (linked in {own})" in install(own, other)
     (own / "tiny").unlink()
     assert f"note: {other}/tiny is another command" in install(own, other)
     assert not os.path.lexists(own / "tiny")
     (own / "tiny").symlink_to("/nowhere/at/all")
-    assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
+    assert "add /usr/local/bin to your PATH and run: " in install("/usr/bin", own)
     assert os.readlink(own / "tiny") == "/nowhere/at/all" and (other / "tiny").read_text() == "mine"
 
     # So does the command of another app with the same name. An older copy of this one gives way.
@@ -1372,7 +1386,12 @@ int main(int count, char **words) {
     said = install("/usr/bin", own)
     assert f"Took away {own}/tiny:" in said and f"Type tiny2 in the terminal to start it (linked in {own})" in said, said
     assert os.listdir(own) == ["tiny2"]
+    # Even when the folder is a link itself.
+    own.rename(root / "my commands")
+    own.symlink_to(root / "my commands")
     settings.write_text(plain)
+    assert f"Took away {own}/tiny2:" in install("/usr/bin", own)
+    assert os.listdir(own) == ["tiny"]
 
     # A `bin` among the resources shares its folder, unless a file has the command's name.
     (folder / "bin").mkdir()
@@ -1382,6 +1401,9 @@ int main(int count, char **words) {
     assert sorted(os.listdir(script.parent)) == ["helper.txt", "tiny"]
     (folder / "bin/Tiny").write_text("x")
     assert "already has a file called tiny" in install("/usr/bin", code=1)
+    shutil.rmtree(folder / "bin")
+    (folder / "bin").write_text("x")
+    assert 'the resource "bin" is a file' in install("/usr/bin", code=1)
     settings.write_text(settings.read_text().replace('"tiny"', '"ti ny"'))
     assert "can't be a command" in install("/usr/bin", code=1)
 
@@ -1414,6 +1436,14 @@ def library_search(root):
     run(app / "Contents/MacOS/tiny-tool")
     assert run("/usr/bin/lipo", "-archs", app / "Contents/Frameworks/libone.dylib").strip() == "arm64"
     # The app no longer looks in this Mac's folders, where it would find the original.
+    assert f"path {root}" not in run("/usr/bin/otool", "-l", app / "Contents/MacOS/tiny-tool")
+
+    # Not even when the program lists such a folder twice, which only some linkers allow.
+    twice = program("twice", arm, right, f"-Wl,-rpath,{root}/arm (new)", f"-Wl,-rpath,{root}/arm (neu)")
+    twice.write_bytes(twice.read_bytes().replace(b"arm (neu)", b"arm (new)"))
+    run("/usr/bin/codesign", "--force", "--sign", "-", twice)
+    assert run("/usr/bin/otool", "-l", twice).count(f"path {root}/arm (new)") == 2
+    build(twice)
     assert f"path {root}" not in run("/usr/bin/otool", "-l", app / "Contents/MacOS/tiny-tool")
 
     # A program for two processors needs both, in a build and in an app that was changed later.
@@ -1480,6 +1510,73 @@ int main(void) { return zlibVersion() && one() && !gone ? 0 : 1; }
     run(app / "Contents/MacOS/tiny-tool")
 
 
+def unusual_libraries(root):
+    """One library under two names, one per processor, and folders of this Mac in every place they can be."""
+    folder = project(root, "bundle_libraries = true\n")
+    app = folder / "dist/Tiny Tool.app"
+    program, copies = app / "Contents/MacOS/tiny-tool", app / "Contents/Frameworks"
+    old, libs = "-mmacosx-version-min=14.0", root / "libs"
+    (libs / "opt").mkdir(parents=True)
+
+    def library(name, arch="arm64", *more, code=None, at=None):
+        source = root / f"{name}.c"
+        source.write_text(code or f"int {name}(void) {{ return 1; }}\n")
+        run("clang", old, "-arch", arch, "-dynamiclib", source, "-install_name", at or f"@rpath/lib{name}.dylib", *more, "-o", libs / f"lib{name}.dylib")
+        return libs / f"lib{name}.dylib"
+
+    def linked(name, arch, code, *more):
+        (root / f"{name}.c").write_text(code)
+        run("clang", old, "-arch", arch, root / f"{name}.c", *more, "-o", root / name)
+        return root / name
+
+    def ready(binary):
+        said = run(SEAL, "build", "--binary", binary, folder)
+        assert "warning" not in said, said
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        run(SEAL, "doctor", folder)
+        libs.rename(root / "away")
+        run(program)
+        (root / "away").rename(libs)
+        for file in [program, *(copies.iterdir() if copies.exists() else [])]:
+            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+
+    # Two names for one file. macOS refuses a program that names the same library twice.
+    one = library("one", at=libs / "libone.dylib")
+    (root / "opt.c").write_text("int opt(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "opt.c", "-install_name", libs / "opt/libone.dylib", "-o", root / "stub.dylib")
+    main = "int one(void); int opt(void) __attribute__((weak_import)); int main(void) { return one() == 1 && !opt ? 0 : 1; }\n"
+    twice = linked("twice", "arm64", main, one, root / "stub.dylib")
+    (libs / "opt/libone.dylib").symlink_to("../libone.dylib")
+    run(twice)
+    ready(twice)
+    assert [p.name for p in copies.iterdir()] == ["libone.dylib"]
+
+    # Each processor's part with its own library, which loads another one, and its own folder.
+    parts = []
+    for arch, name in (("arm64", "arm"), ("x86_64", "intel")):
+        deep = library(f"deep{name}", arch)
+        more = library(name, arch, deep, f"-Wl,-rpath,{libs}", code=f"int deep{name}(void); int {name}(void) {{ return deep{name}(); }}\n")
+        (root / f"only {name}").mkdir()
+        parts.append(linked(f"part{name}", arch, f"int {name}(void); int main(void) {{ return {name}() == 1 ? 0 : 1; }}\n", more, f"-Wl,-rpath,{libs}", f"-Wl,-rpath,{root}/only {name}"))
+    run("/usr/bin/lipo", "-create", *parts, "-output", root / "parts")
+    ready(root / "parts")
+    assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
+    assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
+
+    # A library that is missing, and may be, leaves nothing to copy.
+    gone = library("gone")
+    maybe = linked("maybe", "arm64", "extern int gone(void) __attribute__((weak_import)); int main(void) { return gone ? 1 : 0; }\n", f"-Wl,-weak_library,{gone}", f"-Wl,-rpath,{libs}")
+    gone.unlink()
+    ready(maybe)
+    assert not copies.exists()
+
+    # No room in the program for even one longer name.
+    short = library("s", at="s")
+    (folder / "s").write_bytes(short.read_bytes())
+    tight = linked("tight", "arm64", "int s(void); int main(void) { return s() == 1 ? 0 : 1; }\n", short, "-Wl,-headerpad,0")
+    assert "-headerpad_max_install_names" in run(SEAL, "build", "--binary", tight, folder, code=1)
+
+
 def first_run(root):
     folder = project(root)
     (folder / "bloodseal.toml").unlink()
@@ -1533,33 +1630,63 @@ def wanted_resources(root):
     folder = project(root / "work")
     settings = folder / "bloodseal.toml"
     (folder.parent / "workspace.blood").write_text("Workspace {}\n")
-    (folder / "look.blood").write_text('// "../Resources/old"\nlet a = "$here/../Resources/fonts/a.ttf"\nlet b = "$here/../Resources/hello.txt"\nlet c = "$here/../Resources/gone.txt"\n')
+    (folder / "look.blood").write_text('// "../Resources/old"\nlet a = "$here/../Resources/fonts/a.ttf"\nlet b = "$here/../Resources/hello.txt"\nlet c = "$here/../Resources/Fonts/b.ttf" // was "../Resources/old"\nlet d = "$here/../Resources/./dist/x"\n')
+    (folder.parent / "assets/dist").mkdir(parents=True)
     (folder / "look_tests.blood").write_text('let a = "/Resources/sounds"\n')
     (folder / "inner").mkdir()
     (folder / "inner/package.blood").write_text("")
     (folder / "inner/look.blood").write_text('let a = "/Resources/sounds"\n')
     for name in ("old", "sounds"):
         (folder / name).mkdir()
-    (folder.parent / "assets/fonts").mkdir(parents=True)
+    (folder.parent / "assets/fonts").mkdir()
     (folder.parent / "assets/fonts/a.ttf").write_text("letters")
     (folder / "hello.txt").write_text("hello")
     settings.unlink()
     run(SEAL, "init", "--id", "org.example.tiny", folder)
-    line = 'resources = ["../assets/fonts", "hello.txt"]\n'
+    line = 'resources = ["../assets/fonts", "hello.txt", "../assets/dist"]\n'
     assert line in settings.read_text(), settings.read_text()
     said = run(SEAL, "build", "--binary", ready_program(), folder)
     assert "Resources" not in said, said
     kept = next((folder / "dist").glob("*.app")) / "Contents/Resources"
     assert (kept / "fonts/a.ttf").read_text() == "letters" and (kept / "hello.txt").exists()
     # Half of it listed: the note gives the whole line to use.
-    settings.write_text(settings.read_text().replace(line, 'resources = ["hello.txt"]\n'))
+    settings.write_text(settings.read_text().replace(line, 'resources = ["hello.txt", "../assets/dist"]\n'))
     for args in (("build", "--binary", ready_program()), ("doctor",)):
         said = run(SEAL, *args, folder)
-        assert "looks for ../assets/fonts" in said and 'set resources = ["hello.txt", "../assets/fonts"]' in said, said
+        assert "looks for ../assets/fonts" in said and 'set resources = ["hello.txt", "../assets/dist", "../assets/fonts"]' in said, said
+    # Something the project doesn't have, and a folder that can't be opened: only a note either way.
+    settings.write_text(settings.read_text().replace('"../assets/dist"]', '"../assets/dist", "../assets/fonts"]'))
+    (folder / "look.blood").write_text(f'let a = "$here/../Resources/gone.txt"\nlet b = "$here/../Resources/{"n" * 300}/a"\n')
+    (folder / "assets").mkdir()
+    (folder / "assets").chmod(0)
+    try:
+        for args in (("build", "--binary", ready_program()), ("doctor",)):
+            assert "looks for gone.txt, nnn" in run(SEAL, *args, folder)
+    finally:
+        (folder / "assets").chmod(0o755)
+    # The folder apps are built in never goes into one, whatever its capitals. The command's folder is there anyway.
+    (folder / "look.blood").write_text('let a = "$here/../Resources/Dist/x"\nlet b = "$here/../Resources/bin/tiny"\nlet c = "$here/../Resources/-data/x"\n')
+    (folder / "-data").mkdir()
+    (folder / "bin").mkdir()
+    (folder / "assets").rmdir()
+    (folder / "dist").rename(folder / "Dist")
+    keep = settings.read_text()
+    settings.write_text(keep + 'command = "tiny"\n')
+    said = run(SEAL, "doctor", folder)
+    assert "looks for ./-data in" in said, said
+    shutil.rmtree(folder.parent / "assets/dist")
+    settings.unlink()
+    run(SEAL, "init", "--id", "org.example.tiny", folder)
+    assert 'resources = ["bin", "./-data"]\n' in settings.read_text(), settings.read_text()
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    settings.write_text(settings.read_text().replace('["bin", "./-data"]', '["Dist"]'))
+    assert "holds the folder the app is built in" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    settings.write_text(keep)
+    (folder.parent / "assets/dist").mkdir()
     # A name made while the app runs.
     (folder / "look.blood").write_text('let a = "$here/../Resources/$what"\n')
     assert "looks in the app's Resources" not in run(SEAL, "doctor", folder)
-    settings.write_text(settings.read_text().replace('resources = ["hello.txt"]\n', ""))
+    settings.write_text(settings.read_text().replace('resources = ["hello.txt", "../assets/dist", "../assets/fonts"]\n', ""))
     assert "looks in the app's Resources" in run(SEAL, "doctor", folder)
 
 
@@ -1605,7 +1732,7 @@ def running(program):
 
 def opens_the_app(root):
     """`bloodseal run` opens the app like Finder does, brings its output back and can stop it."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü", app_id="com.test.talks")
     (root / "talks.c").write_text("""#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1617,7 +1744,7 @@ int main(int n, char **said) {
     fprintf(stderr, "a complaint\\n");
     if (n > 1 && !strcmp(said[1], "deaf")) signal(SIGTERM, SIG_IGN);
     if (n > 1 && strcmp(said[1], "--on now")) sleep(60);
-    return 3;
+    return 0;
 }
 """)
     run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "talks.c", "-o", root / "talks")
@@ -1658,9 +1785,77 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def crashed_app(root):
+    """`run` says how the app ended, and why it crashed."""
+    # A new name each time: macOS writes only so many reports a day about one program.
+    name = f"Tiny Crash With Many Words {os.getpid()}"
+    folder = project(root, "menu_bar_only = true\n", name=name, app_id="com.test.crash")
+    (root / "crash.c").write_text("""#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int n, char **said) {
+    const char *how = n > 1 ? said[1] : "";
+    puts("it opened");
+    fflush(stdout);
+    if (!strcmp(how, "abort")) abort();
+    if (!strcmp(how, "null")) *(volatile int *)0 = 1;
+    if (!strcmp(how, "status")) return 3;
+    if (!strcmp(how, "killed")) { char ask[60]; snprintf(ask, sizeof ask, "/bin/kill -KILL %d", getpid()); system(ask); }
+    if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
+    return 0;
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "crash.c", "-o", root / "crash")
+    run(SEAL, "build", "--binary", root / "crash", folder)
+    reports = Path.home() / "Library/Logs/DiagnosticReports"
+    there = set(reports.glob("tiny-crash-*.ips"))
+    try:
+        for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
+            said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
+            assert "it opened" in said and why in said and "the whole report is" in said, said
+        # The exit code and a signal from elsewhere come from the log. Neither is a crash.
+        for how, why in [("status", f"{name} quit with exit code 3"), ("killed", f"{name} did not quit by itself: SIGKILL, sent by kill[")]:
+            said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
+            assert "it opened" in said and why in said and "crash" not in said, said
+        # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
+        for how in ["", "helper"]:
+            assert "bloodseal:" not in run(SEAL, "run", "--no-build", folder, "--", how)
+    finally:
+        for report in set(reports.glob("tiny-crash-*.ips")) - there:
+            report.unlink()
+
+
+def missing_permissions(root):
+    """A program that can ask for a permission needs a text for it."""
+    folder = project(root)
+    (root / "listens.c").write_text('''#include <AudioToolbox/AudioToolbox.h>
+#include <objc/runtime.h>
+#include <stdio.h>
+int main(int n, char **said) {
+    if (n > 5) { AudioQueueRef q; AudioQueueNewInput(0, 0, 0, 0, 0, 0, &q); return objc_getClass("CNContactStore") != objc_getClass("AVCaptureDevice"); }
+    if (n > 6) { puts("we provide"); puts("a sound"); }
+    return 0;
+}
+''')
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "listens.c", "-framework", "AudioToolbox", "-lobjc", "-o", root / "listens")
+    build = ("build", "--binary", root / "listens")
+    said = run(SEAL, *build, folder)
+    assert "can ask for the permissions contacts, microphone (it has CNContactStore, AudioQueueNewInput in it)" in said, said
+    assert 'put contacts = "..." and microphone = "..." under [permissions]' in said
+    assert "permissions contacts, microphone" in run(SEAL, "doctor", folder)
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text() + '\n[permissions]\nNSContactsUsageDescription = "To greet"\n')
+    said = run(SEAL, *build, folder)
+    assert "can ask for the permission microphone (it has AudioQueueNewInput in it)" in said, said
+    settings.write_text(settings.read_text() + 'microphone = "To hear"\n')
+    assert "can ask" not in run(SEAL, *build, folder) and "can ask" not in run(SEAL, "doctor", folder)
+
+
 def app_with_a_helper(root):
     """`run` is done when the app is, though a helper it started still holds its output."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny Parent")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Parent", app_id="com.test.parent")
     (root / "parent.c").write_text("""#include <stdio.h>
 #include <unistd.h>
 int main(void) {
@@ -1686,7 +1881,7 @@ int main(void) {
 
 def quiet_copies(root):
     """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet", app_id="com.test.quiet")
     (root / "quiet.c").write_text("""#include <stdio.h>
 #include <unistd.h>
 int main(void) {
@@ -1897,9 +2092,9 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, library_search, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():

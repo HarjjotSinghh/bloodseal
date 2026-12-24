@@ -1,9 +1,25 @@
 # Changelog
 
+## 0.13.0
+
+- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`.
+- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then waited 30 seconds for one. Now it says within a few seconds that the app crashed, with the signal, and that there is no report.
+
+## 0.12.0
+
+- Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.
+
+## 0.11.0
+
+- When your app crashes, `bloodseal run` says why and exits with 1. It reads the report macOS writes. Examples are a library that could not be loaded, a bad memory access, or an exception nobody caught. When macOS closed the app for a missing permission text, bloodseal gives you the line to add to `bloodseal.toml`.
+
 ## 0.10.0
 
 - `bloodseal init` reads which files your code looks for in the app's `Resources` folder, such as `"../Resources/fonts"`, finds them in your project and writes the `resources` line. Without that line, such an app is built but can't find its fonts, and may close as soon as it opens.
-- `bloodseal doctor` and every build say when the code looks for a file that the settings leave out.
+- `bloodseal doctor` and every build say when the code names a file that won't be in the app's `Resources` folder.
+- `bloodseal install` no longer takes a dead link, or a file that can't be run, for another command of the same name.
+- A program that lists one of your Mac's library folders twice no longer keeps the second one.
+- A build stops when a resource is the folder apps are built in, also when its name has other capitals.
 
 ## 0.9.0
 

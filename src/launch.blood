@@ -9,7 +9,7 @@ namespace bloodseal
 /// app, so on Ctrl-C the script looks for the process that runs this very file and writes to these
 /// pipes. An app that sends its output elsewhere is only stopped when it's the one new copy; with
 /// several, the script says so and leaves them all open. The search is by file, because macOS may
-/// spell the path of a running program differently.
+/// spell the path of a running program differently. After Ctrl-C the script ends with 130.
 priv const LAUNCH: str = r#"
 app="$1"; program="$2"; shift 2
 running() { /usr/sbin/lsof -t -w -a -d txt -- "$program" 2>/dev/null; }
@@ -45,11 +45,10 @@ while kill -0 $opened 2>/dev/null; do
     fi
     /bin/sleep 0.1
 done
-if [ $stopping -gt 0 ]; then code=0; fi
 if [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then kill $out $err 2>/dev/null; fi
 # The app did open, and quit before open could start waiting for it.
 if /usr/bin/grep -q "^Unable to block" "$pipes/open"; then code=0; fi
-if [ $code -ne 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
+if [ $code -ne 0 ] && [ $stopping -eq 0 ]; then kill $out $err 2>/dev/null; /bin/cat "$pipes/open" >&2; fi
 # The rest of the output. Something the app started may keep the pipes open long after it: then the
 # readers stay for its output, and the terminal is free again, as after any other command.
 tries=0
@@ -59,14 +58,19 @@ while kill -0 $out 2>/dev/null || kill -0 $err 2>/dev/null; do
     /bin/sleep 0.05
 done
 /bin/rm -r "$pipes"
+if [ $stopping -gt 0 ]; then code=130; fi
 exit $code
 "#
 
-/// Opens `app` with `args`, and answers once it has quit.
+/// Opens `app` with `args`, and answers once it has quit. An app that crashed or quit with an error
+/// is a `Problem`, but one that ended because of Ctrl-C isn't.
 pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
     let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}"]
     for a in args { all.push(a.clone()) }
-    if !show("/bin/sh", all, "")? { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
+    let before = before_a_crash(c)?
+    let code = show_code("/bin/sh", all, "")?
+    if crash_of(c, before, code == 0)? is .Some(crash) { fail crash }
+    if code != 0 && code != 130 { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
 }
 
 /// What `bloodseal run` was given: the app's folder, and what comes after `--`, for the app itself.
