@@ -56,7 +56,11 @@ pub fn inspect(file: str) -> Option<Vec<Finding>> needs { std.sys.Fs, std.sys.Pr
     let got: Result<Option<std.sys.Signal>, std.sys.IoError> = try std.sys.Signals.try_recv(signals)
     let _ = try std.sys.Signals.close(move signals)
     if got is .Ok(.Some(_)) { return .None }
-    .Some(result?)
+    // Names in the file could move the cursor and write a verdict of their own.
+    match move result {
+        .Ok(all) => .Some([Finding { level: f.level, text: shown(f.text), fix: shown(f.fix) } for f in all]),
+        .Err(p) => fail Problem { message: shown(p.message), fix: shown(p.fix) },
+    }
 }
 
 /// Looks at `path` with a new folder to unpack in, far from the file. Nothing stays open or behind.

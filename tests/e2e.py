@@ -4168,6 +4168,13 @@ def inspects_downloads(root):
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
 
+    # A name can't write a verdict of its own.
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info | {"CFBundleDisplayName": "Lamp\n\nNo problems found.\n\x1b[8m"}, fmt=plistlib.FMT_BINARY))
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    said = look(app, code=1)
+    assert "ok       LampNo problems found.[8m 1.2.0" in said and "\x1b" not in said, said
+
     # An app may start with a script, but not with any text.
     program.write_text("#!/bin/sh\nexit 0\n")
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
