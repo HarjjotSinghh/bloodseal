@@ -62,6 +62,8 @@ note     not built yet
 
 `bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`. If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1. The error code comes from the macOS log, which only administrators may read. On another account, bloodseal says that it can't tell.
 
+With `bloodseal run --watch`, you see each change right away. When you save a file, bloodseal builds the app again and opens the new copy in place of the old one, behind the window you are typing in. When a build fails, the last copy that did build stays open. Quit the app or press Ctrl-C to end it. The old copy is stopped the way Ctrl-C stops it, so it may not ask to save anything. In a workspace, files of the other packages count too. Hidden files and folders named `dist`, `out` or `node_modules` don't, unless they are among your `resources`.
+
 `bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
 
 No icon yet? `bloodseal icon` draws one, the first letter of the app's name on a color, saves it as `icon.png` and adds it to `bloodseal.toml`. `--letters QJ --color 2f6fed` picks your own.
@@ -106,7 +108,7 @@ about = "Switches a lamp on and off"
 People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.23.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.24.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.

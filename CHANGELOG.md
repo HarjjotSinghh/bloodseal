@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.0
+
+- `bloodseal run --watch` builds your app again each time you save a file, and opens the new copy in place of the old one. The window you are typing in stays in front. When a build fails, the last copy that did build stays open.
+
 ## 0.23.0
 
 - Releases can update your Homebrew tap by themselves. `bloodseal github --tap you/homebrew-tap` adds a last step to the workflow that puts the new cask or formula there. It uses a key that opens only the tap. [docs/homebrew.md](docs/homebrew.md#from-a-workflow) has the four commands that set it up, and the step for a workflow you already have.

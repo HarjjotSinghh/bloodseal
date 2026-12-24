@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.23.0
+        uses: HarjjotSinghh/bloodseal@v0.24.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
           [ -z "$CHANGES" ] || NOTES="$(cat "$CHANGES"; echo; echo "$NOTES")"
@@ -108,7 +108,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.23.0
+        uses: HarjjotSinghh/bloodseal@v0.24.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
