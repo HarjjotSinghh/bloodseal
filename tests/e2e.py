@@ -3050,6 +3050,13 @@ def no_program_here(root):
     (core / "more.blood").write_text("namespace lamp.more\n\npub fn main() -> u8 { 0 }\n")
     assert "2 source files have a main function" in run(SEAL, "doctor", core, code=1)
 
+    # Nobody asked for a look around in a home folder that is in git.
+    home = root / "home"
+    (home / "Library/Preferences").mkdir(parents=True)
+    (home / ".git").mkdir()
+    shutil.copytree(command, home / "lamp")
+    assert "in the folder of a Blood app" in run(SEAL, "init", home, code=1)
+
     said = run(SEAL, "init", "--tool", command)
     text = (command / "bloodseal.toml").read_text()
     assert 'name = "Lamp"' in text and "command =" not in text, text

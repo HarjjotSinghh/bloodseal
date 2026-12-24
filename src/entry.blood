@@ -11,6 +11,9 @@ const ASIDE: str = "/bench/benches/example/examples/scripts/test/tests/tools/"
 /// The folders below `top` whose package has an entry, the nearest first. Examples and tests come
 /// after the rest.
 pub fn folders_with_programs(top: str) -> Vec<str> needs { std.sys.Fs } {
+    // Some people keep their home folder in git. A look around in there makes macOS ask them whether
+    // the terminal may see their photos, downloads and other apps' files.
+    if (try std.sys.Fs.exists("$top/Library/Preferences")) is .Ok(true) { return [] }
     let folders: Vec<str> = [top.clone()]
     let main: Vec<str> = []
     let side: Vec<str> = []
