@@ -121,21 +121,27 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
             }
         }
         let since = std.time.Timer.start()
+        // Whether the last look that found no change came soon enough for the next one to be quick.
+        // The time a change is found at says less: on a busy Mac the looks can be seconds apart.
+        let soon = true
         // Until something has changed.
         loop {
+            let looked = since.elapsed_ns()
             let started = std.time.Timer.start()
             let now = files_of(source)?
             // A project with very many files shouldn't keep the disk busy.
             let took = started.elapsed_ns()
             // On a busy Mac an app can take many seconds to open.
-            if app is .Some(copy) { if !is_there("${copy.notes}/open")? { since = std.time.Timer.start() } }
+            if app is .Some(copy) { if !is_there("${copy.notes}/open")? { since = std.time.Timer.start(); looked = 0 } }
             if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return }
             if app is .Some(_) {
                 if has_ended(mut app)? { return }
                 if app is .None { say("Waiting for changes.") }
             }
-            if now == seen { continue }
-            let quick = since.elapsed_ns() < AT_ONCE
+            if now == seen {
+                soon = looked < AT_ONCE
+                continue
+            }
             for _ in 0..PATIENCE {
                 if stopped(signals, SETTLED)? { return }
                 let again = files_of(source)?
@@ -143,7 +149,7 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
                 now = again
             }
             let known = own.ignored.len()
-            let names = others(mut own, changed(seen, now), quick)
+            let names = others(mut own, changed(seen, now), soon)
             for i in known..own.ignored.len() {
                 say("note: ${told([own.ignored[i].clone()], source.project)} changes after each build, so the app or the build seems to write it. It doesn't count from now on.")
             }
