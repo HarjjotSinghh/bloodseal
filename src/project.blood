@@ -82,7 +82,10 @@ priv fn commits(folder: str) -> str needs { std.sys.Process } fails { Problem } 
 
 /// The GitHub user or organization in a remote's address, or "".
 pub fn github_owner(remote: str) -> str {
-    let address = remote.trim()
+    let address = remote.trim().clone()
+    // An address can say who asks, as in `https://ann@github.com/ann/lamp`.
+    let asker = address.strip_prefix("https://") ?? ""
+    if asker.contains("@github.com/") && !asker.split("@")[0].contains("/") { address = "https://${asker.split("@")[1]}" }
     for start in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
         let rest = address.strip_prefix(start) ?? ""
         if rest.contains("/") { return rest.split("/")[0].clone() }
