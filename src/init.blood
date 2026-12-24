@@ -32,10 +32,10 @@ pub struct Start {
 }
 
 pub fn first_config(s: Start) -> str {
-    let out = "# How bloodseal turns this program into a Mac app.\n# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md\n\n"
+    let out = "# ${if s.tool { "How bloodseal packs this program for other Macs" } else { "How bloodseal turns this program into a Mac app" }}.\n# Every setting: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/config.md\n\n"
     out.push("name = ${toml.format_toml_string(s.name)}\n")
-    if s.id.starts_with("io.github.") { out.push("# From your GitHub name. With a domain of your own, use that backwards. Don't change it once people have the app.\n") }
-    if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share the app: your domain backwards, then the app's name.\n") }
+    if s.id.starts_with("io.github.") { out.push("# From your GitHub name. With a domain of your own, use that backwards. Don't change it once people have the ${if s.tool { "tool" } else { "app" }}.\n") }
+    if s.id.starts_with(PLACEHOLDER_ID) { out.push("# Change this before you share it: your domain backwards, then its name.\n") }
     out.push("id = ${toml.format_toml_string(s.id)}\n")
     if !s.version.is_empty() { out.push("version = ${toml.format_toml_string(s.version)}\n") }
     if s.tool {

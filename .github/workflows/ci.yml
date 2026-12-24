@@ -79,3 +79,22 @@ jobs:
           codesign --verify --deep --strict /Applications/Lamp.app
           brew uninstall --cask --zap test/tap/lamp
           test ! -e /Applications/Lamp.app
+      # bloodseal is a command-line tool too, so it packs itself.
+      - name: Install a tool with Homebrew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          out/bloodseal init --tool --id io.github.harjjotsinghh.bloodseal .
+          printf '%s\n' 'homepage = "https://github.com/HarjjotSinghh/bloodseal"' 'about = "Mac release kit for programs written in Blood"' >> bloodseal.toml
+          out/bloodseal tar --binary out/bloodseal --out "$RUNNER_TEMP/tool" .
+          formulas="$(brew --repository test/tap)/Formula"
+          mkdir -p "$formulas"
+          cp "$RUNNER_TEMP/tool/bloodseal.rb" "$formulas/"
+          brew style --formula test/tap/bloodseal
+          sed -i '' "s|^  url .*|  url \"file://$RUNNER_TEMP/tool/bloodseal-macos-arm64.tar.gz\"|" "$formulas/bloodseal.rb"
+          brew install --formula test/tap/bloodseal
+          test "$("$(brew --prefix)/bin/bloodseal" --version)" = "$(out/bloodseal --version)"
+          codesign --verify --strict "$(brew --prefix)/bin/bloodseal"
+          brew test test/tap/bloodseal
+          brew uninstall --formula test/tap/bloodseal
+          rm bloodseal.toml
