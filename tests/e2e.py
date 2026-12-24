@@ -1820,6 +1820,36 @@ def bundled_libraries(root):
     assert not (app / "Contents/Frameworks").exists()
 
 
+def many_libraries(root):
+    """More libraries than go to a tool at once, among them some that are not signed right."""
+    folder = project(root, "bundle_libraries = true\n")
+    old, away = "-mmacosx-version-min=14.0", root / "libs"
+    away.mkdir()
+    (root / "one.c").write_text("int one(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "one.c", "-install_name", away / "lib0.dylib", "-Wl,-headerpad,0x1000", "-o", root / "one.dylib")
+    names = [f"lib{i}.dylib" for i in range(205)]
+
+    def named(name):
+        shutil.copy(root / "one.dylib", away / name)
+        run("install_name_tool", "-id", away / name, away / name)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(named, names))
+    run("codesign", "--remove-signature", away / "lib7.dylib")
+    (root / "main.c").write_text("int one(void); int main(void) { return one() - 1; }\n")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", *[away / n for n in names], "-o", linked)
+    run(SEAL, "build", "--binary", linked, folder)
+    app = folder / "dist/Tiny Tool.app"
+    copies = sorted((app / "Contents/Frameworks").iterdir())
+    assert [p.name for p in copies] == sorted(names)
+    said = run("otool", "-m", "-L", app / "Contents/MacOS/tiny-tool", *copies)
+    assert str(away) not in said, said
+    run("codesign", "--verify", "--strict", *copies)
+    run("codesign", "--verify", "--deep", "--strict", app)
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
+
+
 def bundled_frameworks(root):
     """Frameworks are copied whole, with only the version in use and nothing that is for compiling."""
     folder = project(root, "bundle_libraries = true\n")
@@ -2750,7 +2780,9 @@ int main(int n, char **said) {
     def start(word, *before):
         there = set(running(program))
         child = subprocess.Popen([*before, SEAL, "run", "--no-build", folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
-        assert f"word [{word}]" in child.stdout.readline()
+        # The app's two outputs come through two pipes, so either line can be first.
+        said = child.stdout.readline() + child.stdout.readline()
+        assert f"word [{word}]" in said and "a complaint" in said, said
         return child, (set(running(program)) - there).pop()
 
     def stop(child, pid):
@@ -4377,7 +4409,7 @@ def inspects_downloads(root):
 
 CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
+         outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 
 def main():
