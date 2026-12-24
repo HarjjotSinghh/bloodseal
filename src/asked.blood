@@ -1,0 +1,44 @@
+/// Reading the command line, with a few more ways to ask for help than the parser has.
+namespace bloodseal
+
+/// All words after `bloodseal`.
+pub fn all_words() -> Vec<str> needs { std.sys.Env } {
+    let words: Vec<str> = []
+    for i in 0..65536 { words.push(std.sys.Env.arg(i) ?? break) }
+    words
+}
+
+/// The words after the first `--`: they are for the app.
+pub fn words_after_dashes(words: Vec<str>) -> Vec<str> {
+    let after: Vec<str> = []
+    let passed = false
+    for word in words { if passed { after.push(word.clone()) } else if word == "--" { passed = true } }
+    after
+}
+
+/// The command in `words`, or what to print in place of one.
+pub fn read_command(words: Vec<str>) -> Cli fails { cli.Usage } {
+    let first = if words.is_empty() { "help" } else { words[0].clone() }
+    if first == "help" { return parsed(if words.len() < 2 { ["--help"] } else { [words[1].clone(), "--help"] })? }
+    if first == "-v" { return parsed(["--version"])? }
+    for word in words {
+        if word == "--" { break }
+        if word != "--release" { continue }
+        fail cli.refuse("error: bloodseal has no --release, because every build is already optimized\n  fix: leave it out${if first == "run" { ", or put -- before it if it is for the app" } else { "" }}")
+    }
+    parsed(words)?
+}
+
+priv fn parsed(words: Vec<str>) -> Cli fails { cli.Usage } {
+    cli.parse_versioned<Cli>("bloodseal", VERSION, words) catch { u => fail without_dashes(move u, words) }
+}
+
+/// The parser suggests `--` for every flag it doesn't know. Only `run` has something to pass on.
+priv fn without_dashes(move u: cli.Usage, words: Vec<str>) -> cli.Usage {
+    if words[0] == "run" { return u }
+    let .Error { err } = u.kind.clone() else { return u }
+    let .UnknownFlag { cmd, flag, suggestion, .. } = err else { return u }
+    let spec = cli.with_version(cli.describe<Cli>("bloodseal"), VERSION)
+    let plain = cli.ParseError.UnknownFlag { cmd, flag: flag.clone(), suggestion: suggestion.clone(), pass_through_tip: false }
+    cli.Usage { message: cli.render_error(spec, plain, spec.error_style), usage: u.usage.clone(), code: u.code, kind: .Error { err: plain } }
+}

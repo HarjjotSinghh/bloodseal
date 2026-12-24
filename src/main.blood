@@ -123,17 +123,6 @@ priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.
     }
 }
 
-/// The words after the first `--` on the command line.
-priv fn words_after_dashes() -> Vec<str> needs { std.sys.Env } {
-    let after: Vec<str> = []
-    let passed = false
-    for i in 1..65536 {
-        let word = std.sys.Env.arg(i) ?? break
-        if passed { after.push(word) } else if word == "--" { passed = true }
-    }
-    after
-}
-
 /// What `dmg`, `zip` and `install` have in common.
 priv struct Making {
     binary: str,
@@ -261,7 +250,7 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
         .Run { binary, sign, no_build, watch: again, words } => {
             if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
             if again && (no_build || !binary.is_empty()) { fail Problem { message: "--watch builds the app, so it can't be used with ${if no_build { "--no-build" } else { "--binary" }}" } }
-            let asked = launch_words(words, words_after_dashes())?
+            let asked = launch_words(words, words_after_dashes(all_words()))?
             if again { watch(asked.folder, asked.args, sign)?; return 0 }
             let p = open_project(asked.folder)?
             let c = load_config(p)?
@@ -353,11 +342,10 @@ priv fn run(command: Cli) -> u8 needs { Handover, std.sys.Clock, std.sys.Env, st
 pub fn main() -> u8 {
     provide { std.sys.Host, Handover } {
         std.sys.Process.ignore_sigpipe()
-        cli.run_as<Cli>("bloodseal", VERSION) { command =>
-            try { run(command)? } catch { e => {
-                std.sys.Stdio.eprintln("bloodseal: ${e.text()}")
-                1
-            } }
-        }
+        let command = read_command(all_words()) catch { u => return cli.report(u) }
+        try { run(command)? } catch { e => {
+            std.sys.Stdio.eprintln("bloodseal: ${e.text()}")
+            1
+        } }
     }
 }

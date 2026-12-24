@@ -1,0 +1,36 @@
+namespace bloodseal
+
+priv fn answer(words: Vec<str>) -> cli.Usage {
+    let _ = read_command(words) catch { u => return u }
+    cli.refuse("nothing was wrong")
+}
+
+test "help and the version answer to more than one name" {
+    let page = answer(["--help"])
+    assert page.code == 0 && page.message.contains("doctor")
+    assert answer([]).message == page.message && answer([]).code == 0
+    assert answer(["help"]).message == page.message
+    assert answer(["help", "build"]).message == answer(["build", "--help"]).message
+    assert answer(["-v"]).message == answer(["--version"]).message
+    assert answer(["help", "biuld"]).code == 2
+}
+
+test "only run has something to pass on after two dashes" {
+    assert !answer(["build", "--fast"]).message.contains("-- --fast")
+    assert answer(["build", "--fast"]).message.contains("--fast")
+    assert answer(["run", "--fast"]).message.contains("-- --fast")
+}
+
+test "every build is optimized already" {
+    for command in ["build", "run", "dmg"] {
+        let said = answer([command.clone(), "--release"])
+        assert said.code == 2 && said.message.contains("already optimized")
+    }
+    // This one is for the app.
+    assert answer(["run", "--", "--release"]).message.contains("nothing was wrong")
+}
+
+test "the words after the first two dashes are for the app" {
+    assert words_after_dashes(["run", "here", "--", "a", "--", "b"]) == ["a", "--", "b"]
+    assert words_after_dashes(["run", "here"]).is_empty()
+}
