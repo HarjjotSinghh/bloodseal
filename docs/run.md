@@ -28,6 +28,6 @@ Every file in the project counts, not only code, and in a workspace those of the
 - linked folders
 - folders named `dist`, `out` or `node_modules`
 
-When the app itself keeps writing a file in its project, bloodseal notices after three builds and leaves that file out. If only your `before_build` script reads a file, save it after the script has run, or the change waits for the next build.
+When the app itself writes a file in its project soon after it opens, bloodseal notices after about three builds and leaves that file out. One that it writes later opens the app again each time, so keep such a file outside the project. If only your `before_build` script reads a file, save it after the script has run, or the change waits for the next build.
 
 `--watch` is for apps. A tool runs in your terminal, and `bloodseal run` hands the terminal over to it.
