@@ -151,9 +151,10 @@ pub fn links_into(app: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } f
     // Such a folder may be a link itself, which `-H` follows.
     let args: Vec<str> = ["-H"]
     for f in command_folders() { args.push(f.clone()) }
-    for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*"] { args.push(a.clone()) }
-    // It complains about folders that aren't there, which is fine.
-    [link.clone() for link in ask("/usr/bin/find", args, "")?.out.split("\n") if !link.is_empty()]
+    for a in ["-maxdepth", "1", "-type", "l", "-lname", "$pattern*", "-print0"] { args.push(a.clone()) }
+    // It complains about folders that aren't there, which is fine. A name may have a line break in it,
+    // and half of such a name could be another file.
+    [link.clone() for link in ask("/usr/bin/find", args, "")?.out.split("\0") if !link.is_empty()]
 }
 
 /// Takes away the links to commands that an earlier version of the app at `app` had and this one

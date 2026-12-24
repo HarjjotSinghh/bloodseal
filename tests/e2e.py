@@ -1519,6 +1519,9 @@ def uninstall(root):
         seal("install", "--binary", waits)
         (own / "again").symlink_to(app / "Contents/Resources/bin/tiny")
         (own / "other").symlink_to("/nowhere/at/all")
+        # A name can have a line break in it, and what comes before it is another file here.
+        (own / "mine").write_text("x")
+        (own / "mine\nbin").symlink_to(app / "Contents/Resources/bin/tiny")
         shutil.copytree(app, apps / "Other.app")
         library = home / "Library"
         saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool"]
@@ -1554,12 +1557,12 @@ def uninstall(root):
         assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "dist", folder, code=1, env=env)
         (disk / "built").symlink_to(folder / "dist")
         assert "is where the app was built" in run(SEAL, "uninstall", "--to", disk / "built", folder, code=1, env=env)
-        assert app.is_dir() and sorted(os.listdir(own)) == ["again", "other", "tiny"]
+        assert app.is_dir() and sorted(os.listdir(own)) == ["again", "mine", "mine\nbin", "other", "tiny"]
 
         said = seal("uninstall")
         assert f"Moved {app} to the Trash\n" in said and f"Took away {own}/tiny," in said and f"Took away {own}/again," in said, said
         assert [l.strip() for l in said.splitlines()[-2:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
-        assert os.listdir(apps) == ["Other.app"] and os.listdir(own) == ["other"]
+        assert os.listdir(apps) == ["Other.app"] and sorted(os.listdir(own)) == ["mine", "other"]
         assert (gone / "Contents/MacOS/tiny-tool").is_file() and (folder / "dist/Tiny Tool.app").is_dir()
 
         # Links that stayed behind when someone dragged the app away.
