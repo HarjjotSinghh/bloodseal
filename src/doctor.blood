@@ -103,9 +103,9 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
 }
 
-priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    if c.sign_with.is_empty() { return }
-    let found: Result<Signer, Problem> = try find_signer(.None, c)
+priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if c.sign_with.is_empty() && asked is .None { return }
+    let found: Result<Signer, Problem> = try find_signer(asked, c)
     match found {
         .Err(e) => bad(mut all, e.message, e.fix),
         .Ok(s) => {
@@ -117,8 +117,8 @@ priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str) needs { std.s
     }
 }
 
-/// Everything there is to say about the app in `p`.
-pub fn examine(p: Project, out: str) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Everything there is to say about the app in `p`. `asked` is the signer named on the command line.
+pub fn examine(p: Project, out: str, asked: Option<str>) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let all: Vec<Finding> = []
     look_at_tools(mut all)?
     look_at_compiler(mut all, p)?
@@ -130,7 +130,7 @@ pub fn examine(p: Project, out: str) -> Vec<Finding> needs { std.sys.Env, std.sy
             look_at_icon(mut all, p, c)
             let folder = if out.is_empty() { "${p.folder}/dist" } else { out.clone() }
             look_at_app(mut all, p, c, "$folder/${c.name}.app")?
-            look_at_signer(mut all, c, "$folder/${c.name}.app")?
+            look_at_signer(mut all, c, "$folder/${c.name}.app", asked)?
             for app in stranded_apps(folder)? { note(mut all, "a stopped build left your last app in $app", "move it back if you need it, then delete that folder") }
         }
     }

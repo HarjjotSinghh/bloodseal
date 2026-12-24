@@ -727,6 +727,14 @@ def github_action(root):
     assert not list(temp.iterdir()), "it left something behind"
     works(CERTIFICATE=certificate, CERTIFICATE_PASSWORD="test", SIGN="-")
     assert "adhoc" in signature(app)
+    # What docs/github.md says to do for pull requests from forks, which get no certificate.
+    plain = settings.read_text()
+    settings.write_text('sign_with = "Apple Development"\n' + plain)
+    works(SIGN="-")
+    assert "adhoc" in signature(app)
+    stops_at = run(script, env=env, code=1)
+    assert "no certificate for signing" in stops_at, stops_at
+    settings.write_text(plain)
     stops("certificate-password", CERTIFICATE=certificate, CERTIFICATE_PASSWORD="wrong")
     stops("not base64", CERTIFICATE="!")
     stops("no package.blood", APP_FOLDER=str(root))
