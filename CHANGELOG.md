@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- `command = "lamp"` lets people start your app from the terminal. `bloodseal install` and the Homebrew cask link the command for them. It starts the program in a way that keeps its id and resources, which a plain link to the program loses. See [docs/config.md](docs/config.md#terminal-command).
+
 ## 0.8.0
 
 - `bundle_libraries = true` copies the libraries your program loads into the app, along with the ones they load, and points the program at the copies. An app that uses a library from Homebrew then opens on Macs without it. See [docs/config.md](docs/config.md#libraries).

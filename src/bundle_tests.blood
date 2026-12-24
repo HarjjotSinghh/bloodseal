@@ -72,6 +72,12 @@ test "where a program looks for libraries" {
     assert search_folders(said) == ["@loader_path/my (new) libs"]
 }
 
+test "terminal commands" {
+    for good in ["lamp", "g++", "x86_64-lamp", "7z", "a.b"] { assert is_command(good) }
+    for bad in ["", "-lamp", ".lamp", "la mp", "bin/lamp", "lamp$$x", "lämp"] { assert !is_command(bad) }
+    assert shell_word("/Ann's Apps") == "'/Ann'\\''s Apps'"
+}
+
 test "GitHub names" {
     for remote in ["https://github.com/Ann-Lee/lamp.git\n", "git@github.com:Ann-Lee/lamp.git", "ssh://git@github.com/Ann-Lee/lamp"] { assert github_owner(remote) == "Ann-Lee" }
     for remote in ["", "https://github.com/", "https://gitlab.com/ann/lamp.git", "https://github.com.example.org/ann/lamp", "/Users/ann/lamp.git"] { assert github_owner(remote) == "" }

@@ -325,6 +325,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     // The icon first: it is quick, and a bad one should not cost a whole build.
     if !c.icon.is_empty() { make_icns(own_file(p, "the icon ${c.icon}", c.icon)?, c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
     copy_resources(p, c, resources)?
+    if !c.command.is_empty() { add_command(bundle, c)? }
 
     if options.binary.is_empty() { compile(p, c, program)? }
     else { copy_plain(options.binary, options.binary, program)? }

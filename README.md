@@ -45,7 +45,7 @@ icon = "icon.png"
 min_macos = "15.0"
 ```
 
-The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files, menu bar apps, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
+The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files, menu bar apps, a command for the terminal, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
 
 `doctor` prints one line per check and exits with 1 if it finds a problem, so it works in CI:
 

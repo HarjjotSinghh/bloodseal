@@ -1,0 +1,74 @@
+/// The app's own terminal command: a small script in the app that starts its program, and the link
+/// that `install` makes to it.
+namespace bloodseal
+
+/// Where the script is in the app.
+pub const COMMANDS: str = "Contents/Resources/bin"
+
+/// Whether `s` is easy to type and safe as a file name.
+pub fn is_command(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = std.text.byte(s, i)
+        if !(is_letter_or_digit(b) || i > 0 && (b == 43 || b == 45 || b == 46 || b == 95)) { return false }
+    }
+    !s.is_empty() && s.len() <= 64
+}
+
+/// The script. macOS takes a program that was started through a link for one outside any app, without
+/// the app's id and resources, so the script looks up where the app really is.
+pub fn command_script(c: Config) -> str {
+    let lines: Vec<str> = [
+        "#!/bin/sh",
+        "# Starts the app from the terminal. A link to this file works too.",
+        "me=\"$$0\"",
+        "while [ -L \"$$me\" ]; do",
+        "    to=\"$$(/usr/bin/readlink \"$$me\")\"",
+        "    case \"$$to\" in",
+        "        /*) me=\"$$to\" ;;",
+        "        *) me=\"$${me%/*}/$$to\" ;;",
+        "    esac",
+        "done",
+        "here=\"$$(cd \"$${me%/*}/../../MacOS\" && pwd -P)\" || exit 1",
+        "exec \"$$here/${program_name(c)}\" \"$$@\"",
+        "",
+    ]
+    join(lines, "\n")
+}
+
+/// Puts the script in the app being built, once its resources are there.
+pub fn add_command(bundle: str, c: Config) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = "$bundle/$COMMANDS"
+    let script = "$folder/${c.command}"
+    if is_there(script)? { fail Problem { message: "the resource \"bin\" already has a file called ${c.command}, the name of the app's command", fix: "rename the file, or the command" } }
+    std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not make a place for the command", e) }
+    std.sys.write_text(script, command_script(c)) catch { e => fail io_problem("could not write the command", e) }
+    let _ = must("setting file permissions", "/bin/chmod", ["755", script], "")?
+}
+
+/// `s` as one word for the shell.
+pub fn shell_word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// Makes the command of the app at `app` work in the terminal, when there is a folder for that which
+/// needs no password. Gives what to tell the person.
+pub fn link_command(c: Config, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let script = "$app/$COMMANDS/${c.command}"
+    let ours = "/${c.name}.app/$COMMANDS/${c.command}"
+    let home = std.sys.Env.var("HOME") ?? ""
+    // Folders people keep commands in. The others on the PATH belong to macOS or to other tools.
+    let places: Vec<str> = ["/usr/local/bin"]
+    if home.starts_with("/") { places.push("$home/.local/bin"); places.push("$home/bin") }
+    let best = ""
+    for entry in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if !entry.starts_with("/") { continue }
+        let folder = std.path.normalize(entry)
+        let link = "$folder/${c.command}"
+        let leads = ask("/usr/bin/readlink", [link.clone()], "")?.out.trim()
+        if !leads.ends_with(ours) && (!leads.is_empty() || is_there(link)?) {
+            return "note: $link is another command, so typing ${c.command} won't start the app"
+        }
+        if best.is_empty() && places.contains(folder) && ask("/bin/test", ["-d", folder.clone(), "-a", "-w", folder.clone()], "")?.ok { best = folder.clone() }
+    }
+    if best.is_empty() { return "To start it by typing ${c.command}, run: sudo mkdir -p /usr/local/bin && sudo ln -sfh ${shell_word(script)} /usr/local/bin/${c.command}" }
+    let _ = must("linking the command", "/bin/ln", ["-sfh", script, "$best/${c.command}"], "")?
+    "Type ${c.command} in the terminal to start it (linked in $best)"
+}

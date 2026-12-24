@@ -60,7 +60,12 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
     out.push("  url \"$folder/$file\"\n  name ${ruby_text(c.name)}\n  desc ${ruby_text(c.about)}\n  homepage \"${c.homepage}\"\n\n")
     // In the order `brew style` wants.
     out.push("$arch  depends_on $oldest\n\n")
-    out.push("  app ${ruby_text("${c.name}.app")}\n\n")
+    out.push("  app ${ruby_text("${c.name}.app")}\n")
+    if !c.command.is_empty() {
+        let inside = std.text.strip_prefix(ruby_text("${c.name}.app/$COMMANDS/${c.command}"), "\"") ?? ""
+        out.push("  binary \"#{appdir}/$inside\n")
+    }
+    out.push("\n")
     out.push("  uninstall quit: \"${c.id}\"\n\n")
     out.push("  zap trash: [\n")
     out.push("    \"~/Library/Caches/${c.id}\",\n    \"~/Library/HTTPStorages/${c.id}\",\n    \"~/Library/Preferences/${c.id}.plist\",\n    \"~/Library/Saved Application State/${c.id}.savedState\",\n  ]\n")

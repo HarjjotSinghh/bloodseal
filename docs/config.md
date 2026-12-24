@@ -32,6 +32,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
 | `bundle_libraries` | `false` | `true` copies the libraries the program loads into the app, unless they come with macOS. See [below](#libraries). |
+| `command` | none | What to type in the terminal to start the app, such as `"lamp"`. See [below](#terminal-command). |
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
 | `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
 | `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
@@ -73,6 +74,29 @@ Three things to know:
 - The library's license may ask you to include its text or offer its source. `resources` can carry the text.
 
 Frameworks, the folders whose names end in `.framework`, aren't copied.
+
+## Terminal command
+
+Some apps are useful in the terminal too, to open a file or to print something:
+
+```toml
+command = "lamp"
+```
+
+The app then holds a small script, `Contents/Resources/bin/lamp`, that starts its program and hands it the words that came after `lamp`. A link to the script works as well. A link to the program itself is no good: macOS then takes the program for one outside any app, and it can't find its id or its resources.
+
+How people get the command:
+
+- `bloodseal install` makes a link in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. When there is none, it prints the line that makes the link with `sudo`. It leaves another command with the same name alone.
+- The cask from `bloodseal cask` has Homebrew make the link, and remove it with the app.
+- From a `.dmg` there is no link. Tell people to run this once:
+
+  ```sh
+  sudo mkdir -p /usr/local/bin
+  sudo ln -s /Applications/Lamp.app/Contents/Resources/bin/lamp /usr/local/bin/lamp
+  ```
+
+When the app is started this way, macOS asks its permission questions for the terminal and not for your app.
 
 ## Permissions
 

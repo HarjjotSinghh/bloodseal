@@ -1272,6 +1272,69 @@ def bundled_libraries(root):
     assert not (app / "Contents/Frameworks").exists()
 
 
+def terminal_command(root):
+    """`command` starts the app's program from the terminal, and the program still knows which app it is in."""
+    name = "Ann's $HOME Tool"
+    folder = project(root, 'command = "tiny"\n', name=name)
+    (root / "who.m").write_text("""#import <Foundation/Foundation.h>
+int main(int count, char **words) {
+    printf("%s", (NSBundle.mainBundle.bundleIdentifier ?: @"no app").UTF8String);
+    for (int i = 1; i < count; i++) printf("|%s", words[i]);
+    return 3;
+}
+""")
+    who = root / "who"
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "who.m", "-framework", "Foundation", "-o", who)
+    home, apps, other = root / "home", root / "apps", root / "other"
+    own = home / ".local/bin"
+    other.mkdir()
+
+    def install(*path, code=0):
+        return run(SEAL, "install", "--binary", who, "--to", apps, folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+    app = apps / f"{name}.app"
+    script = app / "Contents/Resources/bin/tiny"
+
+    # Nowhere to put a link: the line it prints makes one.
+    said = install("/usr/bin", "/bin", own)
+    line = said.split("run: ")[1].strip()
+    assert line.startswith("sudo mkdir -p /usr/local/bin && sudo ln -sfh "), said
+    by_hand = root / "by hand"
+    run("/bin/sh", "-c", line.split("&& sudo ")[1].replace("/usr/local/bin/tiny", f"'{by_hand}'"))
+    assert run(by_hand, "a b", "$x", "", code=3) == "com.test.tiny|a b|$x|"
+
+    # In a folder of your own on the PATH, and again for the next version.
+    own.mkdir(parents=True)
+    for _ in range(2):
+        said = install("/usr/bin", "/bin", other, own)
+        assert f"Type tiny in the terminal to start it (linked in {own})" in said, said
+        assert os.readlink(own / "tiny") == str(script) and os.listdir(other) == []
+    assert run("/bin/sh", "-c", "tiny 'a  b'", env={**ENV, "PATH": f"/bin:{own}"}, code=3) == "com.test.tiny|a  b"
+    (other / "again").symlink_to("../home/.local/bin/tiny")
+    assert run("/bin/sh", "-c", "./again", cwd=other, code=3) == "com.test.tiny"
+    assert run("./tiny", cwd=script.parent, code=3) == "com.test.tiny"
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+    # Someone else's command stays, wherever on the PATH it is.
+    (other / "tiny").write_text("mine")
+    assert f"note: {other}/tiny is another command" in install(own, other)
+    (own / "tiny").unlink()
+    (own / "tiny").symlink_to("/nowhere/at/all")
+    assert f"note: {own}/tiny is another command" in install("/usr/bin", own)
+    assert os.readlink(own / "tiny") == "/nowhere/at/all" and (other / "tiny").read_text() == "mine"
+
+    # A `bin` among the resources shares its folder, unless a file has the command's name.
+    (folder / "bin").mkdir()
+    (folder / "bin/helper.txt").write_text("x")
+    settings = folder / "bloodseal.toml"
+    settings.write_text('resources = ["bin"]\n' + settings.read_text())
+    install("/usr/bin")
+    assert sorted(os.listdir(script.parent)) == ["helper.txt", "tiny"]
+    (folder / "bin/Tiny").write_text("x")
+    assert "already has a file called tiny" in install("/usr/bin", code=1)
+    settings.write_text(settings.read_text().replace('"tiny"', '"ti ny"'))
+    assert "can't be a command" in install("/usr/bin", code=1)
+
+
 def first_run(root):
     folder = project(root)
     (folder / "bloodseal.toml").unlink()
@@ -1506,8 +1569,9 @@ def homebrew(root):
 SEEN = {}
 def cask(token) SEEN["token"] = token; yield end
 def version(v = nil) v ? SEEN["version"] = v : SEEN["version"] end
-%w[sha256 url name desc homepage app caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
+%w[sha256 url name desc homepage app binary caveats].each { |k| define_singleton_method(k) { |v| SEEN[k] = v } }
 %w[depends_on uninstall zap].each { |k| define_singleton_method(k) { |v| (SEEN[k] ||= {}).merge!(v) } }
+def appdir() "/Applications" end
 load ARGV[0]
 puts JSON.generate(SEEN)
 """)
@@ -1520,6 +1584,9 @@ puts JSON.generate(SEEN)
 
     # The address git clones from is not the one GitHub serves downloads at.
     plain = settings.read_text()
+    settings.write_text(plain + 'command = "tiny"\n')
+    run(SEAL, "cask", folder)
+    assert json.loads(run("/usr/bin/ruby", "-Ku", root / "read.rb", cask))["binary"] == f"/Applications/{seen['app']}/Contents/Resources/bin/tiny"
     settings.write_text(plain.replace("someone/tiny", "someone/tiny.git"))
     run(SEAL, "cask", folder)
     assert f'url "https://github.com/someone/tiny/releases/download/' in cask.read_text(), cask.read_text()
@@ -1652,7 +1719,7 @@ def release_workflow(root):
 
 CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, first_run, no_compiler, broken_tools, not_a_program, odd_names]
+         outside_library, bundled_libraries, terminal_command, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 
 
 def main():
