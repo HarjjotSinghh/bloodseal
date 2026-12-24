@@ -5,7 +5,7 @@
 Add it in the folder with your `package.blood`:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.26.0 --path login --allow-ffi
+blood pkg add github:HarjjotSinghh/bloodseal@v0.27.0 --path login --allow-ffi
 ```
 
 `--allow-ffi` lets the package call macOS itself, because Blood has no function of its own for this. The package uses no files, no network and no other programs.

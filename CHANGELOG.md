@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.0
+
+- `bloodseal bump minor` raises your app's version for the next release in every file that has it, and gives an "Unreleased" heading in your changelog the new number. It then shows the git commands for the release. `major`, `patch` and an exact version work too. [docs/github.md](docs/github.md#making-a-release) says what it changes.
+
 ## 0.26.0
 
 - This repository now also holds `login`, a small Blood package for an "Open at login" switch. It reads what macOS says, switches it on and off, and opens the Login Items page of System Settings. It needs macOS 13. [docs/login.md](docs/login.md) has a full example.
