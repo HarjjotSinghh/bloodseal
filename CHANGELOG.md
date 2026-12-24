@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.0
+
+- Apps and tool archives now come with `THIRD-PARTY-LICENSES.txt`, which has the licenses of the packages in your program, of Blood's own library and of copied Homebrew libraries. Most licenses ask for that. bloodseal finds the texts by itself and names the ones it can't find. `licenses = false` leaves the file out; [docs/config.md](docs/config.md#licenses-of-others) has the details.
+
 ## 0.21.0
 
 - macOS can show your app's name, its copyright line and the reasons for its permissions in people's own language. Add a table such as `[translations.de]` to `bloodseal.toml`; [docs/config.md](docs/config.md#other-languages) shows how.

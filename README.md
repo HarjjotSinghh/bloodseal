@@ -78,7 +78,7 @@ bloodseal install         # builds it and puts it in a folder on your PATH
 bloodseal tar             # builds it, then packs dist/count-macos-arm64.tar.gz
 ```
 
-`bloodseal run` hands your terminal over to the tool, so input, pipes, Ctrl-C and exit codes work as they will for everyone else. The build prints a few lines first, so add `--no-build` when another program reads the output. `tar` puts your `LICENSE` file in the archive and writes a checksum next to it. With a `homepage` and an `about` in the settings, it also writes the formula for [Homebrew](docs/homebrew.md#command-line-tools).
+`bloodseal run` hands your terminal over to the tool, so input, pipes, Ctrl-C and exit codes work as they will for everyone else. The build prints a few lines first, so add `--no-build` when another program reads the output. `tar` puts your `LICENSE` file and the [licenses of the packages you use](docs/config.md#licenses-of-others) in the archive, and writes a checksum next to it. With a `homepage` and an `about` in the settings, it also writes the formula for [Homebrew](docs/homebrew.md#command-line-tools).
 
 ## On GitHub
 
@@ -106,7 +106,7 @@ about = "Switches a lamp on and off"
 People who have your app don't hear about the next version by themselves. This repository also holds `updates`, a small Blood package that lets your app or tool ask GitHub, once a day at most, whether there is a newer release:
 
 ```sh
-blood pkg add github:HarjjotSinghh/bloodseal@v0.21.0 --path updates --caps Clock,Env,Fs,Process
+blood pkg add github:HarjjotSinghh/bloodseal@v0.22.0 --path updates --caps Clock,Env,Fs,Process
 ```
 
 It downloads and installs nothing. [docs/updates.md](docs/updates.md) has a full example of each kind and says what is sent.

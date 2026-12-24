@@ -33,6 +33,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
 | `bundle_libraries` | `false` | `true` copies the libraries the program loads into the app, unless they come with macOS. See [below](#libraries). |
+| `licenses` | `true` | Puts a file with the licenses of the packages and libraries in the program into the app. `false` leaves it out. See [below](#licenses-of-others). |
 | `open_help` | `true` | Puts a text file in the `.dmg` that says how to open an app Apple hasn't checked. `false` leaves it out. An app signed with a Developer ID never gets it, because you can have Apple check that one: see [signing.md](signing.md). |
 | `command` | none | What to type in the terminal to start the app, such as `"lamp"`. See [below](#terminal-command). |
 | `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
@@ -80,9 +81,21 @@ Some things to know:
 - Programs and libraries in `resources` are covered too, such as an `ffmpeg` that your app starts. What they link to goes into the app, and the copies in the app load it from there. When something they need can't be copied, the build says so and leaves that program as it was. A library for a newer macOS than your app promises gets a note when only the resources need it, and stops `dmg` when the app's own program does. Nested apps, frameworks and plugins among the resources bring their own libraries, so bloodseal doesn't look into those.
 - A library has to be for every processor the program is for. The build stops when one isn't.
 - `--no-build` packs the copies from the last build. After you change a library, build again.
-- The library's license may ask you to include its text or offer its source. `resources` can carry the text.
+- The app gets the licenses of libraries from Homebrew, [as below](#licenses-of-others). For a library from elsewhere, add the text to `resources`. Some licenses, such as the LGPL, also ask you to offer the library's source.
 
 Frameworks, the folders whose names end in `.framework`, are copied too, such as SDL3's. The app gets the version your program links to, without the headers. bloodseal signs the programs inside a framework, but doesn't check what they need. Homebrew's Python can't be copied this way, because parts of it are links to other folders on your Mac.
+
+## Licenses of others
+
+Your program contains more than your own code: Blood's own library, and each package from `package.lock` that isn't only for tests. Most of their licenses ask for a copy of the text wherever the program goes. bloodseal collects them in one file, `THIRD-PARTY-LICENSES.txt`. An app has it in `Contents/Resources`, where your code can open it to show it to people. A tool's archive has it next to the program, and the Homebrew formula installs it.
+
+- For a package, bloodseal takes the files with names such as `LICENSE`, `COPYING` and `NOTICE` from its repository, at the commit you use. It reads them from the copy that Blood keeps on your Mac. Git downloads the ones that copy doesn't have yet.
+- For Blood's own library, it takes those that lie beside the compiler.
+- For a library copied from Homebrew, it takes those in Homebrew's folder for it.
+
+A build says which licenses it can't find, and goes on. A license that is only mentioned in a README or at the top of a source file isn't found, and neither is one for things you copied into your own code. For full control, write a `THIRD-PARTY-LICENSES.txt` yourself and name it in `resources`: an app then gets yours. `licenses = false` leaves the file out.
+
+This saves you the collecting. Whether you may use a package, and what else its license asks for, is still for you to check.
 
 ## Command-line tools
 
@@ -95,10 +108,10 @@ command = "count"
 
 With `kind = "tool"`, a build makes one signed program with no app around it, here `dist/count`. `command` is what people type to run it. Without that setting it's the name in lowercase with dashes, `line-count`. The `id` goes into the signature.
 
-These settings work for tools too: `name`, `id`, `version`, `min_macos`, `entry`, `command`, `sign_with`, `build_flags`, `before_build`, `homepage`, `about` and `downloads`. The others describe an app, and bloodseal stops when it finds one of them.
+These settings work for tools too: `name`, `id`, `version`, `min_macos`, `entry`, `command`, `sign_with`, `build_flags`, `before_build`, `licenses`, `homepage`, `about` and `downloads`. The others describe an app, and bloodseal stops when it finds one of them.
 
 - `bloodseal install` puts a copy of the tool in the first folder on your PATH that you can write to, out of `/usr/local/bin`, `~/.local/bin` and `~/bin`. `--to` names another folder. It replaces an earlier version of the same tool, and never another program.
-- `bloodseal tar` packs the tool and your `LICENSE` file as `dist/count-macos-arm64.tar.gz`. There is no version in that name, so a link to your newest release on GitHub stays the same. It stops when the tool needs libraries that other Macs don't have, because a tool can't bring any along.
+- `bloodseal tar` packs the tool, your `LICENSE` file and the [licenses of others](#licenses-of-others) as `dist/count-macos-arm64.tar.gz`. There is no version in that name, so a link to your newest release on GitHub stays the same. It stops when the tool needs libraries that other Macs don't have, because a tool can't bring any along.
 - The formula it can write for Homebrew is described in [homebrew.md](homebrew.md#command-line-tools).
 
 macOS blocks a tool that was downloaded in a browser and that Apple hasn't checked. Homebrew and `curl` don't set the mark it goes by. Others can take the mark away with `xattr -d com.apple.quarantine count`.
