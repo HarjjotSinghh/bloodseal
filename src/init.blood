@@ -103,7 +103,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str need
         id: if id.is_empty() { "${if owned.is_empty() { PLACEHOLDER_ID } else { owned }}${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,
         icon: picture,
-        resources: left_out(p, wanted(p)?, [])?,
+        resources: left_out(p, wanted(p), []).here,
         version: if p.manifest.version.is_empty() { "0.1.0" } else { "" },
         name: called,
     }

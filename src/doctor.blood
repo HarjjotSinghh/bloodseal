@@ -107,7 +107,7 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
         let found = try own_file(p, "resource \"$r\"", r)
         if found is .Err(e) { bad(mut all, e.message, e.fix) }
     }
-    if wanted_fault(p, c)? is .Some(fault) { note(mut all, fault.message, fault.fix) }
+    if wanted_fault(p, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
 }
 
 priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {

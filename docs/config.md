@@ -41,7 +41,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `about` | none | What the app does, in 80 characters or fewer. |
 | `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
 
-`bloodseal init` fills in `resources` when your code names what it wants, as in `"$here/../Resources/fonts"`, and the project has a file or folder of that name, either loose or in `assets` or `resources`. When the code builds the name while it runs, bloodseal can't know it, and `doctor` only reminds you to check.
+`bloodseal init` fills in `resources` when your code names what it wants, as in `"$here/../Resources/fonts"`, and the project has a file or folder of that name, either loose or in `assets` or `resources`. When the code builds the name while it runs, or puts the path together from pieces, as in `join(up, "Resources", "fonts")`, bloodseal can't know it. `doctor` and the build tell you about files your code names that the app won't have. That is a note, and never stops a build.
 
 Paths start from the app's folder. In a workspace they can lead to anywhere in it, so `icon = "../../assets/icon.png"` works; without a `workspace.blood` they can't leave the app's folder. Links count as what they lead to. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
 

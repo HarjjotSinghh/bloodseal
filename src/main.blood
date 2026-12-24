@@ -72,12 +72,12 @@ pub enum Cli {
     },
 }
 
-priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn tell_built(b: Built, p: Project, c: Config, by: Signer) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     say("Built ${b.app}")
     if !by.is_ad_hoc() { say("Signed by ${by.name}") }
     if outside_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
     if minimum_fault(b.asks, c) is .Some(fault) { say("warning: ${fault.message}") }
-    if wanted_fault(p, c)? is .Some(fault) {
+    if wanted_fault(p, c) is .Some(fault) {
         say("note: ${fault.message}")
         say("  fix: ${fault.fix}")
     }
@@ -116,7 +116,7 @@ priv fn make_app(m: Making) -> Made needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let c = load_config(p)?
     let signer = find_signer(m.sign, c)?
     let app = "${out_folder(p, "")?}/${c.name}.app"
-    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, p, c, signer)? }
+    if !m.no_build { tell_built(build_app(p, c, BuildOptions { binary: m.binary.clone(), signer: signer.clone() })?, p, c, signer) }
     Made { project: p, config: c, signer, app }
 }
 
@@ -146,7 +146,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             let signer = find_signer(sign, c)?
-            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, p, c, signer)?
+            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, p, c, signer)
             0
         }
         .Run { binary, sign, no_build, words } => {
@@ -160,7 +160,7 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             }
             else {
                 let signer = find_signer(sign, c)?
-                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, p, c, signer)?
+                tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, p, c, signer)
             }
             launch(app, c, asked.args)?
             0

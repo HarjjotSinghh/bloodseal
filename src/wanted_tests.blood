@@ -11,6 +11,20 @@ test "what the code looks for in Resources" {
     assert !all.others
 }
 
+test "paths that don't lead into the app's Resources" {
+    let all = Wanted { names: [] }
+    for line in ["let x = 1 // was \"../Resources/old\"", "\"$$up/Resources/../Frameworks/x\"", "\"/System/Library/Frameworks/Foo.framework/Resources/docs/a\"", "\"$$up/Foo.framework/Resources/docs/a\"", "\"/Library/Resources\"", "\"/Applications/Other.app/Contents/Resources/a/b\""] { read_wanted(mut all, line) }
+    assert all.names.is_empty()
+    assert !all.others
+}
+
+test "other ways to write such a path" {
+    let all = Wanted { names: [] }
+    for line in ["\"$$h/../Resources/./fonts/x\"", "join(h, \"Resources/sounds\")", "h + \"/Resources/a\"", "h + \"/../Resources/b\"", "h + \"/Contents/Resources/c\"", "f(\"https://example.org\", \"../Resources/d\") // e"] { read_wanted(mut all, line) }
+    assert all.names == ["fonts", "sounds", "a", "b", "c", "d"]
+    assert !all.others
+}
+
 test "names that can't be read from the code" {
     for line in ["\"$$up/../Resources/$$what\"", "\"$$up/../Resources/font-$$size.ttf\"", "\"$$app/Contents/Resources\"", "\"$$up/../Resources/\""] {
         let all = Wanted { names: [] }
