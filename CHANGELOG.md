@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.0
+
+This version was tried on the Blood projects that are public on GitHub, and what went wrong there is fixed.
+
+- `bloodseal init` names a program after what people call it: a package called `lamp.cli` gives Lamp and the command `lamp`, not Lamp Cli and `lamp.cli`. A package called only `app` or `cli` gets the name of its repository.
+- `bloodseal init` no longer writes settings for a package without an `entry`, such as a library or code for a web page. It says so, and names the folders in the project that have a program. `doctor` and the build say the same. In a top folder without a `package.blood`, you get to see those folders too.
+- The hint to use `bloodseal init --tool` now also comes when the code only mentions a word such as Metal or SDL without opening a window.
+- `bloodseal init` tells you when the version in the settings is its own guess, fills in the address of your repository for a tool's `homepage`, and also finds an icon in a `logo` folder or one named after the package.
+- `bloodseal github` no longer tells you to delete a `release.yml` that it didn't write. It points to [the steps for a workflow of your own](https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#a-workflow-of-your-own).
+- When no Blood release is set, `bloodseal github` names the file to put it in, which in a workspace is `workspace.blood`.
+
 ## 0.30.0
 
 - The GitHub Action looks at the finished `.dmg` or `.tar.gz` with `bloodseal inspect` and stops before the release when people on other Macs would have a problem with it. Workflows that `bloodseal github` wrote get this with the new version of the action. `inspect: false` switches it off. [docs/github.md](docs/github.md) says more.

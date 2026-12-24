@@ -1,6 +1,6 @@
 # bloodseal.toml
 
-`bloodseal.toml` sits next to `package.blood`. `bloodseal init` writes a first one. Only `name` and `id` are required, and a setting bloodseal doesn't know is an error, so a typo can't pass unnoticed.
+`bloodseal.toml` sits next to `package.blood`. `bloodseal init` writes a first one, in a folder whose `package.blood` has an `entry`. In a project of several packages, it tells you which folders those are. Only `name` and `id` are required, and a setting bloodseal doesn't know is an error, so a typo can't pass unnoticed.
 
 ```toml
 name = "Lamp"
@@ -19,10 +19,10 @@ microphone = "Lamp listens for a clap to switch the light on."
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
+| `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. `bloodseal init` makes it from the package's name, without an ending such as `.cli` or `.app`. A package called only `app` or `cli` gets the name of your GitHub repository, or else of the project's folder. |
 | `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. `bloodseal init` uses `io.github.you.lamp` when the app was cloned from your GitHub account, and otherwise fills in `com.example.lamp` for you to replace. Without a domain, `io.github.yourname.lamp` is fine. |
 | `kind` | `"app"` | `"tool"` for a program people run in the terminal. See [below](#command-line-tools). |
-| `version` | from `package.blood` | The version people see. One to three numbers with dots. |
+| `version` | from `package.blood` | The version people see. One to three numbers with dots. `bloodseal init` writes `0.1.0` here when `package.blood` has none. |
 | `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. `bloodseal icon` draws a simple one, saves it as `icon.png` and fills in this setting and the next. |
 | `mac_icon_shape` | `false` | `true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. An `.icns` file with this setting is an error. `bloodseal init` turns it on when the PNG it finds has no transparency. |
