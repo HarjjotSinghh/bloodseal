@@ -79,7 +79,7 @@ priv struct Source {
 pub fn watch(folder: str, args: Vec<str>, sign: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Clock } fails { Problem } {
     let first = source_in(folder)?
     let _ = find_signer(sign, first.config)?
-    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    let signals = listen()?
     let app: Option<Running> = .None
     let ended = try rounds(first, args, sign, signals, mut app)
     // After an error the app may still be open, with nobody left to stop it.
@@ -220,6 +220,21 @@ pub fn others(mut own: Own, names: Vec<str>, quick: bool) -> Vec<str> {
         own.twice = twice
     }
     left
+}
+
+/// Prints which of two signals this process ignores: `nohup` starts it without SIGHUP, and a script
+/// without SIGINT when it goes on beside it. A shell that ignores a signal outlives it.
+priv const IGNORED: str = r#"
+for signal in INT HUP; do if /bin/sh -c "kill -$signal \$\$"; then echo $signal; fi; done
+"#
+
+/// Listens for Ctrl-C, a request to end and a closed terminal, but not for what it was told to ignore.
+pub fn listen() -> std.sys.SignalWatcher needs { std.sys.Process, std.sys.Signals } fails { Problem } {
+    let ignored = ask("/bin/sh", ["-c", IGNORED.clone()], "")?.out.clone()
+    let all: Vec<std.sys.Signal> = [.Term]
+    if !ignored.contains("INT") { all.push(.Int) }
+    if !ignored.contains("HUP") { all.push(.Hup) }
+    std.sys.Signals.open(all) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
 }
 
 /// Whether someone asked bloodseal to stop, now or in the next `wait` nanoseconds.

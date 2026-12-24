@@ -2,7 +2,7 @@
 
 `bloodseal run` builds the app and opens it the way Finder does, so macOS shows your app's own permission questions and not your terminal's. What the app prints appears in your terminal.
 
-- Ctrl-C stops the app. So does closing the terminal, or ending bloodseal with `kill`.
+- Ctrl-C stops the app. So does closing the terminal, or ending bloodseal with `kill`. To keep the app open after the terminal closes, start it with `nohup bloodseal run`.
 - What comes after `--` goes to the app: `bloodseal run -- --verbose`.
 - `--no-build` opens the app as it was last built.
 

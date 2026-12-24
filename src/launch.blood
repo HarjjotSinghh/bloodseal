@@ -115,7 +115,7 @@ priv const LOOK: u64 = 50_000_000
 /// or quit with an error is a `Problem`. Ctrl-C, a closed terminal and a request to end stop the app
 /// first, even when they reach only bloodseal.
 pub fn launch(app: str, c: Config, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Problem } {
-    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => fail io_problem("could not listen for Ctrl-C", e) }
+    let signals = listen()?
     let copy: Option<Running> = .None
     let ended = try until_quit(app, c, args, signals, mut copy)
     // Still open when someone asked for its end, or after an error.
