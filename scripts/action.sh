@@ -104,7 +104,12 @@ if [ "$kind" = tool ]; then pack=tar; else pack=dmg; fi
 "$seal" doctor ${SIGN:+--sign "$SIGN"} "$APP_FOLDER" | tee "$work/said-doctor"
 # What the changelog says about this version. A later step reads it, so it can't be in $work.
 changes=""
-if "$seal" notes "$APP_FOLDER" >"$work/changes" 2>/dev/null; then
+if ! "$seal" notes "$APP_FOLDER" >"$work/changes" 2>/dev/null; then
+    : # The release goes ahead without it.
+elif [ "$(LC_ALL=en_US.UTF-8 wc -m <"$work/changes")" -gt 100000 ]; then
+    # GitHub takes 125000 characters, and other notes follow.
+    echo "::warning title=bloodseal::the changelog says too much about this version for a release, so its text is left out"
+else
     changes="$(mktemp "${RUNNER_TEMP:-/tmp}/changes.XXXXXX")"
     cat "$work/changes" >"$changes"
 fi

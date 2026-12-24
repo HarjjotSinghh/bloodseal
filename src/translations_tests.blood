@@ -8,8 +8,8 @@ priv fn no_translation(text: str) -> str {
 }
 
 test "language codes" {
-    for s in ["de", "fil", "pt-BR", "zh-Hans", "zh-Hant-TW", "es-419"] { assert is_language(s) }
-    for s in ["", "d", "german", "DE", "pt-br", "pt_BR", "zh-hans", "de-", "-DE", "de/x", "..", "de-DE-DE-DE"] { assert !is_language(s) }
+    for s in ["de", "fil", "pt-BR", "zh-Hans", "zh-Hant-TW", "es-419", "nb", "yue", "kr"] { assert is_language(s) }
+    for s in ["", "d", "german", "DE", "pt-br", "pt_BR", "zh-hans", "de-", "-DE", "de/x", "..", "de-DE-DE-DE", "jp", "cn-CN", "xx", "eng"] { assert !is_language(s) }
 }
 
 test "translations are read, with the app's own language beside them" {
@@ -34,7 +34,6 @@ test "an app without translations stays as it was" {
     assert !info_plist(c, false, "").contains("LSHasLocalizedDisplayName")
     // Without a name among them Finder has nothing to look up.
     assert !info_plist(parse_config("$SPOKEN[translations.de]\ncopyright = \"Ich\"", "1.0")?, false, "").contains("LSHasLocalizedDisplayName")
-    assert strings_files(parse_config("$SPOKEN[translations.de]\n", "1.0")?).is_empty()
 }
 
 test "the app's own language can be another one" {
@@ -46,7 +45,8 @@ test "the app's own language can be another one" {
 
 test "mistakes in translations are named" {
     assert no_translation("[translations.en]\nname = \"x\"").contains("is the language the app's other texts are in")
-    assert no_translation("[translations.german]\nname = \"x\"").contains("is not a language code")
+    assert no_translation("[translations.german]\nname = \"x\"").contains("is not a language macOS knows")
+    assert no_translation("[translations.de]\n").contains("[translations.de] has no texts")
     assert no_translation("[translations]\nname = \"x\"").contains("must be tables")
     assert no_translation("[translations.de]\nname = 3").contains("must be text")
     assert no_translation("[translations.de]\nname = \" \"").contains("is empty")
@@ -55,4 +55,20 @@ test "mistakes in translations are named" {
     assert no_translation("[translations.de]\ncolour = \"x\"").contains("is not a text macOS shows")
     assert no_translation("[translations.de]\nmenu_bar_only = true").contains("is under [translations.de]")
     assert no_translation("[translations.de]\nmicrophone = \"a\"\nNSMicrophoneUsageDescription = \"b\"").contains("there twice")
+}
+
+priv fn language_hint(text: str) -> str {
+    let _ = parse_config("$SPOKEN$text", "1.0") catch { e => return e.fix }
+    ""
+}
+
+test "a country's code is answered with its language's" {
+    assert language_hint("[translations.jp]\nname = \"x\"") == "did you mean ja?"
+    assert language_hint("[translations.cn-CN]\nname = \"x\"") == "did you mean zh-Hans?"
+    assert language_hint("[translations.xx]\nname = \"x\"").contains("such as de")
+    assert language_hint("[info]\nCFBundleDevelopmentRegion = \"cz\"\n[translations.de]\nname = \"x\"") == "did you mean cs?"
+    let c = parse_config("$SPOKEN[translations.kr]\nname = \"x\"\n[translations.de]\nname = \"x\"\n[translations.br-FR]\nname = \"x\"", "1.0")?
+    let doubts = language_doubts(c)
+    assert doubts.len() == 1
+    assert doubts[0].fix.contains("[translations.ko]")
 }

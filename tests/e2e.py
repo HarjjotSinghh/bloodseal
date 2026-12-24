@@ -237,16 +237,33 @@ microphone = "听"
     kept = settings.read_text()
     settings.write_text(kept.replace("听", "听见"))
     assert "changed since" in run(SEAL, "doctor", folder)
+    assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1)
 
     # Files of the project's own for a language stay, as long as they aren't the same file.
+    # The folder may be one that nobody can write to.
     (folder / "de.lproj").mkdir()
     (folder / "de.lproj/Localizable.strings").write_text('"a" = "b";')
+    (folder / "de.lproj").chmod(0o555)
     settings.write_text('resources = ["de.lproj"]\n' + kept)
     run(SEAL, "build", "--binary", program, folder)
     assert (app / "Contents/Resources/de.lproj/Localizable.strings").exists() and seen("de")[0] == "Lämpchen"
+    (folder / "de.lproj").chmod(0o755)
     (folder / "de.lproj/InfoPlist.strings").write_text('"CFBundleName" = "x";')
     assert "already have a de.lproj/InfoPlist.strings" in run(SEAL, "build", "--binary", program, folder, code=1)
     assert seen("de")[0] == "Lämpchen" and not leftovers(folder)
+
+    # The same for a folder in capitals, which is the same one on most Macs.
+    (folder / "de.lproj/InfoPlist.strings").unlink()
+    (folder / "de.lproj").rename(folder / "DE.lproj")
+    settings.write_text('resources = ["DE.lproj"]\n' + kept)
+    run(SEAL, "build", "--binary", program, folder)
+    assert seen("de")[0] == "Lämpchen"
+
+    # An app whose own language is another one, and a code that is probably a slip.
+    settings.write_text(kept.replace("[translations.de]", "[translations.kr]") + '[info]\nCFBundleDevelopmentRegion = "de"\n[translations.en]\nname = "Little Lamp"\n')
+    assert "[translations.ko]" in run(SEAL, "build", "--binary", program, folder)
+    assert "[translations.ko]" in run(SEAL, "doctor", folder)
+    assert [seen(each)[0] for each in ["de", "en-GB", "fr"]] == ["Lamp", "Little Lamp", "Lamp"]
 
 
 def changes_are_noticed(root):
@@ -2807,6 +2824,9 @@ def github_action(root):
     stops("not base64", CERTIFICATE="!")
     stops("no package.blood", APP_FOLDER=str(root))
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
+    # GitHub refuses a text this long.
+    (folder / "CHANGELOG.md").write_text("## 1.2.0\n\n" + "é" * 100001 + "\n")
+    assert "::warning" in works()
     (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
     works(changes="- Costs $HOME and `nothing`.\n")
 
@@ -2898,6 +2918,21 @@ def changelog(root):
     own.write_text("# News\n\nWe fixed things.\n")
     run(SEAL, "notes", folder, code=1)
     assert note not in run(SEAL, "doctor", folder), "a file without versions is no fault"
+    own.unlink()
+    own.symlink_to("nowhere.md")
+    assert run(SEAL, "notes", folder) == "### Added\n\n- More.\n", "a link to nowhere doesn't hide the shared file"
+    own.unlink()
+    own.symlink_to("/dev/zero")
+    assert "could not read" in run(SEAL, "notes", folder, code=1)
+    assert "could not read" in run(SEAL, "doctor", folder)
+    own.unlink()
+    os.mkfifo(own)
+    assert "could not read" in run(SEAL, "notes", folder, code=1)
+    own.unlink()
+    # The top of a workspace counts as well.
+    (top / ".git").rmdir()
+    (top / "workspace.blood").write_text('Workspace {\n    members: ["apps/*"]\n}\n')
+    assert run(SEAL, "notes", folder) == "### Added\n\n- More.\n"
     own.write_bytes(b"## 1.2.0\n\n- Caf\xe9.\n")
     assert "not UTF-8" in run(SEAL, "notes", folder, code=1)
     assert "not UTF-8" in run(SEAL, "doctor", folder), "an unreadable changelog doesn't stop a release"
@@ -3160,7 +3195,7 @@ def tool_on_github(root):
     seal, release = json.loads(run(*to_json, path))["jobs"]["mac"]["steps"][1:]
     assert seal["with"] == {"folder": "tiny app"}
     used = {k: v.split(".outputs.")[1].split(" ")[0] for k, v in release["env"].items() if "steps.seal" in v}
-    assert used == {"VERSION": "version", "ARCHIVE": "archive", "CHECKSUM": "checksum", "FORMULA": "formula"}
+    assert used == {"VERSION": "version", "ARCHIVE": "archive", "CHECKSUM": "checksum", "FORMULA": "formula", "CHANGES": "changes"}
     assert set(used.values()) <= set(json.loads(run(*to_json, here / "action.yml"))["outputs"])
     (root / "gh").write_text('#!/bin/sh\nprintf "[%s]" "$@"\n')
     (root / "gh").chmod(0o755)

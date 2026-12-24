@@ -108,6 +108,7 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
         if found is .Err(e) { bad(mut all, e.message, e.fix) }
     }
     if !c.tool && wanted_fault(p, c) is .Some(fault) { note(mut all, fault.message, fault.fix) }
+    for l in language_doubts(c) { note(mut all, l.message, l.fix) }
     // Only the text of a release depends on the changelog, so nothing about it is a problem.
     let changelog = changelog_fault(p, c) catch { e => .Some(e) }
     if changelog is .Some(fault) { note(mut all, fault.message, fault.fix) }
