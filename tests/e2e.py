@@ -2940,6 +2940,7 @@ def github_action(root):
 def release_workflow(root):
     """`bloodseal github` writes a workflow GitHub can read, whose release step does what it says."""
     top = root / "it's a repo"
+    to_json = ["/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts YAML.load(File.read(ARGV[0])).to_json"]
     folder = project(top / "apps")
     path = top / ".github/workflows/release.yml"
     assert "not in a git repository" in run(SEAL, "github", folder, code=1)
@@ -2988,6 +2989,20 @@ def release_workflow(root):
     assert "macOS 26.1 or later. Open the `.dmg`" in notes and notes.count("\n\n") == 1 and notes.endswith("Open Anyway.\n"), notes
     assert {v.split(".outputs.")[1].split(" ")[0] for v in used.values()} <= set(action["outputs"])
 
+    # A tap gets the cask in a last step of its own.
+    path.unlink()
+    said = run(SEAL, "github", "--tap", "you/tap", folder)
+    assert "you/homebrew-tap" in said and "HOMEBREW_TAP_KEY" in said
+    steps = json.loads(run(*to_json, path))["jobs"]["mac"]["steps"]
+    assert steps[:3] == job["steps"] and steps[3] == {"uses": f"HarjjotSinghh/bloodseal/tap@v{version}", "with": {
+        "tap": "you/homebrew-tap", "file": "${{ steps.seal.outputs.cask }}", "key": "${{ secrets.HOMEBREW_TAP_KEY }}"}}
+    assert set(steps[3]["with"]) == set(json.loads(run(*to_json, Path(SEAL).parent.parent / "tap/action.yml"))["inputs"])
+    path.unlink()
+    assert "a tap can't be called" in run(SEAL, "github", "--tap", "tap", folder, code=1)
+    settings.write_text(enough.replace('about = "Says hi"\n', ""))
+    assert "has no about" in run(SEAL, "github", "--tap", "you/tap", folder, code=1) and not path.exists()
+    settings.write_text(enough)
+
     # The release step, with a gh that says what it was asked.
     tools = root / "tools"
     tools.mkdir()
@@ -3002,6 +3017,97 @@ def release_workflow(root):
     assert "[--notes][- Costs $HOME and `nothing`.\n\nthe notes][--generate-notes]" in said, said
     said = run("/bin/bash", "-e", "-c", release["run"], env={**env, "TAG": "v1.3.0"}, code=1)
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
+
+
+def homebrew_tap(root):
+    """The tap action puts a cask or formula into a tap, with a git here that takes a folder for GitHub."""
+    script = Path(SEAL).parent.parent / "tap/update.sh"
+    (root / "config").write_text(f'[url "file://{root}/github/"]\n\tinsteadOf = git@github.com:\n')
+    run("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", root / "key")
+    key = (root / "key").read_text()
+    git_env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root), "GIT_CONFIG_GLOBAL": str(root / "config"), "RUNNER_TEMP": str(root / "temp")}
+    (root / "temp").mkdir()
+
+    def made(name, *files):
+        """A tap that has these files already."""
+        bare = root / f"github/you/homebrew-{name}.git"
+        run("/usr/bin/git", "init", "-q", "--bare", "-b", "main", bare, env=git_env)
+        if files:
+            work = root / f"work-{name}"
+            for at, text in files:
+                (work / at).parent.mkdir(parents=True, exist_ok=True)
+                (work / at).write_text(text)
+            for words in [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "first"], ["push", "-q", bare, "main"]]:
+                run("/usr/bin/git", "-C", work, *words, env=git_env)
+        return bare
+
+    def update(tap, file, code=0, key=key):
+        said = run(script, env={**git_env, "TAP": tap, "FILE": str(file), "TAP_KEY": key}, code=code)
+        assert not list((root / "temp").iterdir()), "something is left"
+        assert "PRIVATE KEY" not in said
+        return said
+
+    def git(bare, *words):
+        return run("/usr/bin/git", "-C", bare, *words, env=git_env)
+
+    def cask(version, more=""):
+        return f'cask "lamp" do\n  version "{version}"\n{more}end\n'
+
+    def formula(version):
+        return f'class Count < Formula\n  desc "Counts"\n  version "{version}"\nend\n'
+    lamp, count = root / "lamp.rb", root / "count.rb"
+
+    # An empty tap, a key that lost its last line break, and one that came through Windows.
+    tap = made("tap")
+    lamp.write_text(cask("1.9.0"))
+    assert "Updated lamp.rb in you/homebrew-tap" in update("you/homebrew-tap", lamp, key=key.strip())
+    assert git(tap, "show", "main:Casks/lamp.rb") == cask("1.9.0")
+    assert git(tap, "log", "--format=%an %s", "main").strip() == "github-actions[bot] lamp 1.9.0"
+    lamp.write_text(cask("1.10.0"))
+    update("you/tap", lamp, key=key.replace("\n", "\r\n"))
+    assert "already has this lamp.rb" in update("you/tap", lamp)
+    # A release that someone runs again later doesn't take people back.
+    lamp.write_text(cask("1.9.0"))
+    assert "for version 1.10.0, so it stays" in update("you/tap", lamp)
+    # The same version, packed again, has another checksum.
+    lamp.write_text(cask("1.10.0", '  sha256 "0"\n'))
+    update("you/tap", lamp)
+    assert git(tap, "show", "main:Casks/lamp.rb") == lamp.read_text()
+    assert git(tap, "rev-list", "--count", "main").strip() == "3"
+    count.write_text(formula("1.0"))
+    update("you/tap", count)
+    assert git(tap, "ls-tree", "-r", "--name-only", "main").split() == ["Casks/lamp.rb", "Formula/count.rb"]
+
+    # Homebrew only looks in one folder for formulas, so the file goes where the others are.
+    for name, there, place in [("top", "other.rb", "count.rb"), ("old", "HomebrewFormula/other.rb", "HomebrewFormula/count.rb"),
+                               ("letters", "Formula/c/count.rb", "Formula/c/count.rb"), ("casks", "Casks/count.rb", "Formula/count.rb")]:
+        tap = made(name, (there, "# something else\n"), ("README.md", "hello\n"))
+        update(f"you/{name}", count)
+        assert git(tap, "show", f"main:{place}") == formula("1.0"), name
+        assert set(git(tap, "ls-tree", "-r", "--name-only", "main").split()) == {"README.md", there, place}
+
+    # Someone else pushes at the same moment: once is fine, always is not.
+    tap = made("busy")
+    hook = tap / "hooks/pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\n[ -e "{root}/once" ] || {{ touch "{root}/once"; echo busy >&2; exit 1; }}\n')
+    hook.chmod(0o755)
+    assert "Updated count.rb" in update("you/busy", count)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    count.write_text(formula("1.1"))
+    said = update("you/busy", count, code=1)
+    assert "could not write to you/homebrew-busy" in said and "by hand" in said
+
+    # What people get wrong.
+    assert "check that it exists" in update("you/nothing", count, code=1)
+    assert "has to look like you/homebrew-tap" in update("https://github.com/you/homebrew-tap", count, code=1)
+    assert "HOMEBREW_TAP_KEY" in update("you/tap", count, code=1, key="")
+    assert "not a private key" in update("you/tap", count, code=1, key=(root / "key.pub").read_text())
+    run("/usr/bin/ssh-keygen", "-q", "-p", "-P", "", "-N", "secret", "-f", root / "key")
+    assert "without a password" in update("you/tap", count, code=1, key=(root / "key").read_text())
+    assert "no cask or formula" in update("you/tap", "", code=1)
+    assert "there is no file" in update("you/tap", root / "nothing.rb", code=1)
+    assert "neither a cask nor a formula" in update("you/tap", root / "config", code=1)
 
 
 def changelog(root):
@@ -3462,7 +3568,7 @@ pub fn main() -> u8 {
         assert "1.2.0 to 3.1: " in run(app, env=env) and len(github["asked"]) == asked + 2
 
 
-CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, opens_the_app, app_with_a_helper, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names]
 
