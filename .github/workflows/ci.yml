@@ -96,3 +96,20 @@ jobs:
           brew test test/tap/bloodseal
           test -s "$(brew --prefix test/tap/bloodseal)/THIRD-PARTY-LICENSES.txt"
           brew uninstall --formula test/tap/bloodseal
+      - name: Make a tap that isn't on GitHub
+        run: |
+          git init -q --bare -b main "$RUNNER_TEMP/github/test/homebrew-tap.git"
+          ssh-keygen -q -t ed25519 -N "" -f "$RUNNER_TEMP/tap-key"
+          git config --file "$RUNNER_TEMP/tap.gitconfig" "url.file://$RUNNER_TEMP/github/.insteadOf" "git@github.com:"
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/tap.gitconfig" >> "$GITHUB_ENV"
+          { echo "TAP_KEY<<END"; cat "$RUNNER_TEMP/tap-key"; echo END; } >> "$GITHUB_ENV"
+      - name: Update it with the action
+        uses: ./tap
+        with:
+          tap: test/homebrew-tap
+          file: ${{ steps.action.outputs.cask }}
+          key: ${{ env.TAP_KEY }}
+      - name: Check what the tap has
+        env:
+          CASK: ${{ steps.action.outputs.cask }}
+        run: git -C "$RUNNER_TEMP/github/test/homebrew-tap.git" show main:Casks/lamp.rb | diff - "$CASK"
