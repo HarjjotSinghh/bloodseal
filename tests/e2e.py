@@ -3213,7 +3213,7 @@ int main(void) {
         # Before both have sent their output away, run can tell which is its own.
         assert until(lambda: len(list(root.glob("quiet-*"))) == 2, 60)
         os.killpg(child.pid, signal.SIGINT)
-        child.wait(10)
+        child.wait(30)
         assert until(lambda: not scripts(), 15), "still looking for the app"
         assert len(running(program)) == 2
         assert "quit it yourself" in (root / "said").read_text()

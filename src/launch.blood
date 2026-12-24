@@ -42,7 +42,7 @@ find_mine() {
 stop() { if [ -z "$mine" ]; then find_mine; fi; if [ -n "$mine" ]; then kill "-$1" "$mine" 2>/dev/null; fi; }
 # Ends the two readers, without the shell's own words about it.
 hush() { { kill -KILL $out $err; wait $out $err; } 2>/dev/null; }
-stopping=0; opened=""; lost=""
+stopping=0; opened=""; lost=""; asked=""
 trap 'stopping=1; if [ -n "$opened" ]; then stop TERM; fi' INT TERM HUP
 pipes="$(/usr/bin/mktemp -d)" || exit 1
 /usr/bin/mkfifo "$pipes/out" "$pipes/err" || exit 1
@@ -67,12 +67,14 @@ if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
 code=0
 while kill -0 $opened 2>/dev/null; do
     if [ $stopping -eq 0 ]; then wait $opened; code=$?; continue; fi
-    # Asked to stop: two seconds to do it, and then without asking.
-    stopping=$((stopping + 1))
-    if [ $stopping -gt 20 ]; then stop KILL; else stop TERM; fi
-    if [ $stopping -gt 20 ] && [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then
+    # Asked to stop: about two seconds to do it, and then without asking. Rounds would not do as a
+    # measure, because on a busy Mac each search takes long.
+    asked="${asked:-$SECONDS}"
+    waited=$((SECONDS - asked))
+    if [ $waited -gt 2 ]; then stop KILL; else stop TERM; fi
+    if [ $waited -gt 2 ] && [ -z "$mine" ] && [ "${count:-0}" -gt 1 ]; then
         lost="several copies of the app are open, and it's not clear which one to stop"
-    elif [ $stopping -gt 40 ] && [ -z "$mine" ]; then lost="the app's process could not be found to stop it"; fi
+    elif [ $waited -gt 8 ] && [ -z "$mine" ]; then lost="the app's process could not be found to stop it"; fi
     if [ -n "$lost" ]; then
         echo "bloodseal: $lost; quit it yourself" >&2
         kill -KILL $opened 2>/dev/null
