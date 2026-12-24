@@ -4,16 +4,17 @@
 /// part of the terminal: it asks for the terminal's permissions and not the app's.
 namespace bloodseal
 
-/// `$1` is the app, `$2` the program in it, `$3` a file for the number of the app's process, `$4` is
-/// "behind" to leave the keyboard with the program in front, and the rest are the app's own
-/// arguments. `open` brings the output back through two pipes, and stays until the app has quit. It
-/// has no way to stop the app, so on Ctrl-C the script looks for the process that runs this very file
-/// and writes to these pipes. An app that sends its output elsewhere is only stopped when it's the
-/// one new copy; with several, the script says so and leaves them all open. The search is by the
-/// number of the file (its inode), because macOS may spell the path of a running program differently
-/// and another build puts a new file at the same path. After Ctrl-C the script ends with 130.
+/// `$1` is the app, `$2` the program in it, `$3` a folder for two notes: `open` once the app runs,
+/// and `number` with the number of its process. `$4` is "behind" to leave the keyboard with the
+/// program in front, and the rest are the app's own arguments. `open` brings the output back through
+/// two pipes, and stays until the app has quit. It has no way to stop the app, so on Ctrl-C the
+/// script looks for the process that runs this very file and writes to these pipes. An app that
+/// sends its output elsewhere is only stopped when it's the one new copy; with several, the script
+/// says so and leaves them all open. The search is by the number of the file (its inode), because
+/// macOS may spell the path of a running program differently and another build puts a new file at
+/// the same path. After Ctrl-C the script ends with 130.
 priv const LAUNCH: str = r#"
-app="$1"; program="$2"; number="$3"; how="$4"; shift 4
+app="$1"; program="$2"; notes="$3"; how="$4"; shift 4
 inode="$(/usr/bin/stat -f %i "$program" 2>/dev/null)"
 short="$(/usr/bin/basename "$program" | /usr/bin/cut -c 1-15)"
 running() {
@@ -24,6 +25,8 @@ mine=""
 # The copy that writes to these pipes.
 sure() {
     for pid in $(running); do
+        case "$before" in *" $pid "*) continue ;; esac
+        : >"$notes/open"
         case "$(/usr/sbin/lsof -w -a -p "$pid" -d 1,2 -Fn 2>/dev/null)" in *"/${pipes##*/}/"*) echo "$pid"; return ;; esac
     done
 }
@@ -56,7 +59,7 @@ if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
         # On a busy Mac an app can take many seconds to start.
         if [ -z "$found" ]; then if [ $tries -lt 20 ]; then /bin/sleep 0.02; else /bin/sleep 0.5; fi; fi
     done
-    printf '%s' "$found" >"$number"
+    printf '%s' "$found" >"$notes/number"
 ) & finder=$!
 code=0
 while kill -0 $opened 2>/dev/null; do
@@ -95,9 +98,9 @@ if [ $stopping -gt 0 ]; then code=130; fi
 exit $code
 "#
 
-/// What `/bin/sh` gets to open `app`. `number` is where the number of the app's process goes.
-pub fn launch_args(app: str, c: Config, args: Vec<str>, number: str, behind: bool) -> Vec<str> {
-    let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}", number.clone(), if behind { "behind" } else { "" }]
+/// What `/bin/sh` gets to open `app`. `notes` is the folder for its notes.
+pub fn launch_args(app: str, c: Config, args: Vec<str>, notes: str, behind: bool) -> Vec<str> {
+    let all: Vec<str> = ["-c", LAUNCH.clone(), "bloodseal", app.clone(), "$app/Contents/MacOS/${program_name(c)}", notes.clone(), if behind { "behind" } else { "" }]
     for a in args { all.push(a.clone()) }
     all
 }
@@ -105,11 +108,11 @@ pub fn launch_args(app: str, c: Config, args: Vec<str>, number: str, behind: boo
 /// Opens `app` with `args`, and answers once it has quit. An app that crashed or quit with an error
 /// is a `Problem`, but one that ended because of Ctrl-C isn't.
 pub fn launch(app: str, c: Config, args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    let number = ask("/usr/bin/mktemp", ["-t", "bloodseal"], "")?.out.trim().clone()
+    let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
     let before = before_a_crash(c)?
-    let code = show_code("/bin/sh", launch_args(app, c, args, number, false), "")?
-    let pid: Option<str> = try std.sys.Fs.read_text(number)
-    std.sys.Fs.remove(number) catch { e => fail io_problem("could not tidy up", e) }
+    let code = show_code("/bin/sh", launch_args(app, c, args, notes, false), "")?
+    let pid: Option<str> = try std.sys.Fs.read_text("$notes/number")
+    std.sys.Fs.remove_tree(notes) catch { e => fail io_problem("could not tidy up", e) }
     check_ending(app, c, before, code, (pid ?? "").trim())?
 }
 

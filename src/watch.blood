@@ -3,7 +3,7 @@
 namespace bloodseal
 
 /// Starts the script in `$2` and up beside bloodseal, with the same output. `$1` is a folder for
-/// two notes: the number of the script's process and, once the app has quit, how the script ended.
+/// its notes, here: the number of the script's process and, once the app has quit, how the script ended.
 /// Ctrl-C and a closed terminal reach every process here. Only bloodseal answers them, by stopping
 /// the script itself. A request to end that reaches the whole group does stop the script, so the
 /// shell around it stays to write the second note.
@@ -52,7 +52,7 @@ priv const SETTLED: u64 = 200_000_000
 /// How many times to wait for that. A file that never stays the same can't hold up a build.
 priv const PATIENCE: i64 = 15
 
-/// A change within this time after a build comes from the app or the build itself, or so it seems.
+/// A change within this time after the app has opened comes from the app or its build, or so it seems.
 priv const AT_ONCE: u64 = 3_000_000_000
 
 /// An open copy of the app.
@@ -127,6 +127,8 @@ priv fn rounds(first: Source, args: Vec<str>, sign: Option<str>, signals: std.sy
             let now = files_of(source)?
             // A project with very many files shouldn't keep the disk busy.
             let took = started.elapsed_ns()
+            // On a busy Mac an app can take many seconds to open.
+            if app is .Some(copy) { if !is_there("${copy.notes}/open")? { since = std.time.Timer.start() } }
             if stopped(signals, if took > PAUSE / 4 { took * 4 } else { PAUSE })? { return }
             if app is .Some(_) {
                 if has_ended(mut app)? { return }
@@ -222,7 +224,7 @@ priv fn open_beside(app: str, c: Config, args: Vec<str>, behind: bool) -> Runnin
     let notes = must("making a folder for notes", "/usr/bin/mktemp", ["-d", "-t", "bloodseal"], "")?.trim().clone()
     let before = before_a_crash(c)?
     let all: Vec<str> = ["-c", BESIDE.clone(), "bloodseal", notes.clone()]
-    for a in launch_args(app, c, args, "$notes/number", behind) { all.push(a.clone()) }
+    for a in launch_args(app, c, args, notes, behind) { all.push(a.clone()) }
     let _ = show("/bin/sh", all, "")?
     Running { config: c.clone(), app: app.clone(), notes, before }
 }
