@@ -95,12 +95,19 @@ pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails
     if owner.is_empty() { "" } else { "io.github.$owner." }
 }
 
-/// Asks git about the repository around `folder`. In a git hook, these variables would point it at
-/// the repository the hook is for.
+/// Asks git about the repository around `folder`.
 pub fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
-    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "/usr/bin/git"]
+    ask("/usr/bin/env", git_words([], words), folder)?
+}
+
+/// The words after `env` that run git, with more variables in `settings`. In a git hook, the first
+/// three would point it at the repository the hook is for.
+pub fn git_words(settings: Vec<str>, words: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"]
+    for s in settings { args.push(s.clone()) }
+    args.push("/usr/bin/git")
     for w in words { args.push(w.clone()) }
-    ask("/usr/bin/env", args, folder)?
+    args
 }
 
 /// The compiler: `$$BLOOD` when set, else `blood` on the `PATH`.
