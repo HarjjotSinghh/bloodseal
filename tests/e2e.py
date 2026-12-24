@@ -4378,6 +4378,10 @@ def main():
     # A shell that starts this in the background makes it ignore Ctrl-C, and every program below it.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     failed = 0
+    unknown = set(sys.argv[2:]) - {c.__name__ for c in CASES}
+    if unknown:
+        print("no such case:", *sorted(unknown))
+        return 2
     cases = [c for c in CASES if c.__name__ in sys.argv[2:]] or CASES
     with tempfile.TemporaryDirectory(prefix="bloodseal-test-") as top:
         READY.append(c_program(Path(top).resolve() / "ready"))
