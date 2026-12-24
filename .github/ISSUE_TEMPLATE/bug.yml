@@ -1,0 +1,34 @@
+name: Bug report
+description: A command that fails, or an app that comes out wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a possible vulnerability, [report privately](https://github.com/HarjjotSinghh/bloodseal/security/advisories/new). Remove private paths, names and keys before you post.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Versions
+      description: What `bloodseal --version`, `blood --version` and `sw_vers -productVersion` print.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The exact commands, your `bloodseal.toml` and, if you can, a small project that shows it.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened?
+      description: Include everything the command printed.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does `bloodseal doctor` say?
+      render: text
