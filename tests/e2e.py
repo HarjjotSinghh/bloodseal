@@ -707,6 +707,46 @@ int main(int n, char **said) {
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
 
 
+def quiet_copies(root):
+    """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet")
+    (root / "quiet.c").write_text("""#include <stdio.h>
+#include <unistd.h>
+int main(void) { freopen("/dev/null", "w", stdout); freopen("/dev/null", "w", stderr); sleep(40); return 0; }
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "quiet.c", "-o", root / "quiet")
+    run(SEAL, "build", "--binary", root / "quiet", folder)
+    app = folder / "dist/Tiny Quiet.app"
+    program = app / "Contents/MacOS/tiny-quiet"
+
+    def until(what, seconds):
+        for _ in range(seconds * 10):
+            if what():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def scripts():
+        listed = subprocess.run(["/bin/ps", "-axwwo", "command="], capture_output=True, text=True).stdout
+        return f"bloodseal {app} {program}" in listed
+    with open(root / "said", "w") as said:
+        child = subprocess.Popen([SEAL, "run", "--no-build", folder], stdout=said, stderr=said, start_new_session=True)
+    try:
+        assert until(lambda: len(running(program)) == 1, 20)
+        run("/usr/bin/open", "-n", app)
+        assert until(lambda: len(running(program)) == 2, 20)
+        assert scripts()
+        time.sleep(1)  # Until both have sent their output away; before that, run can tell which is its own.
+        os.killpg(child.pid, signal.SIGINT)
+        child.wait(10)
+        assert until(lambda: not scripts(), 15), "still looking for the app"
+        assert len(running(program)) == 2
+        assert "quit it yourself" in (root / "said").read_text()
+    finally:
+        for pid in running(program):
+            os.kill(int(pid), signal.SIGKILL)
+
+
 def homebrew(root):
     folder = project(root, 'min_macos = "14.0"\n', name=r'Tiny \"Tool\" #{x}')
     settings = folder / "bloodseal.toml"
@@ -800,7 +840,7 @@ def github_action(root):
     assert run("/usr/bin/security", "list-keychains", "-d", "user", env=env) == keychains
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, opens_the_app, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, locked_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
