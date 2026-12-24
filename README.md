@@ -64,6 +64,8 @@ note     not built yet
 
 `bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
 
+No icon yet? `bloodseal icon` draws one, the first letter of the app's name on a color, saves it as `icon.png` and adds it to `bloodseal.toml`. `--letters QJ --color 2f6fed` picks your own.
+
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. Your app is built with the Blood release it names in `toolchain`, or else the one its packages in `package.lock` are for; Blood downloads that release when you don't have it. To package a program you already compiled, pass `--binary path/to/program`.
 
 ## On GitHub

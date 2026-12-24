@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- `bloodseal icon` draws an icon for an app that has none: the first letter of its name on a color, or your own `--letters` and `--color`. It saves the picture as `icon.png` and names it in `bloodseal.toml`. It never replaces a picture you have.
+
 ## 0.13.0
 
 - `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`.

@@ -76,7 +76,7 @@ priv fn look_at_compiler(mut all: Vec<Finding>, p: Project) needs { std.sys.Env,
 
 priv fn look_at_icon(mut all: Vec<Finding>, p: Project, c: Config) needs { std.sys.Fs } {
     if c.icon.is_empty() {
-        note(mut all, "no icon, so the app gets the plain one", "add icon = \"icon.png\" to $CONFIG_FILE")
+        note(mut all, "no icon, so the app gets the plain one", "run bloodseal icon to draw a simple one, or add icon = \"icon.png\" to $CONFIG_FILE")
         return
     }
     let found = try own_file(p, "the icon ${c.icon}", c.icon)

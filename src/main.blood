@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.13.0"
+pub const VERSION: str = "0.14.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -11,6 +11,12 @@ pub enum Cli {
         @cli.Command(last_wins: true, default: "", value_name: "NAME", help: "The app's name, as people will see it") name: str,
         @cli.Command(last_wins: true, default: "", value_name: "ID", help: "The app's identifier, such as com.yourname.myapp") id: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "A square PNG, 1024 by 1024 pixels") icon: str,
+        @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
+    },
+    @cli.Command(help: "Draw a simple icon for an app that has none: a letter on a color")
+    Icon {
+        @cli.Command(last_wins: true, default: "", value_name: "LETTERS", help: "One to three letters or digits (default: the first of the app's name)") letters: str,
+        @cli.Command(last_wins: true, default: "", value_name: "COLOR", help: "The color behind them, such as 2f6fed (default: one that goes with the name)") color: str,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
     @cli.Command(help: "Build Name.app, with its icon, details and signature")
@@ -142,6 +148,12 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let path = write_first_config(p, name, id, icon)?
             say("Wrote $path")
             say("Next: check the name, id, icon and resources in it, then run bloodseal build")
+            0
+        }
+        .Icon { letters, color, folder } => {
+            let drawn = draw_icon(open_project(folder ?? ".")?, letters, color)?
+            say("Drew ${drawn.path} with ${drawn.letters} on it")
+            say(if drawn.in_settings { "Next: run bloodseal build. To draw it again, delete the picture first; --letters and --color change it" } else { "Next: run bloodseal init, which puts it in $CONFIG_FILE" })
             0
         }
         .Build { out, binary, sign, folder } => {

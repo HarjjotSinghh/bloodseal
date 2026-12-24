@@ -722,6 +722,68 @@ def icons(root):
     run(SEAL, "build", "--binary", ready_program(), folder)
 
 
+def drawn_icon(root):
+    """bloodseal icon draws a picture, names it in the settings and never replaces anything."""
+    folder = project(root / "plain", '[permissions]\ncamera = "To see you"\n', icon=None)
+    settings, picture = folder / "bloodseal.toml", folder / "icon.png"
+    before = settings.read_text()
+    assert "run bloodseal icon" in run(SEAL, "doctor", folder)
+    assert "with T on it" in run(SEAL, "icon", "--color", "#2f6fed", folder)
+    rows = pixels(picture)
+    assert (len(rows), len(rows[0])) == (1024, 1024)
+    assert all(alpha == 255 for row in rows for *_, alpha in row)
+    # Lighter above, darker below, near the asked color, with the white letter in the middle.
+    top, bottom = rows[10][512], rows[1013][512]
+    assert sum(top[:3]) > sum((0x2f, 0x6f, 0xed)) > sum(bottom[:3]), (top, bottom)
+    white = [(x, y) for y, row in enumerate(rows) for x, p in enumerate(row) if min(p[:3]) > 250]
+    for places in zip(*white):
+        assert abs(min(places) + max(places) - 1023) <= 6, (min(places), max(places))
+    changed = settings.read_text()
+    assert changed.replace('icon = "icon.png"\nmac_icon_shape = true\n', "") == before, changed
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    built = drawn(folder / "dist/Tiny Tool.app")
+    assert built[0][0][3] == 0 and built[60][256][3] == 255
+
+    # What is there stays, until its owner deletes it.
+    kept = picture.read_bytes()
+    assert "already there" in run(SEAL, "icon", folder, code=1)
+    assert picture.read_bytes() == kept and settings.read_text() == changed
+    picture.unlink()
+    assert "with Qj on it" in run(SEAL, "icon", "--letters", "Qj", "--color", "f5c518", folder)
+    assert settings.read_text() == changed and picture.read_bytes() != kept
+    picture.unlink()
+    for words, expect in [(("--letters", "\N{PARTY POPPER}"), "one to three letters"), (("--letters", "ABCD"), "one to three letters"),
+                          (("--letters", "a b"), "one to three letters"), (("--color", "blue"), "six digits")]:
+        assert expect in run(SEAL, "icon", *words, folder, code=1)
+        assert not picture.exists() and settings.read_text() == changed
+
+    # A dead link is somebody's too.
+    picture.symlink_to(root / "elsewhere.png")
+    run(SEAL, "icon", folder, code=1)
+    assert picture.is_symlink() and not (root / "elsewhere.png").exists()
+
+    other = project(root / "own icon", icon=None)
+    (other / "bloodseal.toml").write_text('icon = "art/lamp.png"\n' + (other / "bloodseal.toml").read_text())
+    assert "already names the icon art/lamp.png" in run(SEAL, "icon", other, code=1)
+    assert not (other / "icon.png").exists()
+
+    # Without settings it only draws, and init picks the picture up.
+    fresh = project(root / "fresh", icon=None)
+    (fresh / "bloodseal.toml").unlink()
+    assert "run bloodseal init" in run(SEAL, "icon", fresh)
+    run(SEAL, "init", fresh)
+    text = (fresh / "bloodseal.toml").read_text()
+    assert 'icon = "icon.png"' in text and "mac_icon_shape = true" in text, text
+
+    # init's own hint makes room for the icon.
+    late = project(root / "late", icon=None)
+    (late / "bloodseal.toml").unlink()
+    run(SEAL, "init", late)
+    run(SEAL, "icon", late)
+    text = (late / "bloodseal.toml").read_text()
+    assert "# icon" not in text and '\nicon = "icon.png"\nmac_icon_shape = true\n' in text, text
+
+
 def pixels(path):
     """A PNG's size and its pixels as rows of (red, green, blue, alpha)."""
     data, at, packed = path.read_bytes(), 8, b""
@@ -2092,7 +2154,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, opens_the_app, app_with_a_helper, crashed_app, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

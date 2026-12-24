@@ -1,0 +1,122 @@
+/// `bloodseal icon`: draws a simple icon for an app that has none yet.
+namespace bloodseal
+
+pub const DRAWN_ICON: str = "icon.png"
+
+/// Given the app's name, letters or "", a color and a place to write, draws the letters on that color
+/// as a full square and says which letters it drew. Says "refused" and writes nothing when `letters`
+/// holds something else than one to three letters or digits. Draws in memory, as SHAPE does.
+priv const LETTERS: str = r#"
+ObjC.import('AppKit')
+function rgb(hex){return [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255)}
+function mix(c,w,a){return c.map(v=>v+(w-v)*a)}
+function color(c){return $.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0],c[1],c[2],1)}
+function run([name, letters, hex, to]) {
+  const clear = /[\p{L}\p{N}]/u.exec(name)
+  const text = letters || (clear ? clear[0].toUpperCase() : 'A')
+  if (!/^(?:[\p{L}\p{N}]\p{M}*){1,3}$/u.test(text)) return 'refused'
+  const size = 1024
+  const made = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, size, size, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0).bitmapImageRepByRetaggingWithColorSpace($.NSColorSpace.sRGBColorSpace)
+  $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(made))
+  const base = rgb(hex)
+  $.NSGradient.alloc.initWithStartingColorEndingColor(color(mix(base,1,0.16)), color(mix(base,0,0.14))).drawInRectAngle($.NSMakeRect(0,0,size,size), -90)
+  const [r,g,b] = base.map(v => v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4)
+  const light = 0.2126*r+0.7152*g+0.0722*b
+  const ink = light > 0.36 ? color(mix(base,0,0.8)) : $.NSColor.whiteColor
+  const words = $(text)
+  const style = points => {
+    const about = $.NSMutableDictionary.alloc.init
+    about.setObjectForKey($.NSFont.fontWithNameSize('AvenirNext-DemiBold', points), $.NSFontAttributeName)
+    about.setObjectForKey(ink, $.NSForegroundColorAttributeName)
+    return about
+  }
+  const ends = points => words.boundingRectWithSizeOptionsAttributes($.NSMakeSize(1e5, 1e5), 8, style(points))
+  const first = ends(500)
+  const points = 500 * Math.min(size * 0.5 / first.size.height, size * 0.62 / first.size.width)
+  const box = ends(points)
+  words.drawWithRectOptionsAttributes($.NSMakeRect((size - box.size.width) / 2 - box.origin.x, (size - box.size.height) / 2 - box.origin.y, 0, 0), 8, style(points))
+  made.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(to, true)
+  return text
+}
+"#
+
+/// The colors to pick from. White letters stand out on all of them.
+priv fn colors() -> Vec<str> { ["2f6fed", "b4235a", "0f766e", "7c3aed", "c2410c", "15803d", "4338ca", "475569"] }
+
+/// The color for an app with this name: always the same one.
+pub fn color_for(name: str) -> str {
+    let sum: u64 = 0
+    for i in 0..name.len() { sum = (sum * 31 + std.text.byte(name, i).to_u64()) % 1000003 }
+    let all = colors()
+    all[sum % all.len()].clone()
+}
+
+/// The six digits of a color such as `#2f6fed`. The `#` may be left out, as a shell can take it for a comment.
+pub fn color_digits(color: str) -> Option<str> {
+    let digits = if color.starts_with("#") { std.text.replace(color, "#", "") } else { color.clone() }
+    if digits.len() != 6 { return .None }
+    for i in 0..6 {
+        let b = std.text.byte(digits, i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)) { return .None }
+    }
+    .Some(digits)
+}
+
+priv fn is_setting(line: str, key: str) -> bool { line.starts_with(key) && line.contains("=") }
+
+/// The settings in `text` with the drawn icon added: in place of the hint that `init` leaves, or
+/// else below the id.
+pub fn with_drawn_icon(text: str) -> str {
+    let shaped = false
+    let hinted = false
+    for line in text.split("\n") {
+        if is_setting(line, "mac_icon_shape") { shaped = true }
+        if is_setting(line, "# icon = ") { hinted = true }
+    }
+    let added = if shaped { "icon = \"$DRAWN_ICON\"" } else { "icon = \"$DRAWN_ICON\"\nmac_icon_shape = true" }
+    let done = false
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        if !done && hinted && is_setting(line, "# icon = ") { lines.push(added.clone()); done = true; continue }
+        lines.push(line.clone())
+        if !done && !hinted && is_setting(line, "id") { lines.push(added.clone()); done = true }
+    }
+    join(lines, "\n")
+}
+
+pub struct Drawn {
+    path: str,
+    letters: str,
+    /// Whether the app's settings name the icon now.
+    in_settings: bool,
+}
+
+/// Draws the app's icon and names it in the settings. Never replaces a picture or another icon.
+pub fn draw_icon(p: Project, letters: str, color: str) -> Drawn needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let path = "${p.folder}/$DRAWN_ICON"
+    let settings = "${p.folder}/$CONFIG_FILE"
+    let has_settings = is_there(settings)?
+    let name = title(p.manifest.name)
+    let text = ""
+    if has_settings {
+        let c = load_config(p)?
+        name = c.name.clone()
+        if !c.icon.is_empty() && c.icon != DRAWN_ICON { fail Problem { message: "$CONFIG_FILE already names the icon ${c.icon}", fix: "to use a drawn one, delete that line and run bloodseal icon again" } }
+        if c.icon.is_empty() {
+            text = with_drawn_icon(read_text(settings)?)
+            // Settings can be written in ways that this can't add to.
+            let read = try parse_config(text, p.manifest.version)
+            let fits = if read is .Ok(now) { now.icon == DRAWN_ICON } else { false }
+            if !fits { fail Problem { message: "could not add the icon to $CONFIG_FILE", fix: "add icon = \"$DRAWN_ICON\" and mac_icon_shape = true to it, above any [table], and run bloodseal icon again" } }
+        }
+    }
+    let digits = if color.is_empty() { color_for(name) } else {
+        color_digits(color) ?? fail Problem { message: "$color is not a color bloodseal knows", fix: "write it as six digits, such as --color 2f6fed" }
+    }
+    if is_there(path)? { fail Problem { message: "$path is already there", fix: "delete it to draw another, or use it as it is" } }
+    let said = must("drawing the icon", "/usr/bin/osascript", ["-l", "JavaScript", "-e", LETTERS, name, letters.clone(), digits, path.clone()], "")?.trim()
+    if said == "refused" { fail Problem { message: "\"$letters\" can't go on an icon", fix: "use one to three letters or digits" } }
+    if !is_there(path)? { fail Problem { message: "could not write $path", fix: "check that you may write in that folder" } }
+    if !text.is_empty() { std.sys.write_text(settings, text) catch { e => fail io_problem("could not write $CONFIG_FILE", e) } }
+    Drawn { path, letters: said, in_settings: has_settings }
+}

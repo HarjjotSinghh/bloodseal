@@ -1,0 +1,28 @@
+namespace bloodseal
+
+test "colors are six digits" {
+    assert (color_digits("#2F6fed") ?? "") == "2F6fed"
+    assert (color_digits("2f6fed") ?? "") == "2f6fed"
+    for wrong in ["", "#", "blue", "#fff", "2f6fe", "2f6fedd", "2f6feg", "##2f6fe", "2f6fe#"] { assert color_digits(wrong) is .None }
+    for name in ["Lamp", "", "日本", "A much longer name for an app than anybody would think of"] {
+        assert color_digits(color_for(name)) is .Some(_)
+        assert color_for(name) == color_for(name)
+    }
+    // An app keeps its color from one release of bloodseal to the next.
+    assert color_for("Lamp") == "0f766e"
+}
+
+priv const DRAWN_LINES: str = "icon = \"icon.png\"\nmac_icon_shape = true\n"
+
+test "the drawn icon goes into the settings" {
+    let first = first_config(Start { name: "Lamp", id: "com.example.lamp", icon: "", version: "" })
+    let changed = with_drawn_icon(first)
+    assert changed.contains(DRAWN_LINES)
+    assert !changed.contains("# icon")
+    assert parse_config(changed, "1.0")?.mac_icon_shape
+
+    let own = "name = \"A\"\nid = \"b.c\"\n\n[permissions]\ncamera = \"x\"\n"
+    assert with_drawn_icon(own) == "name = \"A\"\nid = \"b.c\"\n${DRAWN_LINES}\n[permissions]\ncamera = \"x\"\n"
+    assert with_drawn_icon("id = \"b.c\"\nmac_icon_shape = false\nname = \"A\"") == "id = \"b.c\"\nicon = \"icon.png\"\nmac_icon_shape = false\nname = \"A\""
+    assert with_drawn_icon("name = \"A\"\nid = \"b.c\"").ends_with("mac_icon_shape = true")
+}
