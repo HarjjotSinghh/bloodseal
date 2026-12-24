@@ -12,7 +12,8 @@ namespace bloodseal
 /// sends its output elsewhere is only stopped when it's the one new copy; with several, the script
 /// says so and leaves them all open. The search is by the number of the file (its inode), because
 /// macOS may spell the path of a running program differently and another build puts a new file at
-/// the same path. After Ctrl-C the script ends with 130.
+/// the same path. After Ctrl-C the script ends with 130. When nobody reads the app's output any more, as
+/// in `bloodseal run | head -1`, the next thing the app prints ends it the same way, but with 141.
 priv const LAUNCH: str = r#"
 app="$1"; program="$2"; notes="$3"; how="$4"; shift 4
 inode="$(/usr/bin/stat -f %i "$program" 2>/dev/null)"
@@ -40,16 +41,30 @@ find_mine() {
     if [ $count -eq 1 ]; then mine="$new"; fi
 }
 stop() { if [ -z "$mine" ]; then find_mine; fi; if [ -n "$mine" ]; then kill "-$1" "$mine" 2>/dev/null; fi; }
+# Shows what comes through a pipe. A signal for the whole group must not take the app's last words along.
+# When there is nobody to show it to, the pipe still has to be emptied, or the app waits there forever.
+show() {
+    trap '' INT TERM HUP
+    shown=""; trap 'if [ -n "$shown" ]; then kill -KILL $shown; fi 2>/dev/null; exit' USR2
+    /bin/cat "$1" 2>"$1.fault" & shown=$!
+    if wait $shown; then exit; fi
+    # Without the folder, the script is gone and only something that the app started still prints.
+    if [ ! -d "$pipes" ]; then exit; fi
+    /usr/bin/grep -v "Broken pipe" "$1.fault" | /usr/bin/sed 's/^cat: stdout/bloodseal: cannot show what the app prints/' >&2
+    kill -USR1 $$
+    trap - USR2
+    exec /bin/cat "$1" >/dev/null
+}
 # Ends the two readers, without the shell's own words about it.
-hush() { { kill -KILL $out $err; wait $out $err; } 2>/dev/null; }
-stopping=0; opened=""; lost=""; asked=""
+hush() { { kill -USR2 $out $err; wait $out $err; } 2>/dev/null; }
+stopping=0; opened=""; lost=""; asked=""; unread=""
 trap 'stopping=1; if [ -n "$opened" ]; then stop TERM; fi' INT TERM HUP
+trap 'if [ $stopping -eq 0 ]; then stopping=1; unread=1; if [ -n "$opened" ] && kill -0 $opened 2>/dev/null; then stop TERM; fi; fi' USR1
 pipes="$(/usr/bin/mktemp -d)" || exit 1
 /usr/bin/mkfifo "$pipes/out" "$pipes/err" || exit 1
 if [ $stopping -gt 0 ]; then /bin/rm -r "$pipes"; exit 130; fi
-# A signal for the whole group must not take the app's last words along.
-(trap '' INT TERM HUP; exec /bin/cat "$pipes/out") & out=$!
-(trap '' INT TERM HUP; exec /bin/cat "$pipes/err") >&2 & err=$!
+show "$pipes/out" & out=$!
+show "$pipes/err" >&2 & err=$!
 if [ $# -gt 0 ]; then set -- --args "$@"; fi
 if [ "$how" = behind ]; then set -- -g "$app" "$@"; else set -- "$app" "$@"; fi
 # Whoever stops this script's whole group would stop the wait too, before the app has quit.
@@ -99,7 +114,7 @@ while kill -0 $out 2>/dev/null || kill -0 $err 2>/dev/null; do
 done
 while kill -0 $finder 2>/dev/null; do wait $finder; done
 /bin/rm -r "$pipes"
-if [ $stopping -gt 0 ]; then code=130; fi
+if [ -n "$unread" ]; then code=141; elif [ $stopping -gt 0 ]; then code=130; fi
 exit $code
 "#
 
@@ -139,18 +154,22 @@ priv fn until_quit(app: str, c: Config, args: Vec<str>, signals: std.sys.SignalW
         if asked_to_stop(signals, LOOK)? is .Some(how) { return if how is .Int { 130 } else if how is .Term { 143 } else { 129 } }
         if !is_there("${opened.notes}/code")? { continue }
         copy = .None
-        look_at_ending(opened)?
-        return 0
+        return look_at_ending(opened)?
     }
 }
 
-/// Says how `app` ended, after the script above ended with `code`. `exited` is the app's own, if known.
-pub fn check_ending(app: str, c: Config, before: str, code: i32, pid: str, exited: Option<u64>) needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// What a shell says of a program that ended because nobody reads its output any more.
+priv const UNREAD: i32 = 141
+
+/// Says how `app` ended, after the script above ended with `code`, and gives the exit code for bloodseal.
+/// `exited` is the app's own, if known.
+pub fn check_ending(app: str, c: Config, before: str, code: i32, pid: str, exited: Option<u64>) -> u8 needs { std.sys.Process, std.sys.Stdio } fails { Problem } {
     let ended = crash_of(c, before, code == 0, pid, exited)?
     if ended.problem is .Some(problem) { fail problem }
-    if code != 0 && code != 130 { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
+    if code != 0 && code != 130 && code != UNREAD { fail Problem { message: "macOS did not open $app", fix: "run bloodseal doctor, which looks for the reason" } }
     // The app's own output is on the other one.
     if !ended.note.is_empty() { std.sys.Stdio.eprintln("bloodseal: ${ended.note}") }
+    if code == UNREAD { 141 } else { 0 }
 }
 
 /// What `bloodseal run` was given: the app's folder, and what comes after `--`, for the app itself.

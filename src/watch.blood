@@ -301,8 +301,9 @@ priv fn ended_well(copy: Running) -> bool needs { Endings, std.sys.Fs, std.sys.P
     ended is .Ok(_)
 }
 
-/// Reads and removes the notes about the copy that has just quit. An end with an error is a `Problem`.
-pub fn look_at_ending(copy: Running) needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// Reads and removes the notes about the copy that has just quit, and gives the exit code for bloodseal. An
+/// end with an error is a `Problem`.
+pub fn look_at_ending(copy: Running) -> u8 needs { Endings, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let code = std.text.parse_u64(read_text("${copy.notes}/code")?.trim()) ?? 0
     let number: Option<str> = try std.sys.Fs.read_text("${copy.notes}/number")
     let exited = code_from(copy.queue)

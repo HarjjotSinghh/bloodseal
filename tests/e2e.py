@@ -3213,6 +3213,48 @@ int main(void) {
     raise AssertionError("the helper's output got lost")
 
 
+def reader_leaves(root):
+    """`bloodseal run | head -1` ends, and stops the app, once the app prints more than anyone reads."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Flood", app_id="com.test.flood")
+    (root / "flood.c").write_text("""#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static void asked(int got) { close(open(ROOT "/asked", O_CREAT | O_WRONLY, 0644)); _exit(0); }
+int main(int n, char **said) {
+    signal(SIGTERM, asked);
+    printf("first\\n"); fflush(stdout);
+    if (!strcmp(said[1], "once")) { sleep(3); return 0; }
+    // Far more than fits in a pipe, so an app that nobody reads would wait there forever.
+    for (;;) { fprintf(strcmp(said[1], "out") ? stderr : stdout, "and more\\n"); }
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", f'-DROOT="{root}"', root / "flood.c", "-o", root / "flood")
+    run(SEAL, "build", "--binary", root / "flood", folder)
+    program = folder / "dist/Tiny Flood.app/Contents/MacOS/tiny-flood"
+
+    def first_line(word, *more):
+        child = subprocess.Popen([SEAL, "run", "--no-build", *more, folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            assert child.stdout.readline()
+            child.stdout.close()
+            return child.wait(60)
+        finally:
+            # Nothing may go on printing after a failed test.
+            for pid in running(program):
+                os.kill(int(pid), signal.SIGKILL)
+                raise AssertionError("the app is still running")
+    # What a shell says of `yes` in `yes | head -1`.
+    assert first_line("out") == 141
+    assert (root / "asked").exists(), "the app was not asked to quit first"
+    assert first_line("err") == 141
+    # An app with nothing more to say is left alone.
+    (root / "asked").unlink()
+    assert first_line("once") == 0
+    assert not (root / "asked").exists()
+
+
 def quiet_copies(root):
     """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
     folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet", app_id="com.test.quiet")
@@ -4407,7 +4449,7 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
