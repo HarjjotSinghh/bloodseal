@@ -1,0 +1,102 @@
+/// What people wrote about a version in their `CHANGELOG.md`.
+namespace bloodseal
+
+pub const CHANGELOG: str = "CHANGELOG.md"
+
+priv struct Heading {
+    level: u64,
+    /// The version it is about, or "".
+    version: str,
+}
+
+/// `line` as a heading, such as `## [1.2.0] - 2026-12-24` or `# Lamp v1.2.0`. The version is
+/// its first or second word, so that "Fixed since 1.1.0" is not about 1.1.0.
+priv fn heading(line: str) -> Option<Heading> {
+    let level: u64 = 0
+    while line[level..].starts_with("#") { level += 1 }
+    if level == 0 || level > 6 || !(line[level..].starts_with(" ") || line[level..].starts_with("\t")) { return .None }
+    let place: u64 = 0
+    let words = line[level..].clone()
+    for word in words.replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ").replace(":", " ").replace(",", " ").replace("\t", " ").split(" ") {
+        if word.is_empty() { continue }
+        let bare = word.strip_prefix("v") ?? word
+        // A bare number may be a date or a count, unless it is all there is.
+        let certain = word.contains(".") || word != bare || words.trim() == word
+        if certain && is_version(bare) { return .Some(Heading { level, version: bare.clone() }) }
+        place += 1
+        if place == 2 { break }
+    }
+    .Some(Heading { level, version: "" })
+}
+
+priv fn is_same_version(a: str, b: str) -> bool { !is_newer(a, b) && !is_newer(b, a) }
+
+/// `[1.2.0]: https://...`, which readers of the finished page don't see.
+priv fn is_link_target(line: str) -> bool { line.starts_with("[") && line.contains("]: ") }
+
+pub struct Changes {
+    /// Whether any heading in the file names a version.
+    has_versions: bool = false,
+    /// What is under the version's heading, or "".
+    text: str = "",
+}
+
+/// What the changelog in `text` says about `version`. The first heading that names a version sets
+/// the level: headings below it belong to what a version changed.
+pub fn changes_in(text: str, version: str) -> Changes {
+    let level: u64 = 0
+    let fence = ""
+    let here = false
+    let found: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.trim_end()
+        let start = line.trim()
+        // A # in an example is no heading.
+        if !fence.is_empty() { if start.starts_with(fence) { fence = "" } }
+        else if start.starts_with("```") { fence = "```" }
+        else if start.starts_with("~~~") { fence = "~~~" }
+        else if heading(line) is .Some(h) {
+            if level == 0 && !h.version.is_empty() { level = h.level }
+            if level > 0 && h.level <= level {
+                if here { break }
+                here = h.level == level && !h.version.is_empty() && is_same_version(h.version, version)
+                continue
+            }
+        }
+        if here { found.push(line.clone()) }
+    }
+    let last = found.len()
+    while last > 0 && (found[last - 1].is_empty() || is_link_target(found[last - 1])) { last -= 1 }
+    Changes { has_versions: level > 0, text: std.text.join([a.clone() for a in found[..last]], "\n").trim().clone() }
+}
+
+/// The app's changelog: in its own folder, or at the top of its workspace or git repository. "" when there is none.
+priv fn changelog_of(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let top = repository(p.folder) ?? p.top.clone()
+    for folder in [p.folder.clone(), p.top.clone(), top] {
+        if is_there("$folder/$CHANGELOG")? { return "$folder/$CHANGELOG" }
+    }
+    ""
+}
+
+/// What the changelog says about the version in the settings.
+pub fn changes_of(p: Project, c: Config) -> str needs { std.sys.Fs } fails { Problem } {
+    let path = changelog_of(p)?
+    if path.is_empty() { fail Problem { message: "there is no $CHANGELOG in ${p.folder}", fix: "make one with a heading for each version, such as ## ${c.version}, and what changed below it" } }
+    let changes = changes_in(read_text(path)?, c.version)
+    if changes.text.is_empty() { fail no_changes(path, c) }
+    changes.text.clone()
+}
+
+priv fn no_changes(path: str, c: Config) -> Problem {
+    Problem { message: "$path says nothing about version ${c.version}", fix: "add the heading ## ${c.version} and what changed below it" }
+}
+
+/// What doctor says about a changelog that lists versions but not this one.
+pub fn changelog_fault(p: Project, c: Config) -> Option<Problem> needs { std.sys.Fs } fails { Problem } {
+    let path = changelog_of(p)?
+    if path.is_empty() { return .None }
+    let changes = changes_in(read_text(path)?, c.version)
+    if !changes.has_versions || !changes.text.is_empty() { return .None }
+    .Some(no_changes(path, c))
+}

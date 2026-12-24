@@ -60,7 +60,7 @@ pub fn release_workflow(r: Release) -> str {
 }
 
 /// The top folder of the git repository that `folder` is in.
-priv fn repository(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn repository(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
     let at = folder.clone()
     for _ in 0..64 {
         if is_there(if at == "/" { "/.git" } else { "$at/.git" })? { return at }

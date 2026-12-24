@@ -1,0 +1,68 @@
+namespace bloodseal
+
+priv const KEPT: str = """
+# Changelog
+
+All that changed, version by version. 9.9.9 is not a heading.
+
+## [Unreleased]
+
+- Nothing yet.
+
+## [1.10.0] - 2026-12-24
+
+### Added
+
+- A dimmer.
+
+```sh
+# 1.2.0 is no heading in here
+```
+
+### Fixed since 1.2.0
+
+- The switch.
+
+## v1.2.0 (2026-11-02)
+
+- Quieter.
+
+## [1.1.0](https://example.com/compare/v1.0.0...v1.1.0) (2026-10-01)
+
+- Brighter.
+
+## 1.0.0
+
+- First.
+
+[Unreleased]: https://example.com/compare/v1.10.0...HEAD
+[1.10.0]: https://example.com/releases/v1.10.0
+"""
+
+test "a version's part of the changelog ends at the next version" {
+    assert changes_in(KEPT, "1.10.0").text == "### Added\n\n- A dimmer.\n\n```sh\n# 1.2.0 is no heading in here\n```\n\n### Fixed since 1.2.0\n\n- The switch."
+    assert changes_in(KEPT, "1.2.0").text == "- Quieter."
+    assert changes_in(KEPT, "1.2").text == "- Quieter."
+    assert changes_in(KEPT, "1.1.0").text == "- Brighter."
+    assert changes_in(KEPT, "1.0.0").text == "- First."
+}
+
+test "a version the changelog doesn't name has no changes" {
+    for odd in ["1.1.1", "9.9.9", "10.0"] {
+        let changes = changes_in(KEPT, odd)
+        assert changes.has_versions && changes.text.is_empty()
+    }
+    assert !changes_in("# Changelog\n\nSee the commits.\n", "1.0").has_versions
+    assert !changes_in("", "1.0").has_versions
+}
+
+test "headings of any level and with the app's name count" {
+    assert changes_in("# Lamp 2.0\r\n\r\nWarmer.\r\n\r\n# Lamp 1.0\r\n\r\nFirst.\r\n", "2.0").text == "Warmer."
+    assert changes_in("# Lamp\n\n### Version 2.0: warm\nWarmer.\n#### More\nx\n### 1.0\nFirst.\n", "2.0.0").text == "Warmer.\n#### More\nx"
+    // A heading above the versions ends the last one.
+    assert changes_in("## 1.0\nFirst.\n# Thanks\nTo you.\n", "1.0").text == "First."
+    assert changes_in("## 1.0\n## 0.9\nx\n", "1.0").text.is_empty()
+    assert changes_in("## 2\nTwo.\n## 1\nOne.\n", "2").text == "Two."
+    assert !changes_in("# 3 things to know\nx\n", "3").has_versions
+    assert !changes_in("#1.0\nx\n", "1.0").has_versions
+}
