@@ -38,13 +38,54 @@ pub fn first_config(s: Start) -> str {
     out
 }
 
-/// The first icon-like file in the app's folder.
-priv fn find_icon(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
-    let likely: Vec<str> = ["icon.png", "Icon.png", "AppIcon.png", "assets/icon.png", "AppIcon.icns", "icon.icns"]
-    for path in likely {
-        if is_there("$folder/$path")? { return path.clone() }
+/// The first file that looks like the app's icon and can be one: in the app's folder, then in the
+/// folders above it, up to the workspace's. An `.icns` was made for a Mac, so it comes first.
+priv fn find_icon(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let places: Vec<str> = ["", "assets/", "icon/", "icons/", "resources/", "brand/", "docs/"]
+    let names: Vec<str> = ["AppIcon.icns", "icon.icns", "icon.png", "AppIcon.png", "icon-1024.png"]
+    let up = ""
+    for _ in 0..32 {
+        for place in places {
+            for name in names {
+                let path = "$up$place$name"
+                if !is_there("${p.folder}/$path")? || (try own_file(p, path, path)) is .Err(_) { continue }
+                // A folder with such a name, or a file that can't be read, is not the icon.
+                let read = try std.sys.Fs.read("${p.folder}/$path")
+                if read is .Ok(bytes) && icon_fault(path, bytes.view_of()) is .None { return path }
+            }
+        }
+        if std.path.normalize("${p.folder}/$up") == p.top { break }
+        up.push("../")
     }
     ""
+}
+
+/// The way from `folder` to `to`, both in full.
+pub fn path_from(folder: str, to: str) -> str {
+    let here = folder.split("/")
+    let there = to.split("/")
+    let same: u64 = 0
+    for i in 0..here.len() {
+        if i + 1 >= there.len() || here[i] != there[i] { break }
+        same = i + 1
+    }
+    let parts: Vec<str> = []
+    for _ in same..here.len() { parts.push("..") }
+    for i in same..there.len() { parts.push(there[i].clone()) }
+    join(parts, "/")
+}
+
+/// The icon someone named on the command line, as a path from the app's folder. They mean a file in
+/// the folder they are in, or else in the app's.
+priv fn named_icon(p: Project, icon: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let whole = whole_path(icon)?
+    if !is_there(whole)? && !icon.starts_with("/") { whole = whole_path("${p.folder}/$icon")? }
+    if !is_there(whole)? { fail Problem { message: "the icon $icon does not exist", fix: "check the path after --icon" } }
+    let path = path_from(p.folder, whole)
+    let real = own_file(p, "the icon $icon", path)?
+    let bytes = std.sys.Fs.read(real) catch { e => fail io_problem("could not read the icon", e) }
+    if icon_fault(path, bytes.view_of()) is .Some(fault) { fail fault }
+    path
 }
 
 /// Writes the file and answers where. Never replaces one that is there.
@@ -52,7 +93,7 @@ pub fn write_first_config(p: Project, name: str, id: str, icon: str) -> str need
     let path = "${p.folder}/$CONFIG_FILE"
     if is_there(path)? { fail Problem { message: "$path is already there", fix: "edit it, or delete it and run bloodseal init again" } }
     let called = if name.is_empty() { title(p.manifest.name) } else { name.clone() }
-    let picture = if icon.is_empty() { find_icon(p.folder)? } else { icon.clone() }
+    let picture = if icon.is_empty() { find_icon(p)? } else { named_icon(p, icon)? }
     let start = Start {
         id: if id.is_empty() { "$PLACEHOLDER_ID${if slug(called).is_empty() { "app" } else { slug(called) }}" } else { id.clone() },
         square_icon: picture.ends_with(".png") && is_solid("${p.folder}/$picture")?,

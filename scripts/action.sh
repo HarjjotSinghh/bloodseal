@@ -40,15 +40,21 @@ fi
 
 # The Blood release the app asks for, in its package.blood or the workspace around it, as doctor has it.
 toolchain_in() { sed -nE -e '/^[[:space:]]*\/\//d' -e 's/^(.*[^A-Za-z0-9_])?toolchain[[:space:]]*:[[:space:]]*"([^"]+)".*/\2/p' "$1"; }
+# Blood's own packages carry the tag of the release they came with, and no other release takes them.
+locked_in() {
+    awk '$1 == "LockedDep" { url = "" } $1 == "url:" { url = $2 }
+         $1 == "ref:" && url == "\"https://github.com/anomalyco/blood.git\"" && sub(/^"refs\/tags\/v/, "", $2) { sub(/"$/, "", $2); print $2 }' "$1" | sort -u
+}
 asked_version() {
     local at found
     at="$(cd "$APP_FOLDER" && pwd -P)"
     found="$(toolchain_in "$at/package.blood")"
     while [ -z "$found" ]; do
-        if [ -f "$at/workspace.blood" ]; then toolchain_in "$at/workspace.blood"; return; fi
-        if [ "$at" = / ]; then return; fi
+        if [ -f "$at/workspace.blood" ]; then found="$(toolchain_in "$at/workspace.blood")"; break; fi
+        if [ "$at" = / ]; then at="$(cd "$APP_FOLDER" && pwd -P)"; break; fi
         at="$(dirname "$at")"
     done
+    if [ -z "$found" ] && [ -f "$at/package.lock" ]; then found="$(locked_in "$at/package.lock")"; fi
     echo "$found"
 }
 
@@ -59,7 +65,7 @@ if [ -z "${BLOOD:-}" ]; then
     else
         version="${BLOOD_VERSION:-$(asked_version)}"
         version="${version#v}"
-        [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || stop "package.blood names no Blood release; set the input called blood, such as blood: 0.0.22"
+        [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || stop "neither package.blood nor package.lock names one Blood release; set the input called blood, such as blood: 0.0.22"
         archive="blood-$version-macos-arm64.tar.gz"
         from="https://github.com/anomalyco/blood/releases/download/v$version"
         sum="$(curl -fsSL --retry 5 --retry-connrefused "$from/SHA256SUMS.txt" | awk -v f="$archive" '$2 == f || $2 == "*" f {print $1}')" || stop "could not find Blood $version"

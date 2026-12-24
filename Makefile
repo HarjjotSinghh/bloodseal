@@ -21,7 +21,6 @@ e2e: build
 
 # Packages the example app the way a user would. Needs the ui package, about 80 MB of downloads.
 example: build
-	cd example && "$(BLOOD)" pkg fetch
 	BLOOD="$(BLOOD)" $(BIN) dmg example
 	BLOOD="$(BLOOD)" $(BIN) doctor example
 

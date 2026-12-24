@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.0
+
+- `bloodseal certificate` makes a certificate of your own and adds it to your keychain. With `sign_with`, macOS on your Mac then keeps the app's permissions from build to build. See [docs/signing.md](docs/signing.md#making-your-own-certificate).
+- `bloodseal doctor` says when an app asks for permissions that macOS will forget with every new build.
+- `bloodseal install` builds the app and puts it in your Applications folder, or in another folder with `--to`. It replaces an earlier version of the same app, once that is closed.
+- `bloodseal zip` packs the app in a `.zip`, with a checksum. It makes the same checks as `bloodseal dmg`.
+- `build = "git"` numbers each build after the commits in your repository.
+- `icon` and `resources` can lead to anywhere in the app's workspace, such as `icon = "../../assets/icon.png"`.
+- `bloodseal init` finds an icon in more places, up to the workspace's folder, and passes over anything that can't be an app icon.
+- On APFS disks, which Macs use, a new build now takes the old one's place in a single step. Stopping bloodseal at any moment leaves a whole app behind.
+
+Fixed:
+
+- An app with packages builds on a machine that doesn't have them yet, such as GitHub's or a fresh clone. bloodseal runs `blood pkg fetch` first.
+- When `package.blood` names no Blood release, the GitHub Action, `bloodseal github` and `bloodseal doctor` read it from `package.lock`.
+- An old app with locked files in it is replaced with nothing left behind. When the app itself is locked in Finder, bloodseal says so before it builds.
+- When only the capitals in `name` change, the app on disk gets the new spelling too.
+- `bloodseal github` leaves the Homebrew cask out when the settings aren't enough for one, and says what is missing. So does `bloodseal doctor`.
+- `--binary` refuses libraries and object files, which nobody could open.
+- `bloodseal init --icon` looks for the picture in the folder you are in, then in the app's, and refuses one that can't be the app's icon.
+- A resource called `AppIcon.icns`, in any capitals, gets a clear message.
+- `bloodseal doctor --sign` gives advice for the signer you named.
+
 ## 0.5.0
 
 - `bloodseal github` writes the workflow that makes a GitHub release from each tag. It fits the app: its folder, its signing and its Homebrew settings.

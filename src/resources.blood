@@ -11,19 +11,20 @@ priv fn find(what: Vec<str>, folder: str) -> str needs { std.sys.Process } fails
 /// Copies the resources in the settings to the folder `to`, inside the app being built.
 pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     for r in c.resources {
-        let path = std.path.normalize(r)
-        if !is_there("${p.folder}/$path")? { fail Problem { message: "resource \"$r\" does not exist", fix: "check the path in $CONFIG_FILE" } }
-        let from = std.sys.Fs.resolve("${p.folder}/$path") catch { e => fail io_problem("could not open a resource", e) }
-        if !from.starts_with("${p.folder}/") { fail Problem { message: "resource \"$r\" leads out of the app's folder, to $from", fix: "copy the file into the app's folder" } }
+        let from = own_file(p, "resource \"$r\"", r)?
         if to.starts_with("$from/") { fail Problem { message: "resource \"$r\" holds the folder the app is built in", fix: "name the files you need, without that folder" } }
         let odd = lines_in(find([from.clone(), "!", "-type", "f", "!", "-type", "d", "!", "-type", "l"], "")?)
         if !odd.is_empty() { fail Problem { message: "${odd[0]} is not a file, a folder or a link, so it can't go into an app", fix: "move it out of the resource \"$r\"" } }
-        let name = std.path.file_name(path) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
+        let name = std.path.file_name(std.path.normalize("${p.folder}/$r")) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
         let target = "$to/$name"
-        if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
-        let _ = must("copying $r", "/usr/bin/ditto", [from, target.clone()], "")?
-        // The copy of a file locked in Finder is locked too, and can be neither signed nor removed.
-        let _ = must("unlocking the copy of $r", "/usr/bin/find", [target, "!", "-type", "l", "-exec", "/usr/bin/chflags", "nouchg,nouappnd", "{}", "+"], "")?
+        if in_lowercase(name) == "appicon.icns" {
+            let fix = if c.icon.is_empty() { "take it out of the resources and add icon = \"$r\"" } else { "rename it, or leave it out" }
+            fail Problem { message: "resource \"$r\" has the name of the app's own icon", fix }
+        }
+        if is_there(target)? { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
+        // Not `ditto`: it copies the lock of a folder locked in Finder before it fills the folder,
+        // and on macOS 15 the files can't go in then.
+        let _ = must("copying $r", "/bin/cp", ["-RX", from, target], "")?
     }
     // Only now, because one resource may link to the next.
     let dead = lines_in(find([to.clone(), "-type", "l", "!", "-exec", "/bin/test", "-e", "{}", ";", "-print"], "")?)

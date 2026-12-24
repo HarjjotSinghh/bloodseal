@@ -22,7 +22,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `name` | required | The app's name in Finder, the Dock and the menu bar. No `/` or `:`. |
 | `id` | required | The app's identifier: your domain backwards, then the app's name. macOS ties saved data and permissions to it, so keep it once people have the app. |
 | `version` | from `package.blood` | The version people see. One to three numbers with dots. |
-| `build` | same as `version` | The build number, for telling apart two builds of one version. |
+| `build` | same as `version` | The build number, for telling apart two builds of one version. `"git"` counts the commits in your repository. |
 | `icon` | none | A square PNG, 1024 by 1024 pixels, or a ready `.icns` file. 128 pixels is the smallest PNG accepted. |
 | `mac_icon_shape` | `false` | `true` gives a full square PNG the shape of other Mac icons: rounded corners and a clear margin. A PNG with clear corners is left as it is. An `.icns` file with this setting is an error. `bloodseal init` turns it on when the PNG it finds has no transparency. |
 | `min_macos` | `"15.0"` | The oldest macOS the app opens on. The program is compiled for it too. Blood's compiler needs macOS 15, and older versions are untested. |
@@ -38,7 +38,7 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `about` | none | What the app does, in 80 characters or fewer. |
 | `downloads` | GitHub releases of `homepage` | The address of the folder people download the `.dmg` from. `{version}` stands for the version. |
 
-Paths are relative to the app's folder and can't leave it, links included. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
+Paths start from the app's folder. In a workspace they can lead to anywhere in it, so `icon = "../../assets/icon.png"` works; without a `workspace.blood` they can't leave the app's folder. Links count as what they lead to. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
 
 In TOML, a plain setting has to come before the first `[table]`. A setting that ended up under a table by mistake is an error.
 

@@ -4,6 +4,9 @@ namespace bloodseal
 pub struct Project {
     /// The app's folder, in full.
     folder: str,
+    /// The workspace it is in, or its own folder when there is none. Icons and resources can come
+    /// from anywhere in here.
+    top: str,
     manifest: Manifest,
 }
 
@@ -12,7 +15,30 @@ pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem
     let path = "$whole/package.blood"
     if !is_there(path)? { fail Problem { message: "no package.blood in $whole", fix: "run bloodseal in the folder of a Blood app, or name that folder" } }
     let text = read_text(path)?
-    Project { folder: whole, manifest: parse_manifest(text) }
+    Project { top: workspace_around(whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
+}
+
+/// The nearest folder with a `workspace.blood`, from `folder` up.
+priv fn workspace_around(folder: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+    let at = folder.clone()
+    for _ in 0..32 {
+        if is_there(if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" })? { return .Some(at) }
+        if at == "/" || at.is_empty() { return .None }
+        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
+    }
+    .None
+}
+
+/// Where the file or folder that a setting calls `path` really is, links followed.
+pub fn own_file(p: Project, what: str, path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let at = std.path.normalize("${p.folder}/$path")
+    if !is_there(at)? { fail Problem { message: "$what does not exist", fix: "check the path in $CONFIG_FILE" } }
+    let real = std.sys.Fs.resolve(at) catch { e => fail io_problem("could not open $what", e) }
+    if !real.starts_with("${p.top}/") {
+        let edge = if p.top == p.folder { "the app's folder" } else { "the workspace" }
+        fail Problem { message: "$what leads out of $edge, to $real", fix: "copy it into the app's folder" }
+    }
+    real
 }
 
 /// Whether anything is at `path`.
@@ -27,10 +53,34 @@ pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     }
 }
 
-pub fn load_config(p: Project) -> Config needs { std.sys.Fs } fails { Problem } {
+pub fn load_config(p: Project) -> Config needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = "${p.folder}/$CONFIG_FILE"
     if !is_there(path)? { fail Problem { message: "no $CONFIG_FILE in ${p.folder}", fix: "run bloodseal init" } }
-    parse_config(read_text(path)?, p.manifest.version)?
+    let c = parse_config(read_text(path)?, p.manifest.version)?
+    if c.counts_commits { c.build = commits(p.folder)? }
+    c
+}
+
+/// How many commits led to the one that is checked out in `folder`.
+priv fn commits(folder: str) -> str needs { std.sys.Process } fails { Problem } {
+    let count = git(["rev-list", "--count", "HEAD"], folder)?
+    if !count.ok {
+        let why = count.err.trim()
+        let fix = if why.contains("'HEAD'") { "commit something first, or give build a number" } else { "put right what git says, or give build a number" }
+        fail Problem { message: "can't count the commits for build = \"git\": $why", fix }
+    }
+    if git(["rev-parse", "--is-shallow-repository"], folder)?.out.trim() == "true" {
+        fail Problem { message: "this copy of the repository doesn't have all its commits, so build = \"git\" would count too few", fix: "run git fetch --unshallow; on GitHub, give actions/checkout fetch-depth: 0" }
+    }
+    count.out.trim()
+}
+
+/// Asks git about the repository around `folder`. In a git hook, these variables would point it at
+/// the repository the hook is for.
+priv fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "/usr/bin/git"]
+    for w in words { args.push(w.clone()) }
+    ask("/usr/bin/env", args, folder)?
 }
 
 /// The compiler: `$$BLOOD` when set, else `blood` on the `PATH`.
@@ -47,12 +97,30 @@ pub fn no_compiler(why: Problem) -> Problem {
 /// The compiler version this app asks for, from its manifest or the workspace it is in.
 pub fn pinned_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
     if !p.manifest.toolchain.is_empty() { return p.manifest.toolchain.clone() }
-    let at = p.folder.clone()
-    for _ in 0..32 {
-        let path = if at == "/" { "/workspace.blood" } else { "$at/workspace.blood" }
-        if is_there(path)? { return parse_manifest(read_text(path)?).toolchain.clone() }
-        if at == "/" || at.is_empty() { return "" }
-        at = std.path.parent(at) catch { e => fail Problem { message: "can't look above $at: $e" } }
+    let path = "${p.top}/workspace.blood"
+    if is_there(path)? { parse_manifest(read_text(path)?).toolchain.clone() } else { "" }
+}
+
+/// The compiler version whose packages this app uses, from its `package.lock`, or "".
+pub fn locked_version(p: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let path = "${p.top}/package.lock"
+    if is_there(path)? { version_locked_in(read_text(path)?) } else { "" }
+}
+
+/// Blood's own packages carry the tag of the release they came with, and no other release takes them.
+pub fn version_locked_in(lock: str) -> str {
+    let bloods = false
+    let found = ""
+    for line in lock.split("\n") {
+        let text = line.trim()
+        if text == "LockedDep {" { bloods = false }
+        if text == "url: \"https://github.com/anomalyco/blood.git\"" { bloods = true }
+        if !bloods { continue }
+        let tag = text.strip_prefix("ref: \"refs/tags/v") ?? ""
+        let version = tag.strip_suffix("\"") ?? ""
+        if version.is_empty() || version == found { continue }
+        if !found.is_empty() { return "" }
+        found = version
     }
-    ""
+    found
 }

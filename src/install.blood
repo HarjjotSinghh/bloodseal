@@ -1,0 +1,63 @@
+/// `bloodseal install`: putting the built app where the Mac keeps its apps.
+namespace bloodseal
+
+/// Where an app is about to go.
+pub struct Place {
+    /// The folder, which may not be there yet.
+    folder: str,
+    app: str,
+    /// The version that is there now, or "" when there is none.
+    before: str,
+}
+
+/// Looks at where the app would go in `to`, and stops if it can't go there. `built` is the app in
+/// `dist`. Nothing is made or changed.
+pub fn find_place(c: Config, built: str, to: str) -> Place needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if to.trim().is_empty() { fail Problem { message: "--to is empty", fix: "name a folder: bloodseal install --to ~/Applications" } }
+    let named = to.clone()
+    // The shell leaves a ~ in quotes as it is.
+    if to == "~" || to.starts_with("~/") {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if !home.is_empty() { named = "$home${std.text.strip_prefix(to, "~") ?? ""}" }
+    }
+    let folder = whole_path(named)?
+    let near = folder.clone()
+    for _ in 0..256 {
+        if near == "/" || is_there(near)? { break }
+        near = std.path.parent(near) catch { std.NotFound => break }
+    }
+    if !ask("/bin/test", ["-d", near.clone()], "")?.ok { fail Problem { message: "$near is not a folder", fix: "name a folder with --to" } }
+    if !ask("/bin/test", ["-w", near.clone()], "")?.ok { fail Problem { message: "you can't add apps to $near", fix: "use a folder of your own: bloodseal install --to ~/Applications" } }
+    let app = "$folder/${c.name}.app"
+    if app == built { fail Problem { message: "$app is where the app was built", fix: "name another folder with --to" } }
+    if !check_replaceable(app, c.id)? { return Place { folder, app, before: "" } }
+    // Its files would change under it, and it may hold something that isn't saved. A helper inside
+    // the app counts too: it can outlive the app itself.
+    let whole = std.sys.Fs.resolve(app) catch { e => fail io_problem("could not open $app", e) }
+    let open = ask("/usr/bin/find", [whole, "-type", "f", "-perm", "+111", "-exec", "/usr/sbin/lsof", "-t", "-w", "-a", "-d", "txt", "--", "{}", "+"], "")?.out.trim()
+    if !open.is_empty() {
+        let pid = open.split("\n")[0].clone()
+        fail Problem { message: "${c.name} is still running (process $pid)", fix: "quit it, then run bloodseal install again" }
+    }
+    Place { folder, app, before: bundle_text(app, "CFBundleShortVersionString")? ?? "?" }
+}
+
+/// Copies the finished app at `built` to the folder `to`, in place of an earlier version of it.
+pub fn install_app(p: Project, c: Config, built: str, to: str, by: Signer) -> Place needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    check_current(p, c, built, by)?
+    let place = find_place(c, built, to)?
+    std.sys.Fs.make_dir_all(place.folder) catch { e => fail io_problem("could not make the folder for the app", e) }
+    let work = make_work_folder(place.folder)?
+    let copy = "$work/${c.name}.app"
+    let result = try {
+        let _ = must("copying the app", "/usr/bin/ditto", [built.clone(), copy.clone()], "")?
+        // It was whole a moment ago. Some disks spell accented names their own way, which breaks it.
+        if (try check_signature(copy)) is .Err(_) {
+            fail Problem { message: "the disk ${place.folder} is on changes the app's files, which breaks its signature", fix: "install it on a disk in Apple's APFS format" }
+        }
+        swap(copy, place.app, work, c.id)?
+    }
+    tidy_up(work, result is .Err(_))?
+    if move result is .Err(e) { fail e }
+    place
+}

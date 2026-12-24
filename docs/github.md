@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.5.0
+        uses: HarjjotSinghh/bloodseal@v0.6.0
       - run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag is $TAG, but the app is version $VERSION"; exit 1; }
           gh release create "$TAG" --verify-tag --generate-notes "$DMG" "$CHECKSUM"
@@ -47,7 +47,7 @@ The `.dmg` is named after the version in `package.blood`, so change that before 
 | `certificate` | none | A `.p12` file in base64. |
 | `certificate-password` | none | The password of that file. |
 | `sign` | none | Which certificate to use, like `--sign`. Only needed when the `.p12` file holds more than one. `"-"` makes an ad hoc signature. |
-| `blood` | from `package.blood` | The Blood release to build with. |
+| `blood` | from `package.blood`, or else `package.lock` | The Blood release to build with. |
 | `cask` | `false` | `true` also writes the file for [Homebrew](homebrew.md). |
 
 It hands back `dmg`, `checksum` and `app`, each a full path, `cask` if you asked for it, and the app's `version`. If an earlier step put `blood` on the PATH, the action uses that one, unless you set `blood`.
@@ -70,7 +70,7 @@ Without a certificate the app gets an ad hoc signature, the same as on your own 
 
    ```yaml
       - id: seal
-        uses: HarjjotSinghh/bloodseal@v0.5.0
+        uses: HarjjotSinghh/bloodseal@v0.6.0
         with:
           certificate: ${{ secrets.MAC_CERTIFICATE }}
           certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}

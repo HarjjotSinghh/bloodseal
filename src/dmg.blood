@@ -1,62 +1,6 @@
 /// The `.dmg` people download: the app beside a shortcut to Applications.
 namespace bloodseal
 
-pub struct Dmg {
-    path: str,
-    sums: str,
-}
-
-/// The file's name: the app, its version and the processors it runs on.
-pub fn dmg_name(c: Config, archs: str) -> str {
-    "${program_name(c)}-${c.version}-${archs.trim().replace(" ", "-")}.dmg"
-}
-
-/// The mark on files bloodseal made: the id of the app they are for.
-pub const MADE_FOR: str = "bloodseal.app-id"
-
-/// Stops unless `path` is free or holds an earlier file made for the same app.
-pub fn check_ours(path: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    if !is_there(path)? || is_marked(path, id)? { return }
-    fail Problem { message: "$path is in the way: bloodseal didn't make it for this app", fix: "move it away, or pack into another folder with --out" }
-}
-
-/// Whether bloodseal made `path` for the app `id`.
-pub fn is_marked(path: str, id: str) -> bool needs { std.sys.Process } fails { Problem } {
-    let mark = ask("/usr/bin/xattr", ["-p", MADE_FOR, path.clone()], "")?
-    mark.ok && mark.out.trim() == id
-}
-
-/// Packs the finished app at `app` into `out`. The app must be whole, match the settings, and be
-/// able to run on other Macs.
-pub fn make_dmg(p: Project, c: Config, app: str, out: str, by: Signer) -> Dmg needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build, or run bloodseal build first" } }
-    if (bundle_id(app)? ?? "") != c.id { fail Problem { message: "$app was not built with id ${c.id}", fix: "run bloodseal build" } }
-    check_signature(app)?
-    if stale_fault(app, p, c)? is .Some(fault) { fail Problem { message: fault, fix: "leave out --no-build, or run bloodseal build first" } }
-    let other = signer_fault(app, by)?
-    if !other.is_empty() { fail Problem { message: other, fix: "leave out --no-build, or run bloodseal build with the same signer" } }
-    let program = "$app/Contents/MacOS/${program_name(c)}"
-    let libraries = outside_libraries(must("reading the program's libraries", "/usr/bin/otool", ["-L", program.clone()], "")?)
-    if !libraries.is_empty() {
-        fail Problem { message: "the app needs ${join(libraries, ", ")}, which other Macs won't have", fix: "link the library into the program, or use one that comes with macOS" }
-    }
-    let least = program_minimum(must("reading the program's macOS version", "/usr/bin/vtool", ["-show-build", program.clone()], "")?)
-    let too_new = minimum_fault(least, c)
-    if !too_new.is_empty() { fail Problem { message: too_new, fix: "build the program for ${c.min_macos}, or set min_macos = \"$least\"" } }
-    let archs = must("reading the program's processors", "/usr/bin/lipo", ["-archs", program], "")?
-    let name = dmg_name(c, archs)
-    check_ours("$out/$name", c.id)?
-    check_ours("$out/$name.sha256", c.id)?
-    let work = make_work_folder(out)?
-    let result = try pack(c, app, work, name, out, by)
-    if result is .Err(_) { let _ = try close_disks(work) }
-    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
-    match move result {
-        .Ok(dmg) => dmg,
-        .Err(e) => fail e,
-    }
-}
-
 /// The devices of the disks that `info`, from `hdiutil info`, says came from files in the folder
 /// `work`.
 pub fn disks_from(info: str, work: str) -> Vec<str> {
@@ -96,14 +40,14 @@ priv fn mark_disk_icon(image: str, at: str) needs { std.sys.Fs, std.sys.Process 
     if marked is .Err(e) { fail e.clone() }
 }
 
-priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) -> Dmg needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Makes the image of the app at `app` as `made`, in the folder `work`.
+pub fn make_dmg(c: Config, app: str, work: str, made: str, by: Signer) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let disk = "$work/disk"
     // The name in the spelling the window's settings use, or Finder would not place the icon.
     let inside = "$disk/${as_on_disk("${c.name}.app", work)?}"
     let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), inside.clone()], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
     arrange_window(disk, c.name, work)?
-    let made = "$work/$name"
     // APFS, because HFS+ respells accented file names, and the app's signature covers its names.
     let icon = "$inside/Contents/Resources/AppIcon.icns"
     if is_there(icon)? {
@@ -125,14 +69,4 @@ priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) ->
         let _ = must("signing the .dmg", "/usr/bin/codesign", args, "")?
     }
     let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", made.clone()], "")?
-    let sum = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", name.clone()], work)?
-    let made_sums = "$made.sha256"
-    std.sys.write_text(made_sums, sum) catch { e => fail io_problem("could not write the checksum", e) }
-    let _ = must("setting file permissions", "/bin/chmod", ["644", made.clone(), made_sums.clone()], "")?
-    let _ = must("marking the .dmg", "/usr/bin/xattr", ["-w", MADE_FOR, c.id.clone(), made.clone(), made_sums.clone()], "")?
-    let path = "$out/$name"
-    let sums = "$path.sha256"
-    std.sys.Fs.rename(made, path) catch { e => fail io_problem("could not put the .dmg in place", e) }
-    std.sys.Fs.rename(made_sums, sums) catch { e => fail io_problem("could not put the checksum in place", e) }
-    Dmg { path, sums }
 }

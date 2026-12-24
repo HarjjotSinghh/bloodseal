@@ -42,12 +42,12 @@ pub fn is_installed_place(folder: str) -> bool {
 
 priv fn refuse_installed_place(folder: str) fails { Problem } {
     if is_installed_place(folder) {
-        fail Problem { message: "not building into $folder", fix: "build somewhere else, then copy the app there yourself" }
+        fail Problem { message: "not building into $folder", fix: "run bloodseal install: it builds in dist, then copies the app there" }
     }
 }
 
 /// Where `folder` really is, links followed, even when its last parts don't exist yet.
-priv fn whole_path(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn whole_path(folder: str) -> str needs { std.sys.Fs } fails { Problem } {
     let at = std.path.normalize(folder)
     if !at.starts_with("/") {
         let here = std.sys.Fs.resolve(".") catch { e => fail io_problem("could not open this folder", e) }
@@ -92,12 +92,31 @@ priv fn clear_stopped(out: str) needs { std.sys.Fs, std.sys.Process, std.sys.Std
         if parts.len() != 2 || !is_version(parts[0]) || parts[0].contains(".") { continue }
         if ask("/bin/ps", ["-p", parts[0].clone()], "")?.ok { continue }
         let work = "$out/${e.name}"
-        if is_there("$work/last.app")? { continue }
+        if is_there("$work/last.app")? && !is_replaced("$work/last.app", out, entries)? { continue }
         // It may have been stopped with a disk open.
         let _ = try close_disks(work)
-        // It is only tidying up, so a folder that won't go is no reason to stop this build.
-        std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
+        remove_work(work)?
     }
+}
+
+/// Whether `out` holds a whole app with the same id as the one at `old`.
+priv fn is_replaced(old: str, out: str, entries: Vec<std.sys.DirEntry>) -> bool needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let id = bundle_id(old)? ?? ""
+    if id.is_empty() { return false }
+    for e in entries {
+        let app = "$out/${e.name}"
+        if e.name.ends_with(".app") && (bundle_id(app)? ?? "") == id && (try check_signature(app)) is .Ok(_) { return true }
+    }
+    false
+}
+
+/// Removes a work folder. It is only tidying up, so one that won't go is no reason to stop.
+pub fn remove_work(work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if (try std.sys.Fs.remove_tree(work)) is .Ok(_) { return }
+    // An app locked in Finder, moved here to be replaced, can't go while it is locked.
+    let _ = ask("/usr/bin/chflags", ["-R", "nouchg,nouappnd", work.clone()], "")?
+    let _ = ask("/bin/chmod", ["-R", "u+rwX", work.clone()], "")?
+    std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
 }
 
 /// A new, empty folder in `out` to work in. It never takes over one that is already there.
@@ -159,9 +178,28 @@ pub fn check_replaceable(app: str, id: str) -> bool needs { std.sys.Fs, std.sys.
     let found = bundle_id(app)? ?? ""
     if found != id {
         let whose = if found.is_empty() { "is not an app bloodseal can recognise" } else { "is a different app ($found)" }
-        fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or build into another folder with --out" }
+        fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or name another folder" }
+    }
+    if !ask("/bin/test", ["-w", app.clone()], "")?.ok {
+        let locked = ask("/usr/bin/find", [app.clone(), "-prune", "-flags", "+uchg,uappnd,schg,sappnd"], "")?.out.trim()
+        if !locked.is_empty() { fail Problem { message: "$app is locked, so it can't be replaced", fix: "select it in Finder, choose File, Get Info, and untick Locked" } }
+        fail Problem { message: "you can't change $app, so it can't be replaced", fix: "run chmod -R u+w on it, or move it to the Trash" }
     }
     true
+}
+
+/// Gives `app` the capitals it should have. On most Mac disks `lamp.app` is also `Lamp.app`, so what
+/// replaces it gets the old spelling.
+priv fn respell(app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = std.path.parent(app) catch { std.NotFound => return }
+    let name = std.path.file_name(app) catch { std.NotFound => return }
+    let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look in $folder", e) }
+    for e in entries { if e.name == name { return } }
+    for e in entries {
+        if in_lowercase(e.name) != in_lowercase(name) || !ask("/bin/test", ["$folder/${e.name}", "-ef", app.clone()], "")?.ok { continue }
+        std.sys.Fs.rename("$folder/${e.name}", app) catch { e => fail io_problem("could not rename the app", e) }
+        return
+    }
 }
 
 /// The libraries in `otool -L` output that don't come with macOS.
@@ -176,6 +214,22 @@ pub fn outside_libraries(otool: str) -> Vec<str> {
         if !out.contains(path) { out.push(path) }
     }
     out
+}
+
+/// Whether `otool -h -v` output is about programs only. Libraries and object files are Mac code too,
+/// but nothing can start them.
+pub fn is_all_programs(otool: str) -> bool {
+    let any = false
+    for line in otool.split("\n") {
+        if !line.starts_with("MH_") { continue }
+        if !line.contains(" EXECUTE ") { return false }
+        any = true
+    }
+    any
+}
+
+pub fn is_program(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    is_all_programs(ask("/usr/bin/otool", ["-h", "-v", "-arch", "all", path.clone()], "")?.out)
 }
 
 /// The oldest macOS that `vtool -show-build` output allows. With code for several processors, the
@@ -209,11 +263,19 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
     let blood = compiler_path()?
     say("Building ${entry} with Blood")
+    // `blood build` doesn't get missing packages, so an app just cloned would never build. This is
+    // quick when they are here. A failure only counts when the build can't do without them.
+    let missing = ""
+    if is_there("${p.top}/package.lock")? {
+        let got = ask(blood, ["pkg", "fetch"], p.folder) catch { e => fail no_compiler(e) }
+        if !got.ok { missing = got.err.trim() }
+    }
     // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
     let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood.clone(), "build", entry, "--release", "-o", to.clone()]
     for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? {
         let _ = ask(blood, ["--version"], "") catch { e => fail no_compiler(e) }
+        if !missing.is_empty() { fail Problem { message: "the app did not build, and blood pkg fetch could not get its packages: $missing", fix: "fix the errors above, or try again if the download failed" } }
         fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" }
     }
 }
@@ -226,13 +288,18 @@ pub fn build_app(p: Project, c: Config, options: BuildOptions) -> Built needs { 
     let _ = check_replaceable(app, c.id)?
     let work = make_work_folder(out)?
     let result = try assemble(p, c, options, work, app)
-    let old = "$work/last.app"
-    if result is .Err(_) && is_there(old)? { say("note: the last build is safe in $old") }
-    else { std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") } }
+    tidy_up(work, result is .Err(_))?
     match move result {
         .Ok(built) => built,
         .Err(e) => fail e,
     }
+}
+
+/// Removes the work folder, unless something failed while the last good app was in it.
+pub fn tidy_up(work: str, failed: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let old = "$work/last.app"
+    if failed && is_there(old)? { say("note: the last build is safe in $old"); return }
+    remove_work(work)?
 }
 
 priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: str) -> Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
@@ -245,13 +312,12 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     // Before anything is copied: a change from here on makes the app out of date, not wrong.
     let from = made_from(p, c)?
     // The icon first: it is quick, and a bad one should not cost a whole build.
-    if !c.icon.is_empty() { make_icns("${p.folder}/${c.icon}", c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
+    if !c.icon.is_empty() { make_icns(own_file(p, "the icon ${c.icon}", c.icon)?, c.icon, c.mac_icon_shape, "$resources/AppIcon.icns", work)? }
     copy_resources(p, c, resources)?
 
     if options.binary.is_empty() { compile(p, c, program)? }
     else { copy_plain(options.binary, options.binary, program)? }
-    let kind = ask("/usr/bin/lipo", ["-archs", program.clone()], "")?
-    if !kind.ok {
+    if !is_program(program)? {
         if tools_fault()? is .Some(fault) { fail fault }
         fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
     }
@@ -302,9 +368,21 @@ pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {
     if !ran.ok { fail Problem { message: "the signature on $app is broken: ${ran.err.trim()}", fix: "run bloodseal build again, and don't change files inside the app afterwards" } }
 }
 
-/// Moves the new bundle to `app`, keeping the old one until the new one is there.
-priv fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Moves the new bundle to `app`. An old one trades places with it in one step, so there is a whole
+/// app at `app` whenever this stops, and the old one ends up in the work folder.
+pub fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let replaces = check_replaceable(app, id)?
+    if replaces {
+        let traded = try {
+            std.sys.Fs.exchange(bundle, app)?
+            true
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Other { code }, .. } if code == std.os.ENOTSUP => false,
+            e => fail io_problem("could not replace the last build", e),
+        }
+        if traded { respell(app)?; return }
+    }
+    // Disks that aren't APFS can't trade: move the old one aside until the new one is there.
     let old = "$work/last.app"
     if replaces { std.sys.Fs.rename(app, old) catch { e => fail io_problem("could not replace the last build", e) } }
     std.sys.Fs.rename(bundle, app) catch { e => {
