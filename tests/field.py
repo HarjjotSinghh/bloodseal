@@ -57,6 +57,11 @@ def asked(app, top):
                 found = re.search(r'^[^/\n]*\btoolchain\s*:\s*"v?([^"]+)"', (at / name).read_text(), re.M)
                 if found:
                     return found[1]
+        if (at / "package.lock").exists():
+            # Like bloodseal: Blood's own packages carry the tag of the release they came with.
+            found = set(re.findall(r'url: "https://github.com/anomalyco/blood\.git"\n(?:(?!LockedDep).*\n)*?\s*ref: "refs/tags/v([^"]+)"', (at / "package.lock").read_text()))
+            if len(found) == 1:
+                return found.pop()
         if at == top:
             return ""
 
