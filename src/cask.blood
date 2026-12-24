@@ -30,9 +30,15 @@ pub fn is_web_address(s: str) -> bool {
 /// The address of the folder the `.dmg` is downloaded from, with `{version}` still in it.
 pub fn download_folder(c: Config) -> str {
     let folder = if !c.downloads.is_empty() { c.downloads.clone() }
-        else if c.homepage.starts_with("https://github.com/") { "${without_slash(c.homepage)}/releases/download/v{version}" }
+        else if c.homepage.starts_with("https://github.com/") { "${repository(c.homepage)}/releases/download/v{version}" }
         else { "" }
     without_slash(folder)
+}
+
+/// A GitHub address without the `.git` that git itself puts there. Downloads don't work with it.
+priv fn repository(address: str) -> str {
+    let plain = without_slash(address)
+    std.text.strip_suffix(plain, ".git") ?? plain.clone()
 }
 
 priv fn without_slash(address: str) -> str { std.text.strip_suffix(address, "/") ?? address.clone() }

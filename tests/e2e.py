@@ -779,6 +779,13 @@ puts JSON.generate(SEEN)
     assert seen["depends_on"] == {"macos": "sonoma", "arch": "arm64"}, seen
     assert "Open Anyway" in seen["caveats"]
 
+    # The address git clones from is not the one GitHub serves downloads at.
+    plain = settings.read_text()
+    settings.write_text(plain.replace("someone/tiny", "someone/tiny.git"))
+    run(SEAL, "cask", folder)
+    assert f'url "https://github.com/someone/tiny/releases/download/' in cask.read_text(), cask.read_text()
+    settings.write_text(plain)
+
     # Again is fine; a file bloodseal didn't write is left alone.
     run(SEAL, "cask", folder)
     assert cask.read_text() == text and not leftovers(folder / "dist")
