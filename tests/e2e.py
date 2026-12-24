@@ -199,6 +199,29 @@ def changes_are_noticed(root):
     run(SEAL, "dmg", "--no-build", root / "moved")
 
 
+def new_capitals(root):
+    """An app whose name changes only in its capitals is renamed on disk as well."""
+    folder, apps = project(root, name="lámp"), root / "Apps"
+    run(SEAL, "install", "--binary", ready_program(), "--to", apps, folder)
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text().replace("lámp", "Lámp"))
+    run(SEAL, "install", "--binary", ready_program(), "--to", apps, folder)
+    for place in (folder / "dist", apps):
+        assert [p.name for p in place.glob("*.app")] == ["Lámp.app"], list(place.iterdir())
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", place / "Lámp.app")
+
+
+def reserved_icon_name(root):
+    """The app's own icon has the only name a resource can't have."""
+    folder = project(root, 'resources = ["appicon.icns"]\n', icon=None)
+    (folder / "appicon.icns").write_bytes(b"icns" + struct.pack(">I", 8))
+    assert 'add icon = "appicon.icns"' in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+    png(folder / "icon.png", 1024, 1024)
+    settings = folder / "bloodseal.toml"
+    settings.write_text('icon = "icon.png"\n' + settings.read_text())
+    assert "rename it" in run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+
+
 def odd_resources(root):
     folder = project(root, 'resources = ["data"]\n')
     data = folder / "data"
@@ -288,6 +311,22 @@ def locked_files(root):
         for _ in range(2):
             run(SEAL, "build", "--binary", root / "locked", folder)
             assert not leftovers(folder / "dist")
+
+        # A locked app is not bloodseal's to unlock, but it says how. Locked files inside don't matter.
+        app, apps = folder / "dist/Tiny Tool.app", root / "Apps"
+        run(SEAL, "install", "--no-build", "--to", apps, folder)
+        run("/usr/bin/chflags", "uchg", apps / "Tiny Tool.app")
+        assert "Tiny Tool.app is locked" in run(SEAL, "install", "--no-build", "--to", apps, folder, code=1)
+        run("/usr/bin/chflags", "uchg", app)
+        for command in ("build", "dmg"):
+            assert "untick Locked" in run(SEAL, command, folder, code=1)
+        run("/usr/bin/chflags", "nouchg", app)
+        app.chmod(0o555)
+        assert "you can't change" in run(SEAL, "build", folder, code=1)
+        app.chmod(0o755)
+        run("/usr/bin/chflags", "uchg", app / "Contents/Info.plist")
+        run(SEAL, "build", "--binary", root / "locked", folder)
+        assert not leftovers(folder / "dist") and not leftovers(apps)
     finally:
         run("/usr/bin/chflags", "-R", "nouchg", root)
 
@@ -427,7 +466,7 @@ def own_certificate(root):
     temp = root / "temp"
     temp.mkdir()
     env = {**home, "TMPDIR": str(temp)}
-    for name, called in (("", "My Mac apps"), ("Größe & co; 1", "Größe & co; 1")):
+    for name, called in (("", "My Mac apps"), ("Größe & co; 1", "Größe & co; 1"), ("Sam's `Mac` %x, @y=z", "Sam's `Mac` %x, @y=z")):
         said = run(SEAL, "certificate", *([name] if name else []), env=env)
         assert f'Added the certificate "{called}"' in said and f'sign_with = "{called}"' in said, said
         assert "already in your keychain" in run(SEAL, "certificate", called, env=env)
@@ -435,6 +474,25 @@ def own_certificate(root):
         run("/usr/bin/security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", keychain, env=home)
         assert f"Signed by {called}" in run(SEAL, "dmg", "--sign", called, "--binary", ready_program(), folder, env=home)
         assert f"Authority={called}" in signature(folder / "dist/Tiny Tool.app")
+    # With a certificate in the settings, asking for none is no reason to make another.
+    settings = folder / "bloodseal.toml"
+    text = settings.read_text()
+    settings.write_text('sign_with = "My Mac apps"\n' + text)
+    run(SEAL, "build", "--binary", ready_program(), folder, env=home)
+    said = run(SEAL, "doctor", "--sign", "-", folder, env=home)
+    assert "bloodseal certificate" not in said and 'run bloodseal build --sign "-"' in said, said
+    settings.write_text(text)
+    # Stopped at any moment, it leaves nothing on disk. The key is only ever in memory.
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4):
+        for how in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+            started = subprocess.Popen([SEAL, "certificate", f"Stopped {wait} {how}"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            time.sleep(wait)
+            try:
+                os.killpg(started.pid, how)
+            except (ProcessLookupError, PermissionError):
+                pass
+            started.wait()
+            assert not list(temp.iterdir())
     ends = run("/bin/sh", "-c", "security find-certificate -c 'My Mac apps' -p | openssl x509 -noout -enddate", env=home)
     assert int(ends.split()[-2]) >= time.gmtime().tm_year + 9, ends
     assert not list(temp.iterdir())
@@ -993,7 +1051,7 @@ def first_run(root):
     (folder / "bloodseal.toml").unlink()
     assert "run bloodseal init" in run(SEAL, "build", folder, code=1)
     run(SEAL, "init", folder)
-    text = (folder / "bloodseal.toml").read_text()
+    text = first = (folder / "bloodseal.toml").read_text()
     assert 'name = "Tiny"' in text and 'icon = "icon.png"' in text
     assert "mac_icon_shape = true" in text
     assert "already there" in run(SEAL, "init", folder, code=1)
@@ -1010,15 +1068,20 @@ def first_run(root):
     assert 'icon = "assets/icon.png"' in (folder / "bloodseal.toml").read_text()
     (folder / "AppIcon.icns").rmdir()
     png(folder / "clear.png", 1024, 1024, clear=100)
-    for icon in ("clear.png", "missing.png", "AppIcon.icns"):
-        (folder / "bloodseal.toml").unlink()
-        run(SEAL, "init", "--icon", icon, folder)
-        assert "mac_icon_shape" not in (folder / "bloodseal.toml").read_text()
     (folder / "bloodseal.toml").unlink()
+    # --icon is a file in the folder one is in, or in the app's.
+    (folder / "notes.png").write_text("not a picture")
+    for icon, why in (("missing.png", "does not exist"), ("notes.png", "notes.png"), (root / "outside.png", "leads out of the app's folder")):
+        assert why in run(SEAL, "init", "--icon", icon, folder, code=1)
+        assert not (folder / "bloodseal.toml").exists()
+    for icon in ("clear.png", f"{folder.name}/clear.png", folder / "clear.png"):
+        run(SEAL, "init", "--icon", icon, folder, cwd=root)
+        text = (folder / "bloodseal.toml").read_text()
+        assert 'icon = "clear.png"' in text and "mac_icon_shape" not in text
+        (folder / "bloodseal.toml").unlink()
     run(SEAL, "init", "--name", "ランプ", folder)
     assert 'id = "com.example.app"' in (folder / "bloodseal.toml").read_text()
-    (folder / "bloodseal.toml").write_text(text)
-    assert (folder / "bloodseal.toml").read_text() == text
+    (folder / "bloodseal.toml").write_text(first)
     assert "placeholder" in run(SEAL, "doctor", folder, code=1)
     assert "no package.blood" in run(SEAL, "build", root, code=1)
 
@@ -1043,7 +1106,11 @@ def broken_tools(root):
 def not_a_program(root):
     folder = project(root)
     (root / "script").write_text("#!/bin/sh\necho hi\n")
-    assert "is not a Mac program" in run(SEAL, "build", "--binary", root / "script", folder, code=1)
+    # Mac code that nothing can start is no program either.
+    c_program(root / "code.o", "14.0", "-c")
+    c_program(root / "code.dylib", "14.0", "-dynamiclib")
+    for name in ("script", "code.o", "code.dylib"):
+        assert f"{name} is not a Mac program" in run(SEAL, "build", "--binary", root / name, folder, code=1)
     assert not (folder / "dist/Tiny Tool.app").exists()
 
 
@@ -1308,6 +1375,16 @@ def release_workflow(root):
     settings.write_text(settings.read_text() + 'homepage = "https://github.com/a/tiny"\nabout = "Says hi"\nsign_with = "Developer ID"\nmin_macos = "26.1"\n')
     package = folder / "package.blood"
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
+    # A homepage that isn't on GitHub doesn't say where the .dmg is, so there can't be a cask.
+    enough = settings.read_text()
+    settings.write_text(enough.replace("https://github.com/a/tiny", "https://tiny.example.com"))
+    path.unlink()
+    (folder / "package.blood").write_text(package.read_text().replace('src: "src"\n', 'src: "src"\n    toolchain: "0.0.22"\n'))
+    said, job = written(folder)
+    assert "makes no Homebrew cask" in said and "downloads = " in said and "cask" not in job["steps"][1]["with"]
+    assert "not enough for a Homebrew cask" in run(SEAL, "doctor", "--sign", "-", folder)
+    package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
+    settings.write_text(enough)
     path.unlink()
     assert "which Blood release" in run(SEAL, "github", folder, code=1)
     (top / "workspace.blood").write_text('Workspace {\n    toolchain: "0.0.21"\n}\n')
@@ -1331,7 +1408,7 @@ def release_workflow(root):
     assert "the tag is v1.3.0, but the app is version 1.2.0" in said and "[release]" not in said
 
 
-CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, github_action, action_finds_the_blood_version, release_workflow, opens_the_app, app_with_a_helper, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, signing, own_certificate, certificate_names, build_settings, icons, icon_shape, broken_signature, other_apps_are_safe,
          disk_image, zip_file, install, counted_builds, full_disk, dmg_window, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
          outside_library, first_run, no_compiler, broken_tools, not_a_program, odd_names]
 

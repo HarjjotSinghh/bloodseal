@@ -180,7 +180,26 @@ pub fn check_replaceable(app: str, id: str) -> bool needs { std.sys.Fs, std.sys.
         let whose = if found.is_empty() { "is not an app bloodseal can recognise" } else { "is a different app ($found)" }
         fail Problem { message: "$app is in the way: it $whose", fix: "move it away, or name another folder" }
     }
+    if !ask("/bin/test", ["-w", app.clone()], "")?.ok {
+        let locked = ask("/usr/bin/find", [app.clone(), "-prune", "-flags", "+uchg,uappnd,schg,sappnd"], "")?.out.trim()
+        if !locked.is_empty() { fail Problem { message: "$app is locked, so it can't be replaced", fix: "select it in Finder, choose File, Get Info, and untick Locked" } }
+        fail Problem { message: "you can't change $app, so it can't be replaced", fix: "run chmod -R u+w on it, or move it to the Trash" }
+    }
     true
+}
+
+/// Gives `app` the capitals it should have. On most Mac disks `lamp.app` is also `Lamp.app`, so what
+/// replaces it gets the old spelling.
+priv fn respell(app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let folder = std.path.parent(app) catch { std.NotFound => return }
+    let name = std.path.file_name(app) catch { std.NotFound => return }
+    let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look in $folder", e) }
+    for e in entries { if e.name == name { return } }
+    for e in entries {
+        if in_lowercase(e.name) != in_lowercase(name) || !ask("/bin/test", ["$folder/${e.name}", "-ef", app.clone()], "")?.ok { continue }
+        std.sys.Fs.rename("$folder/${e.name}", app) catch { e => fail io_problem("could not rename the app", e) }
+        return
+    }
 }
 
 /// The libraries in `otool -L` output that don't come with macOS.
@@ -195,6 +214,22 @@ pub fn outside_libraries(otool: str) -> Vec<str> {
         if !out.contains(path) { out.push(path) }
     }
     out
+}
+
+/// Whether `otool -h -v` output is about programs only. Libraries and object files are Mac code too,
+/// but nothing can start them.
+pub fn is_all_programs(otool: str) -> bool {
+    let any = false
+    for line in otool.split("\n") {
+        if !line.starts_with("MH_") { continue }
+        if !line.contains(" EXECUTE ") { return false }
+        any = true
+    }
+    any
+}
+
+pub fn is_program(path: str) -> bool needs { std.sys.Process } fails { Problem } {
+    is_all_programs(ask("/usr/bin/otool", ["-h", "-v", "-arch", "all", path.clone()], "")?.out)
 }
 
 /// The oldest macOS that `vtool -show-build` output allows. With code for several processors, the
@@ -274,8 +309,7 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
 
     if options.binary.is_empty() { compile(p, c, program)? }
     else { copy_plain(options.binary, options.binary, program)? }
-    let kind = ask("/usr/bin/lipo", ["-archs", program.clone()], "")?
-    if !kind.ok {
+    if !is_program(program)? {
         if tools_fault()? is .Some(fault) { fail fault }
         fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" }
     }
@@ -338,7 +372,7 @@ pub fn swap(bundle: str, app: str, work: str, id: str) needs { std.sys.Fs, std.s
             std.sys.IoError { kind: std.sys.IoKind.Other { code }, .. } if code == std.os.ENOTSUP => false,
             e => fail io_problem("could not replace the last build", e),
         }
-        if traded { return }
+        if traded { respell(app)?; return }
     }
     // Disks that aren't APFS can't trade: move the old one aside until the new one is there.
     let old = "$work/last.app"

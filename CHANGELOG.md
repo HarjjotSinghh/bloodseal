@@ -1,12 +1,9 @@
 # Changelog
 
-## 0.7.0
+## 0.6.0
 
 - `bloodseal certificate` makes a certificate of your own and adds it to your keychain. With `sign_with`, macOS on your Mac then keeps the app's permissions from build to build. See [docs/signing.md](docs/signing.md#making-your-own-certificate).
 - `bloodseal doctor` says when an app asks for permissions that macOS will forget with every new build.
-
-## 0.6.0
-
 - `bloodseal install` builds the app and puts it in your Applications folder, or in another folder with `--to`. It replaces an earlier version of the same app, once that is closed.
 - `bloodseal zip` packs the app in a `.zip`, with a checksum. It makes the same checks as `bloodseal dmg`.
 - `build = "git"` numbers each build after the commits in your repository.
@@ -16,7 +13,13 @@
 
 Fixed:
 
-- An old app that is locked in Finder is removed once its replacement is in place, with nothing left in the folder.
+- An old app with locked files in it is replaced with nothing left behind. When the app itself is locked in Finder, bloodseal says so before it builds.
+- When only the capitals in `name` change, the app on disk gets the new spelling too.
+- `bloodseal github` leaves the Homebrew cask out when the settings aren't enough for one, and says what is missing. So does `bloodseal doctor`.
+- `--binary` refuses libraries and object files, which nobody could open.
+- `bloodseal init --icon` looks for the picture in the folder you are in, then in the app's, and refuses one that can't be the app's icon.
+- A resource called `AppIcon.icns`, in any capitals, gets a clear message.
+- `bloodseal doctor --sign` gives advice for the signer you named.
 
 ## 0.5.0
 

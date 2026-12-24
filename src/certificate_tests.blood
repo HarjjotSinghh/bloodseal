@@ -11,5 +11,6 @@ test "the request names the certificate and allows only signing code" {
     let text = certificate_request("My Mac apps")
     assert text.starts_with("[req]\n")
     assert text.contains("\nCN = My Mac apps\n")
+    assert certificate_request("Sam's `a`").contains("\nCN = Sam\\'s \\`a\\`\n")
     assert text.contains("\nextendedKeyUsage = critical, codeSigning\n")
 }

@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "0.6.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -185,6 +185,11 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
             say("Wrote ${write_workflow(p, c)?}")
+            // Only a cask uses the homepage, so whoever sets it wants one.
+            if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) {
+                say("note: it makes no Homebrew cask, because ${fault.message}")
+                say("  fix: ${fault.fix}. Then delete that file and run bloodseal github again")
+            }
             if !c.sign_with.is_empty() { say("It signs with the secrets MAC_CERTIFICATE and MAC_CERTIFICATE_PASSWORD. To add them: https://github.com/HarjjotSinghh/bloodseal/blob/main/docs/github.md#signing") }
             say("Next: commit and push it. Then make a release with: git tag v${c.version} && git push origin v${c.version}")
             0

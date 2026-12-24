@@ -17,7 +17,11 @@ pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sy
         if !odd.is_empty() { fail Problem { message: "${odd[0]} is not a file, a folder or a link, so it can't go into an app", fix: "move it out of the resource \"$r\"" } }
         let name = std.path.file_name(std.path.normalize("${p.folder}/$r")) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
         let target = "$to/$name"
-        if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
+        if in_lowercase(name) == "appicon.icns" {
+            let fix = if c.icon.is_empty() { "take it out of the resources and add icon = \"$r\"" } else { "rename it, or leave it out" }
+            fail Problem { message: "resource \"$r\" has the name of the app's own icon", fix }
+        }
+        if is_there(target)? { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
         // Not `ditto`: it copies the lock of a folder locked in Finder before it fills the folder,
         // and on macOS 15 the files can't go in then.
         let _ = must("copying $r", "/bin/cp", ["-RX", from, target], "")?

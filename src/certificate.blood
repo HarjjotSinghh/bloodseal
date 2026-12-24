@@ -23,6 +23,8 @@ pub fn certificate_name_fault(name: str) -> str {
 
 /// The settings openssl makes the certificate from.
 pub fn certificate_request(name: str) -> str {
+    // openssl reads these two as quotes, and leaves them out.
+    let plain = name.replace("'", "\\'").replace("`", "\\`")
     """
     [req]
     distinguished_name = who
@@ -31,7 +33,7 @@ pub fn certificate_request(name: str) -> str {
     utf8 = yes
     string_mask = utf8only
     [who]
-    CN = $name
+    CN = $plain
     [signs_code]
     basicConstraints = critical, CA:false
     keyUsage = critical, digitalSignature
@@ -41,25 +43,16 @@ pub fn certificate_request(name: str) -> str {
 }
 
 /// Adds a certificate called `name` to the person's keychain. Answers false when there is one already.
-pub fn make_certificate(name: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn make_certificate(name: str) -> bool needs { std.sys.Process } fails { Problem } {
     let fault = certificate_name_fault(name)
     if !fault.is_empty() { fail Problem { message: "a certificate can't be called \"$name\": $fault", fix: "try bloodseal certificate \"$CERTIFICATE_NAME\"" } }
     for s in all_signers()? { if s.name == name && s.fault.is_empty() { return false } }
-    // Only this person can look into the folder. The key is in it until the keychain has it.
-    let work = must("making a private folder", "/usr/bin/mktemp", ["-d", "${std.sys.temp_dir()}/bloodseal.XXXXXXXX"], "")?.trim()
-    let result = try add_certificate(name, work)
-    std.sys.Fs.remove_tree(work) catch { e => fail Problem { message: "could not remove $work: ${e.kind}", fix: "delete that folder: the certificate's key is in it" } }
-    if move result is .Err(e) { fail e }
+    // The key goes from openssl to the keychain through pipes, so it is never in a file, not even when
+    // this is stopped halfway. `printf` is part of the shell: no list of running programs shows it.
+    let script = """
+    made=$$(printf %s "$$1" | /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config /dev/stdin -keyout /dev/stdout 2>/dev/null) || { echo "openssl could not make it" >&2; exit 1; }
+    printf '%s\\n' "$$made" | /usr/bin/security import /dev/stdin -f pemseq -T /usr/bin/codesign
+    """
+    let _ = must("adding the certificate to your keychain", "/bin/bash", ["-o", "pipefail", "-c", script, "bash", certificate_request(name)], "")?
     true
-}
-
-priv fn add_certificate(name: str, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let request = "$work/request.cnf"
-    std.sys.write_text(request, certificate_request(name)) catch { e => fail io_problem("could not write the certificate's settings", e) }
-    let both = "$work/both.pem"
-    let _ = must("making the certificate", "/usr/bin/openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650", "-config", request, "-keyout", both.clone(), "-out", "$work/certificate.pem"], "")?
-    let certificate = read_text("$work/certificate.pem")?
-    let key = read_text(both)?
-    std.sys.write_text(both, "$key$certificate") catch { e => fail io_problem("could not write the certificate", e) }
-    let _ = must("adding the certificate to your keychain", "/usr/bin/security", ["import", both, "-T", "/usr/bin/codesign"], "")?
 }

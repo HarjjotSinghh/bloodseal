@@ -91,6 +91,7 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
     if !here.is_empty() && is_newer(c.min_macos, here) { note(mut all, "this Mac has macOS $here, so the app won't open on it", "set min_macos = \"$here\" or lower to run it here") }
     if c.id.starts_with(PLACEHOLDER_ID) { bad(mut all, "the id ${c.id} is a placeholder", "use your own domain backwards; the id can't change once people have the app") }
     if c.entry.is_empty() && p.manifest.entry.is_empty() { bad(mut all, "package.blood has no entry, so there is nothing to build", "add entry: \"app.main\"") }
+    if !c.homepage.is_empty() && cask_fault(c) is .Some(fault) { note(mut all, "the settings are not enough for a Homebrew cask: ${fault.message}", fault.fix) }
     for r in c.resources {
         let found = try own_file(p, "resource \"$r\"", r)
         if found is .Err(e) { bad(mut all, e.message, e.fix) }
@@ -108,7 +109,7 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
     }
     let program = "$app/Contents/MacOS/${program_name(c)}"
     let libraries = ask("/usr/bin/otool", ["-L", program.clone()], "")?
-    if !libraries.ok { bad(mut all, "the built app has no program in it", "run bloodseal build"); return }
+    if !libraries.ok || !is_program(program)? { bad(mut all, "the built app has no program in it", "run bloodseal build"); return }
     let outside = outside_libraries(libraries.out)
     if outside.is_empty() { good(mut all, "it needs only libraries that come with macOS") }
     else { bad(mut all, "it needs ${join(outside, ", ")}, which other Macs won't have", "link the library into the program, or use one that comes with macOS") }
@@ -119,8 +120,7 @@ priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) need
 }
 
 priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    let wanted = asked ?? c.sign_with
-    if (wanted.is_empty() || wanted == AD_HOC) && !c.permissions.is_empty() {
+    if (c.sign_with.is_empty() || c.sign_with == AD_HOC) && (asked ?? AD_HOC) == AD_HOC && !c.permissions.is_empty() {
         note(mut all, "without a certificate, macOS forgets the app's permissions with every new build", "run bloodseal certificate, then add the sign_with line it gives you")
     }
     if c.sign_with.is_empty() && asked is .None { return }
@@ -131,7 +131,7 @@ priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str, asked: Option
             if !s.is_ad_hoc() { good(mut all, "certificate ${s.name}") }
             if !is_there(app)? { return }
             let other = signer_fault(app, s)?
-            if !other.is_empty() { note(mut all, other, "run bloodseal build") }
+            if !other.is_empty() { note(mut all, other, if asked is .Some(by) { "run bloodseal build --sign \"$by\"" } else { "run bloodseal build" }) }
         }
     }
 }

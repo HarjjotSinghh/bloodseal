@@ -71,7 +71,7 @@ pub fn write_workflow(p: Project, c: Config) -> str needs { std.sys.Fs } fails {
         folder,
         blood: if p.manifest.toolchain.is_empty() { blood } else { "" },
         certificate: !c.sign_with.is_empty(),
-        cask: !c.homepage.is_empty() && !c.about.is_empty(),
+        cask: cask_fault(c) is .None,
         min_macos: c.min_macos.clone(),
         history: c.counts_commits,
     })

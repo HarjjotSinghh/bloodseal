@@ -74,3 +74,20 @@ test "the disks still open from a build" {
     assert disks_from(info, "/a/dist/.bloodseal-7-0") == ["/dev/disk5", "/dev/disk7"]
     assert disks_from(info, "/a/dist/.bloodseal-8-0").is_empty()
 }
+
+test "only programs count as programs" {
+    let head = "t:\nMach header\n      magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags\n"
+    let program = "MH_MAGIC_64    ARM64        ALL  0x00     EXECUTE    16        744   NOUNDEFS PIE\n"
+    assert is_all_programs("$head$program")
+    assert is_all_programs("$head$program$head$program")
+    assert !is_all_programs("$head$program$head${program.replace("EXECUTE", "  DYLIB")}")
+    assert !is_all_programs("$head${program.replace("EXECUTE", " OBJECT")}")
+    assert !is_all_programs("/tmp/ EXECUTE /t: is not an object file\n")
+}
+
+test "the way from one folder to a file in another" {
+    assert path_from("/a/app", "/a/app/icon.png") == "icon.png"
+    assert path_from("/a/app", "/a/art/icon.png") == "../art/icon.png"
+    assert path_from("/a/app", "/a/app2/icon.png") == "../app2/icon.png"
+    assert path_from("/a/b/c", "/icon.png") == "../../../icon.png"
+}

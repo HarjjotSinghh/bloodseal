@@ -71,12 +71,18 @@ pub fn cask_text(c: Config, archs: str, sum: str, checked: bool) -> str {
     out
 }
 
+/// What the settings lack for a cask, or `.None`.
+pub fn cask_fault(c: Config) -> Option<Problem> {
+    if c.homepage.is_empty() { return .Some(Problem { message: "$CONFIG_FILE has no homepage", fix: "add homepage = \"https://github.com/you/${program_name(c)}\"; Homebrew shows it to people" }) }
+    if c.about.is_empty() { return .Some(Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"Switches a lamp on and off\"; Homebrew shows it to people" }) }
+    if download_folder(c).is_empty() { return .Some(Problem { message: "don't know where people download the .dmg", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" }) }
+    if homebrew_macos(c.min_macos) is .None { return .Some(Problem { message: "Homebrew has no name for macOS ${c.min_macos}", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" }) }
+    .None
+}
+
 /// Writes the cask for the `.dmg` in `out`, next to it. Answers its path.
 pub fn write_cask(p: Project, c: Config, out: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
-    if c.homepage.is_empty() { fail Problem { message: "$CONFIG_FILE has no homepage", fix: "add homepage = \"https://github.com/you/${program_name(c)}\"; Homebrew shows it to people" } }
-    if c.about.is_empty() { fail Problem { message: "$CONFIG_FILE has no about", fix: "add about = \"Switches a lamp on and off\"; Homebrew shows it to people" } }
-    if download_folder(c).is_empty() { fail Problem { message: "don't know where people download the .dmg", fix: "add downloads = \"https://example.com/files\" to $CONFIG_FILE, the address without the file's name" } }
-    if homebrew_macos(c.min_macos) is .None { fail Problem { message: "Homebrew has no name for macOS ${c.min_macos}", fix: "min_macos = \"$DEFAULT_MIN_MACOS\"" } }
+    if cask_fault(c) is .Some(fault) { fail fault }
     let found: Vec<str> = []
     for archs in ["arm64", "x86_64", "x86_64 arm64"] { if is_there("$out/${packed_name(c, archs, .Dmg)}")? { found.push(archs.clone()) } }
     if found.is_empty() { fail Problem { message: "no .dmg of ${c.name} ${c.version} in $out", fix: "run bloodseal dmg first" } }
