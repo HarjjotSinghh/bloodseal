@@ -3495,8 +3495,10 @@ def github_action(root):
     # A slip in the setting doesn't switch it off.
     stops("set inspect: false", INSPECT="no")
     assert outputs.read_text() == ""
-    said = run(script, env={**env, "INSPECT": "false"})
-    assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
+    for off in ("false", "False", "FALSE"):
+        outputs.write_text("")
+        said = run(script, env={**env, "INSPECT": off})
+        assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
 
 
 def release_workflow(root):

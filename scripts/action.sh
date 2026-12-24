@@ -108,7 +108,9 @@ last() { sed -n "s/^$1 //p" "$2" | tail -n 1; }
 packed="$(last Packed "$work/said")"
 # Doctor knows the project. This looks at the file itself, as another Mac gets it. A later step publishes
 # it, so a problem has to stop the job here.
-if [ "${INSPECT:-true}" != false ]; then
+# YAML also knows False and FALSE. Anything else leaves it on.
+case "${INSPECT:-true}" in false | False | FALSE) look="" ;; *) look=yes ;; esac
+if [ -n "$look" ]; then
     "$seal" inspect "$packed" || stop "people on other Macs would have a problem with $(basename "$packed"); the lines above say which. To publish it anyway, set inspect: false"
 fi
 # What the changelog says about this version. A later step reads it, so it can't be in $work.
