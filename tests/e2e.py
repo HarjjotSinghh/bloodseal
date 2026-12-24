@@ -4225,8 +4225,10 @@ def inspects_downloads(root):
     (kit / "lib").mkdir()
     run("/usr/bin/clang", old, "-dynamiclib", root / "lib.c", "-install_name", "@rpath/libf.dylib", "-o", kit / "lib/libf.dylib")
     run("/usr/bin/clang", old, root / "main.c", kit / "lib/libf.dylib", "-Wl,-rpath,@executable_path/../lib", "-o", kit / "bin/zoom")
+    (kit / "LICENSE.txt").write_text("Do as you like.\n")
     run("/usr/bin/tar", "-czf", root / "kit.tgz", "-C", kit, ".")
-    assert "ok       every library it needs comes along" in look(root / "kit.tgz")
+    said = look(root / "kit.tgz")
+    assert "ok       every library it needs comes along" in said and "its license goes along, in LICENSE.txt" in said, said
     # The library is not taken for the program, though its name comes first.
     flat = root / "flat"
     flat.mkdir()

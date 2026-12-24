@@ -297,7 +297,7 @@ priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.
     all.push(told_signature(signature, "tool"))
     if first_open(signature, found.ticket, name) is .Some(finding) { all.push(finding) }
     if found.within.is_empty() { return }
-    let license = license_beside(found.path)?
+    let license = license_for(found.path, found.within)?
     if license.is_empty() { note(mut all, "no license goes along with it", "most licenses ask for that; add a LICENSE file") }
     else { good(mut all, "its license goes along, in $license") }
 }
@@ -436,13 +436,17 @@ pub fn as_argument(name: str) -> str {
     word
 }
 
-/// The name of the license next to the program at `path`, or "".
-priv fn license_beside(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+/// The name of the license that goes along with the program at `path`, or "". It is next to the program
+/// or in a folder around it, up to `within`.
+priv fn license_for(path: str, within: str) -> str needs { std.sys.Fs } fails { Problem } {
     let folder = folder_of(path)
-    let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look for a license", e) }
-    for e in entries {
-        let name = in_lowercase(e.name)
-        if "$folder/${e.name}" != path && (name.starts_with("license") || name.starts_with("licence") || name.starts_with("copying")) { return e.name.clone() }
+    while "$folder/".starts_with("$within/") {
+        let entries = std.sys.Fs.list(folder) catch { e => fail io_problem("could not look for a license", e) }
+        for e in entries {
+            let name = in_lowercase(e.name)
+            if "$folder/${e.name}" != path && (name.starts_with("license") || name.starts_with("licence") || name.starts_with("copying")) { return e.name.clone() }
+        }
+        folder = folder_of(folder)
     }
     ""
 }
