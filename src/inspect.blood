@@ -252,15 +252,35 @@ priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.
 /// What is the same for an app and a tool. `promised` is the oldest macOS the app says it runs on.
 priv fn look_at_program(mut all: Vec<Finding>, asks: Demands, program: str, promised: str, fix: str) needs { std.sys.Process } fails { Problem } {
     let archs = archs_of(program)?
-    // No Mac with Apple silicon has a macOS before 11, so a program for both may ask for it there and
-    // still run on older Macs with Intel.
-    let excused = archs.len() > 1 && !promised.is_empty() && !is_newer(asks.min_macos, "11.0")
-    all.push(told_macos(if excused { "" } else { asks.min_macos.clone() }, asks.because_of, promised))
+    let apple = archs.contains("arm64") || archs.contains("arm64e")
+    if !apple || is_newer(asks.min_macos, "11.0") { all.push(told_macos(asks.min_macos, asks.because_of, promised)) }
+    // No Mac with Apple silicon has a macOS before 11, so what that half asks for says nothing about
+    // older Macs.
+    else if !archs.contains("x86_64") { all.push(told_macos("11.0", "", if is_newer(promised, "11.0") { promised.clone() } else { "" })) }
+    else {
+        let (least, because_of) = intel_minimum(asks.reached)?
+        all.push(told_macos(least, because_of, promised))
+    }
     all.push(told_archs(archs))
     if !can_run(program)? { bad(mut all, "${std.path.file_name(program) ?? program} is not marked as a program, so nobody can start it", "run chmod 755 on it, then sign and pack it again") }
     if !asks.unfit.is_empty() { bad(mut all, asks.unfit, "use a library for the same processors as the program") }
     if asks.outside.is_empty() { good(mut all, "every library it needs comes along or is part of macOS") }
     else { bad(mut all, "it needs ${join(asks.outside, ", ")}, which other Macs won't have", fix) }
+}
+
+/// The oldest macOS that the halves for Intel in `files` allow, and the library that asks for it. That
+/// is "" when it is the program, which comes first.
+priv fn intel_minimum(files: Vec<str>) -> (str, str) needs { std.sys.Process } fails { Problem } {
+    let least = ""
+    let because_of = ""
+    for file in files {
+        // One without such a half has nothing to say here.
+        let asked = program_minimum(ask("/usr/bin/vtool", ["-arch", "x86_64", "-show-build", file.clone()], "")?.out)
+        if asked.is_empty() || (!least.is_empty() && !is_newer(asked, least)) { continue }
+        least = asked
+        because_of = if file == files[0] { "" } else { std.path.file_name(file) ?? "" }
+    }
+    (least, because_of)
 }
 
 /// `least` is the macOS that the code asks for, because of the library `because_of` or, when that is

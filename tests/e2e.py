@@ -4155,6 +4155,15 @@ def inspects_downloads(root):
     run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.15", app / "Contents/Info.plist")
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "ok       for macOS 10.15 and later" in look(app)
+    # What the half for Intel asks for still counts.
+    run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.13", app / "Contents/Info.plist")
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "problem  the app says it runs on macOS 10.13, but its program needs 10.15" in look(app, code=1)
+    # An app for Apple silicon alone may name an older one, and runs from macOS 11 on.
+    run("/usr/bin/clang", "-mmacosx-version-min=11.0", "-arch", "arm64", root / "mark.c", "-o", program)
+    run("/usr/bin/codesign", "--force", "--sign", "-", app)
+    assert "ok       for macOS 11.0 and later" in look(app)
+    run("/usr/bin/plutil", "-replace", "LSMinimumSystemVersion", "-string", "10.15", app / "Contents/Info.plist")
     run("/usr/bin/clang", "-mmacosx-version-min=26.0", root / "mark.c", "-o", program)
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
     assert "problem  the app says it runs on macOS 10.15, but its program needs 26.0" in look(app, code=1)
