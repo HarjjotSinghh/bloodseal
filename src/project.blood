@@ -97,8 +97,8 @@ pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails
 
 /// Asks git about the repository around `folder`. In a git hook, these variables would point it at
 /// the repository the hook is for.
-priv fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
-    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "/usr/bin/git"]
+pub fn git(words: Vec<str>, folder: str) -> Ran needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "/usr/bin/git"]
     for w in words { args.push(w.clone()) }
     ask("/usr/bin/env", args, folder)?
 }

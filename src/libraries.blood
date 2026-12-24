@@ -326,6 +326,8 @@ priv fn point(file: str, changes: Vec<str>, add: str, name: str, work: str) need
 pub struct Gathered {
     /// The names of the copies.
     names: Vec<str>,
+    /// Where they were.
+    from: Vec<str>,
     /// Why some of the programs among the resources stay as they were.
     left: Vec<Problem>,
 }
@@ -388,7 +390,7 @@ pub fn bundle_libraries(app: str, program: str, program_home: str, folder: str, 
         let name = c.name.split("/")[0]
         if !names.contains(name) { names.push(name.clone()) }
     }
-    Gathered { names, left }
+    Gathered { names, from: [c.from.clone() for c in g.copied], left }
 }
 
 /// What to call `file` of the app: a resource by its path among them, anything else by its name.

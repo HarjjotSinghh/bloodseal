@@ -1,0 +1,44 @@
+/// Tests for collecting the licenses of others.
+namespace bloodseal
+
+test "which packages are in the program" {
+    let head = "Lock {\n  deps: [\n"
+    let csv = "    LockedDep {\n      name: \"csv\"\n      url: \"https://a.b/c.git\"\n      version: \"0.1.0\"\n      commit: \"12ab\"\n      path: \"pkg/csv\"\n      deps: [\"abi\"]\n    }\n"
+    let whole = "    LockedDep {\n      name: \"d\"\n      url: \"https://a.b/d.git\"\n      commit: \"34cd\"\n    }\n"
+    let tests_only = "    LockedDep {\n      name: \"e\"\n      url: \"https://a.b/e.git\"\n      commit: \"56ef\"\n      test_only: true\n    }\n"
+    let all = packages_in("$head$csv$tests_only$whole  ]\n}\n")
+    assert all == [
+        LockedPackage { name: "csv", url: "https://a.b/c.git", commit: "12ab", path: "pkg/csv" },
+        LockedPackage { name: "d", url: "https://a.b/d.git", commit: "34cd" },
+    ]
+    assert packages_in("${head}  ]\n}\n").is_empty()
+}
+
+test "which files are licenses" {
+    for name in ["LICENSE", "license.txt", "LICENCE.md", "COPYING", "COPYING.LESSER", "LICENSE-MIT", "LICENSE.MIT", "LICENSE-2.0", "LICENSES.md", "NOTICE", "a/b/UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md", "UNLICENSE", "third_party_licenses.txt"] {
+        assert is_license(name)
+    }
+    for name in ["license.c", "licenses.blood", "license_tests.blood", "notices.md5", "noticeboard.txt", "README.md", "a/LICENSE/b.c", "copying-files.py", ""] {
+        assert !is_license(name)
+    }
+}
+
+test "which package a license is about" {
+    assert is_about("LICENSE", "") && is_about("LICENSE", "pkg/csv")
+    assert is_about("pkg/LICENSE", "pkg/csv") && is_about("pkg/csv/LICENSE", "pkg/csv")
+    assert is_about("pkg/csv/zlib/LICENSE", "pkg/csv") && is_about("vendor/zlib/LICENSE", "")
+    assert !is_about("pkg/csv2/LICENSE", "pkg/csv") && !is_about("editors/LICENSE", "pkg/csv")
+    assert !is_about("pkg/csv/LICENSE", "pkg/csv2")
+}
+
+test "the Homebrew package a library is from" {
+    assert keg_of("/opt/homebrew/Cellar/jq/1.8.2/lib/libjq.1.dylib") == "/opt/homebrew/Cellar/jq/1.8.2"
+    assert keg_of("/usr/local/lib/libjq.1.dylib").is_empty()
+    assert keg_of("/a/Cellar/jq").is_empty()
+}
+
+test "the file with all licenses" {
+    let text = licenses_text("Lamp", [Work { what: "csv, abi", from: "https://a.b/c.git, commit 12ab", texts: [("LICENSE", "Do as you like.\r\nReally.\n\n"), ("NOTICE", "By me.")] }])
+    let line = "================================================================================"
+    assert text == "Lamp contains work by others. These are their licenses and notices.\n\n$line\ncsv, abi\nhttps://a.b/c.git, commit 12ab\n$line\n\n--- LICENSE ---\n\nDo as you like.\nReally.\n\n--- NOTICE ---\n\nBy me.\n"
+}

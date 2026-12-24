@@ -1,0 +1,242 @@
+/// The licenses of what others wrote and the program contains: its packages, Blood's own library
+/// and copied libraries. Most licenses ask to go along with every copy.
+namespace bloodseal
+
+/// The file with all of them, in the app's resources or in a tool's archive.
+pub const LICENSES: str = "THIRD-PARTY-LICENSES.txt"
+
+const BLOODS_HOME: str = "https://github.com/anomalyco/blood.git"
+
+/// A package in `package.lock` that is compiled into the program.
+@derive(std.Eq, std.Show)
+pub struct LockedPackage {
+    name: str = "",
+    url: str = "",
+    commit: str = "",
+    /// Its folder in the repository, or "" for the whole repository.
+    path: str = "",
+}
+
+/// The packages in the text of a `package.lock`, without those that only tests use.
+pub fn packages_in(lock: str) -> Vec<LockedPackage> {
+    let all: Vec<LockedPackage> = []
+    let now = LockedPackage {}
+    let counts = false
+    for line in lock.split("\n") {
+        let text = line.trim()
+        if text == "LockedDep {" { now = LockedPackage {}; counts = true }
+        else if text == "test_only: true" { counts = false }
+        else if text == "}" {
+            if counts && !now.url.is_empty() && !now.commit.is_empty() { all.push(now.clone()) }
+            counts = false
+        }
+        else if quoted_after(text, "name: ") is .Some(v) { now.name = v }
+        else if quoted_after(text, "url: ") is .Some(v) { now.url = v }
+        else if quoted_after(text, "commit: ") is .Some(v) { now.commit = v }
+        else if quoted_after(text, "path: ") is .Some(v) { now.path = v }
+    }
+    all
+}
+
+priv fn quoted_after(line: str, key: str) -> Option<str> {
+    let value = std.text.strip_prefix(line, "$key\"") ?? return .None
+    .Some((std.text.strip_suffix(value, "\"") ?? return .None).clone())
+}
+
+/// Whether the file at `path` holds a license, to judge by its name.
+pub fn is_license(path: str) -> bool {
+    let name = std.path.file_name(path) ?? return false
+    let low = in_lowercase(name)
+    let parts = name.split(".")
+    let ending = if parts.len() > 1 { parts[parts.len() - 1].clone() } else { "" }
+    let of_text = " txt md rst ".contains(" ${in_lowercase(ending)} ") || ending.is_empty()
+    for start in ["license", "licence", "copying", "unlicense", "notice"] {
+        let rest = std.text.strip_prefix(low, start) ?? continue
+        // LICENSE.MIT and COPYING.LESSER, but not license.c.
+        let first: u8 = if ending.is_empty() { 0 } else { std.text.byte(ending, 0) }
+        if rest.is_empty() || rest.starts_with("s.") || ".-_".contains(rest[0..1]) { return of_text || first < 97 }
+    }
+    of_text && (low.contains("license") || low.contains("licence") || low.contains("third-party-notices") || low.contains("third_party_notices") || low.contains("thirdpartynotices"))
+}
+
+/// Whether a license at `file` in a repository is about the package in the folder `path`: it lies
+/// in the package, or right in one of the folders around it.
+pub fn is_about(file: str, path: str) -> bool {
+    let home = (std.path.parent(file) ?? "").clone()
+    if home == "." || home == "/" { home = "" }
+    let inside = path.is_empty() || home == path || home.starts_with("$path/")
+    inside || home.is_empty() || path.starts_with("$home/")
+}
+
+/// Something with licenses of its own.
+pub struct Work {
+    what: str,
+    from: str,
+    /// Each license by name, with its text.
+    texts: Vec<(str, str)>,
+}
+
+/// What goes into the file.
+pub fn licenses_text(name: str, all: Vec<Work>) -> str {
+    let out = "$name contains work by others. These are their licenses and notices.\n"
+    let line = "================================================================================"
+    for w in all {
+        out.push("\n$line\n${w.what}\n")
+        if !w.from.is_empty() { out.push("${w.from}\n") }
+        out.push("$line\n")
+        for (called, text) in w.texts { out.push("\n--- $called ---\n\n${text.replace("\r\n", "\n").trim_end()}\n") }
+    }
+    out
+}
+
+/// The licenses that were found.
+pub struct Licenses {
+    /// What to write in the file, or "" when there is nothing.
+    text: str,
+    /// What has no license, or one that can't be read.
+    left: Vec<Problem>,
+}
+
+/// Collects the licenses of what is in the program of `p`, and of `libraries`, the places of the
+/// libraries copied into the app. What can't be found is no reason to stop.
+pub fn collect_licenses(p: Project, c: Config, libraries: Vec<str>) -> Licenses needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all: Vec<Work> = []
+    let left: Vec<Problem> = []
+    let lock = "${p.top}/package.lock"
+    let packages = if is_there(lock)? { packages_in(read_text(lock)?) } else { [] }
+    let bloods_too = true
+    let done: Vec<str> = []
+    for first in packages {
+        let source = "${first.url} ${first.commit}"
+        if done.contains(source) { continue }
+        done.push(source)
+        let names: Vec<str> = []
+        let paths: Vec<str> = []
+        for other in packages {
+            if other.url != first.url || other.commit != first.commit { continue }
+            names.push(other.name.clone())
+            paths.push(other.path.clone())
+        }
+        let what = join(names, ", ")
+        let texts = repository_licenses(first.url, first.commit, paths) catch { e => {
+            left.push(Problem { message: "can't read the license of $what: ${e.message}", fix: e.fix.clone() })
+            continue
+        } }
+        if texts.is_empty() {
+            left.push(Problem { message: "${first.url} has no license for $what", fix: "ask its author to add one; without it, nobody else may pass the code on" })
+            continue
+        }
+        if first.url == BLOODS_HOME { bloods_too = false; what = "Blood's own library, $what" }
+        all.push(Work { what, from: "${first.url}, commit ${first.commit}", texts })
+    }
+    if bloods_too {
+        let texts = bloods_licenses(p) ?? []
+        if texts.is_empty() { left.push(Problem { message: "no license beside the Blood compiler, whose library is in the program", fix: "install Blood from its release archive, which has one" }) }
+        else { all.push(Work { what: "Blood's own library", from: BLOODS_HOME.clone(), texts }) }
+    }
+    let unknown: Vec<str> = []
+    let kegs: Vec<str> = []
+    for l in libraries {
+        let keg = keg_of(l)
+        if !keg.is_empty() && kegs.contains(keg) { continue }
+        let texts = if keg.is_empty() { [] } else { folder_licenses(keg)? }
+        if texts.is_empty() { unknown.push((std.path.file_name(l) ?? l).clone()); continue }
+        kegs.push(keg.clone())
+        all.push(Work { what: std.text.strip_prefix(keg, "${folder_of(folder_of(keg))}/") ?? keg, from: "Installed with Homebrew", texts })
+    }
+    if !unknown.is_empty() { left.push(Problem { message: "found no license for ${join(unknown, ", ")}", fix: "if the ${noun(c)} needs one, add its file to resources" }) }
+    Licenses { text: if all.is_empty() { "" } else { licenses_text(c.name, all) }, left }
+}
+
+/// The text for the file, or "". Says what is missing.
+pub fn found_licenses(p: Project, c: Config, libraries: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    let found = collect_licenses(p, c, libraries)?
+    for l in found.left {
+        say("note: ${l.message}")
+        if !l.fix.is_empty() { say("  fix: ${l.fix}") }
+    }
+    found.text.clone()
+}
+
+/// The folder of the Homebrew package that the library at `path` came with, or "".
+pub fn keg_of(path: str) -> str {
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        // The package's name, its version, and what is in it.
+        if parts[i] == "Cellar" && i + 3 < parts.len() { return join([parts[j].clone() for j in 0..i + 3], "/") }
+    }
+    ""
+}
+
+/// The licenses right in `folder`.
+priv fn folder_licenses(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Problem } {
+    let names = [e.name.clone() for e in std.sys.Fs.list(folder) catch { e => fail io_problem("could not look for licenses", e) } if is_license(e.name)]
+    names.sort()
+    let texts: Vec<(str, str)> = []
+    for name in names {
+        let bytes = std.sys.Fs.read("$folder/$name") catch { e => fail io_problem("could not read a license", e) }
+        texts.push((name.clone(), std.text.from_utf8_lossy(bytes.view_of())))
+    }
+    texts
+}
+
+/// The licenses in the archive of the Blood release that compiles the program.
+priv fn bloods_licenses(p: Project) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let blood = compiler_path()?
+    if !blood.contains("/") { blood = must("looking for Blood", "/usr/bin/which", [blood.clone()], "")?.trim().clone() }
+    let home = folder_of(std.sys.Fs.resolve(blood) catch { e => fail io_problem("could not find the compiler", e) })
+    // Blood keeps each release it installs in a folder of its own, one beside the other.
+    let wanted = pinned_version(p)?
+    if wanted.is_empty() { wanted = locked_version(p)? }
+    let other = "${folder_of(home)}/v$wanted"
+    if !wanted.is_empty() && is_there("$other/blood")? { home = other }
+    folder_licenses(home)?
+}
+
+/// Where Blood keeps the packages it gets.
+priv fn package_cache() -> str needs { std.sys.Env } {
+    let own = std.sys.Env.var("BLOOD_PKG_CACHE") ?? ""
+    if !own.is_empty() { return own }
+    let caches = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if caches.is_empty() { caches = "${std.sys.Env.var("HOME") ?? ""}/.cache" }
+    "$caches/blood/pkgs"
+}
+
+priv fn mirror(folder: str, args: Vec<str>) -> Ran needs { std.sys.Process } fails { Problem } {
+    let words: Vec<str> = ["--git-dir", folder.clone()]
+    for a in args { words.push(a.clone()) }
+    git(words, "/")?
+}
+
+/// The licenses of the packages in the folders `paths` of a repository. Blood keeps a copy of the
+/// whole repository, and Git gets a file that isn't in it yet from the internet.
+priv fn repository_licenses(url: str, commit: str, paths: Vec<str>) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let fix = "run blood pkg fetch with an internet connection, then build again"
+    let mirrors = "${package_cache()}/git"
+    let folders: Vec<std.sys.DirEntry> = if is_there(mirrors)? { std.sys.Fs.list(mirrors) catch { e => fail io_problem("could not look in Blood's packages", e) } } else { [] }
+    let copy = ""
+    for f in folders {
+        if !f.name.ends_with(".git") { continue }
+        let asked = mirror("$mirrors/${f.name}", ["config", "--get", "remote.origin.url"])?
+        if asked.ok && asked.out.trim() == url { copy = "$mirrors/${f.name}"; break }
+    }
+    if copy.is_empty() { fail Problem { message: "Blood has no copy of $url", fix } }
+    let listed = mirror(copy, ["ls-tree", "-r", "-z", commit.clone()])?
+    if !listed.ok { fail Problem { message: "its commit is not in Blood's copy of $url", fix } }
+    let texts: Vec<(str, str)> = []
+    for entry in listed.out.split("\0") {
+        // mode, "blob", the file's hash, a tab and its path. A link has no text of its own.
+        let tab = std.text.find(entry, "\t") ?? continue
+        let file = entry[tab + 1..].clone()
+        let start = entry[..tab].clone()
+        let about = start.split(" ")
+        if !entry.starts_with("100") || about.len() != 3 || !is_license(file) { continue }
+        let counts = false
+        for path in paths { if is_about(file, path) { counts = true } }
+        if !counts { continue }
+        let read = mirror(copy, ["cat-file", "blob", about[2].clone()])?
+        if !read.ok { fail Problem { message: "$file could not be read or downloaded", fix } }
+        texts.push((file, read.out.clone()))
+    }
+    texts
+}

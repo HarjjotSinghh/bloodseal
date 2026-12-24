@@ -44,6 +44,8 @@ pub struct Config {
     /// Whether libraries that don't come with macOS are copied into the app.
     bundle_libraries: bool = false,
     open_help: bool = true,
+    /// Whether the licenses of packages and libraries go along with the program.
+    licenses: bool = true,
     /// What people type in the terminal to start the app, or "".
     command: str = "",
     resources: Vec<str> = [],
@@ -186,6 +188,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         }
         else if e.key == "bundle_libraries" { c.bundle_libraries = flag_of(e.key, e.value)? }
         else if e.key == "open_help" { c.open_help = flag_of(e.key, e.value)? }
+        else if e.key == "licenses" { c.licenses = flag_of(e.key, e.value)? }
         else if e.key == "mac_icon_shape" { c.mac_icon_shape = flag_of(e.key, e.value)? }
         else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
         else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }
