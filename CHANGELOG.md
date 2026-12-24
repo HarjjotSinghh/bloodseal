@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.0
+
+- Releases can update your Homebrew tap by themselves. `bloodseal github --tap you/homebrew-tap` adds a last step to the workflow that puts the new cask or formula there. It uses a key that opens only the tap. [docs/homebrew.md](docs/homebrew.md#from-a-workflow) has the four commands that set it up, and the step for a workflow you already have.
+
 ## 0.22.0
 
 - Apps and tool archives now come with `THIRD-PARTY-LICENSES.txt`, which has the licenses of the packages in your program, of Blood's own library and of copied Homebrew libraries. Most licenses ask for that. bloodseal finds the texts by itself and names the ones it can't find. `licenses = false` leaves the file out; [docs/config.md](docs/config.md#licenses-of-others) has the details.

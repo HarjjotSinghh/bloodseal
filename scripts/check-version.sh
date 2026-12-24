@@ -10,6 +10,6 @@ grep -qF "version: \"$version\"" package.blood || { echo "package.blood doesn't 
 grep -qF "VERSION: str = \"$version\"" src/main.blood || { echo "src/main.blood doesn't say VERSION: str = \"$version\"" >&2; exit 1; }
 wrong="$(grep -HnE '^ *version: "' package.blood | grep -vF "\"$version\"" || true)
 $(grep -HnE 'VERSION: str = "' src/main.blood | grep -vF "\"$version\"" || true)
-$(grep -HnoE 'bloodseal@v[0-9]+[.][0-9]+[.][0-9]+' README.md docs/*.md | grep -v "@v$(echo "$version" | sed 's/[.]/[.]/g')\$" || true)"
+$(grep -HnoE 'bloodseal(/tap)?@v[0-9]+[.][0-9]+[.][0-9]+' README.md docs/*.md | grep -v "@v$(echo "$version" | sed 's/[.]/[.]/g')\$" || true)"
 wrong="$(echo "$wrong" | sed '/^$/d')"
 [ -z "$wrong" ] || { echo "these should name version $version:" >&2; echo "$wrong" >&2; exit 1; }
