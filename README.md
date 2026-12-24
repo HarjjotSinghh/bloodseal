@@ -60,7 +60,7 @@ note     not built yet
          fix: run bloodseal build
 ```
 
-`bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`. If the app crashes, bloodseal reads the report macOS writes about it and says what happened.
+`bloodseal run` opens the app the way Finder does, so macOS shows your app's own permission questions and not your terminal's. Ctrl-C stops the app. What comes after `--` goes to the app: `bloodseal run -- --verbose`. If the app crashes, bloodseal reads the report macOS writes about it and says what happened. After a crash, or when the app quits with an error code, `bloodseal run` exits with 1.
 
 `bloodseal install --to ~/Applications` installs the app for you alone. If an earlier version is open, quit it first: bloodseal won't change an app while it, or a helper inside it, still runs.
 

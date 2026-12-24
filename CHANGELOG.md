@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.0
+
+- `bloodseal run` exits with 1 when your app quits with an error code, and says which. Before, a Blood program that stopped at an error in its own code still looked like a success. It also says when something else ended the app, such as `killall`.
+- macOS stops writing crash reports about an app after too many in a day. `bloodseal run` then waited 30 seconds for one. Now it says within a few seconds that the app crashed, with the signal, and that there is no report.
+
 ## 0.12.0
 
 - Every build, and `bloodseal doctor`, say when the program can ask for the microphone, the camera, your contacts and the like, but the settings have no text that says why. macOS closes such an app when it asks, or refuses without asking anyone.

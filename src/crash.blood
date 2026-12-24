@@ -1,5 +1,5 @@
-/// Why an app that `bloodseal run` opened has quit: macOS writes a report about each crash, and
-/// `open` says nothing about it.
+/// How an app that `bloodseal run` opened has ended. `open` says nothing about it, but macOS notes
+/// the app's exit code or signal in its log, and writes a report about each crash.
 namespace bloodseal
 
 /// `$1` is the program. The reporters stay around for hours, so what tells is how long they have
@@ -13,16 +13,27 @@ reports() { for report in "$folder/$1"-[0-9][0-9][0-9][0-9]-*.ips; do if [ -f "$
 /// `$2` is the app's id, and `$3` what the script above said before the app opened, with the time as
 /// its last line. A report can take many seconds. So this only waits when a reporter got to work, and
 /// waits long only once the log says that it is for this program. Prints the report's path and then
-/// the report, or an empty line for a crash whose report never came.
+/// the report, or an empty line for a crash whose report never came. Without a report it prints how
+/// the app ended, as the log has it, such as `exit(1)`, and nothing for `exit(0)`. With `$4` empty it
+/// only looks for crashes.
 priv const NEW_REPORT: str = r#"
 at() { /bin/date "$@" '+%Y-%m-%d %H:%M:%S'; }
 opened="$(printf '%s\n' "$3" | /usr/bin/tail -n 1)"
 latest="$(at -j -f '%Y-%m-%d %H:%M:%S' -v+60S "$opened")"
 since="$(at -v-15S)"
 if [ "$since" \< "$opened" ]; then since="$opened"; fi
+# Only administrators may read the log. An earlier run may have ended within the same second, so the
+# last one counts.
+ended=""
+if [ -n "$4" ]; then ended="$(/usr/bin/log show --start "$since" --style compact --predicate 'process == "launchd" AND subsystem CONTAINS "/application.'"$2"'." AND eventMessage BEGINSWITH "exited due to "' 2>/dev/null |
+    /usr/bin/awk -v id="/application.$2." '(at = index($0, id)) && substr($0, at + length(id)) ~ /^[0-9]/ { sub(/.*\] exited due to /, ""); sub(/, ran for [^,]*$/, ""); print }' | /usr/bin/tail -n 1)"; fi
+case "$ended" in
+    "exit(0)") exit 0 ;;
+    "exit("*) printf '%s\n' "$ended"; exit 0 ;;
+esac
 tries=0
 while case "$3" in "$(reporters)"*) true ;; *) false ;; esac; do
-    if [ $tries -ge 5 ]; then exit 0; fi
+    if [ $tries -ge 5 ]; then if [ -n "$ended" ]; then printf '%s\n' "$ended"; fi; exit 0; fi
     tries=$((tries + 1))
     /bin/sleep 0.05
 done
@@ -53,16 +64,17 @@ look() {
 }
 # The log cuts names after 16 characters.
 name="'$(printf '%.16s' "$1")'"
-tries=0; last=100; sure=""; other=""
+tries=0; last=100; sure=""; other=""; full=""
 while [ $tries -lt $last ]; do
     look "$@"
     case $? in
         1) exit 0 ;;
         2) if [ -z "$other" ]; then other=1; last=$((tries + 10)); fi ;;
     esac
-    if [ -z "$sure$other" ] && { [ $tries -eq 5 ] || [ $tries -eq 15 ]; }; then
+    # macOS writes only so many reports a day about one program. The log says when it stops.
+    if [ -z "$other" ] && { [ $tries -eq 5 ] || [ $tries -eq 15 ] || { [ -n "$sure" ] && [ $((tries % 50)) -eq 0 ]; }; }; then
         if said="$(/usr/bin/log show --start "$since" --info --style compact --predicate 'process == "ReportCrash"' 2>/dev/null)"; then
-            case "$said" in *"$name"*) sure=1; last=300 ;; *) if [ $tries -eq 15 ]; then last=17; fi ;; esac
+            case "$said" in *"$name"*"Log limit exceeded"*) full=1; break ;; *"$name"*) sure=1; last=300 ;; *) if [ $tries -eq 15 ]; then last=17; fi ;; esac
         else
             last=30
         fi
@@ -70,7 +82,7 @@ while [ $tries -lt $last ]; do
     tries=$((tries + 1))
     /bin/sleep 0.1
 done
-if [ -n "$sure" ] && [ -z "$other" ]; then echo; fi
+if [ -n "$sure" ] && [ -z "$other$full" ]; then echo; elif [ -n "$ended" ]; then printf '%s\n' "$ended"; fi
 "#
 
 /// What to give `crash_of` later: the reports there are before the app opens, and the time.
@@ -78,13 +90,31 @@ pub fn before_a_crash(c: Config) -> str needs { std.sys.Process } fails { Proble
     ask("/bin/sh", ["-c", "$REPORTS reporters; reports \"$$1\"; /bin/date '+%Y-%m-%d %H:%M:%S'", "bloodseal", program_name(c)], "")?.out.trim().clone()
 }
 
-/// What ended `c`'s app, when macOS has written a report about it since `before`.
-pub fn crash_of(c: Config, before: str) -> Option<Problem> needs { std.sys.Process } fails { Problem } {
-    let said = ask("/bin/sh", ["-c", "$REPORTS$NEW_REPORT", "bloodseal", program_name(c), c.id.clone(), before.clone()], "")?.out.clone()
+/// What ended `c`'s app, unless it quit the way it should. `before` is from `before_a_crash`,
+/// and `by_itself` is whether nobody told it to quit.
+pub fn crash_of(c: Config, before: str, by_itself: bool) -> Option<Problem> needs { std.sys.Process } fails { Problem } {
+    let said = ask("/bin/sh", ["-c", "$REPORTS$NEW_REPORT", "bloodseal", program_name(c), c.id.clone(), before.clone(), if by_itself { "yes" } else { "" }], "")?.out.clone()
     if said == "\n" { return .Some(Problem { message: "${c.name} crashed", fix: "macOS is still writing its report; look for ${program_name(c)} in ~/Library/Logs/DiagnosticReports" }) }
     let parts = std.text.splitn(said, "\n", 2)
     if parts.len() < 2 { return .None }
+    if !parts[0].starts_with("/") { return .Some(ending_problem(c, parts[0])) }
     .Some(crash_problem(c, parts[0], parts[1]))
+}
+
+/// `ended` is how the log puts it: `exit(1)`, or `SIGTERM | sent by killall[123]`.
+pub fn ending_problem(c: Config, ended: str) -> Problem {
+    if ended.starts_with("exit(") {
+        let code = std.text.replace(std.text.replace(ended, "exit(", ""), ")", "")
+        // Blood and Rust programs end with this code after an error in the code, and say where it was.
+        let why = if code == "101" { "the program stopped at an error in its own code, and printed where it was" } else { "the program chose this code itself; what it printed may say why" }
+        return Problem { message: "${c.name} quit with exit code $code", fix: why }
+    }
+    let signal = std.text.splitn(ended, " ", 2)[0]
+    let crashes: Vec<str> = ["SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGSYS", "SIGTRAP"]
+    if crashes.contains(signal) {
+        return Problem { message: "${c.name} crashed: $signal", fix: "macOS wrote no report about it, and stops writing them after too many of one app in a day; try again tomorrow, or run it in lldb" }
+    }
+    Problem { message: "${c.name} did not quit by itself: ${std.text.replace(ended, " | ", ", ")}", fix: "if that wasn't you, look at what else was running" }
 }
 
 /// The text that `path` leads to in `v`, with "0" for the first in a list. Empty when there is none.

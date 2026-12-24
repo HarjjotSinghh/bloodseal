@@ -20,6 +20,13 @@ test "an app that was built before the settings had the text" {
     assert said.fix.contains("without --no-build")
 }
 
+test "an app that ended in another way than a crash with a report" {
+    assert ending_problem(lamp(), "exit(3)").message == "Lamp quit with exit code 3"
+    assert ending_problem(lamp(), "exit(101)").fix.contains("printed where it was")
+    assert ending_problem(lamp(), "SIGSEGV | sent by exc handler[12]").message == "Lamp crashed: SIGSEGV"
+    assert ending_problem(lamp(), "SIGTERM | sent by killall[12]").message == "Lamp did not quit by itself: SIGTERM, sent by killall[12]"
+}
+
 test "code that the signature doesn't cover" {
     let body = r#"{"termination": {"namespace": "CODESIGNING", "indicator": "Invalid Page"}}"#
     assert problem_from(body).contains("put \"com.apple.security.cs.allow-jit\" = true under [entitlements]")

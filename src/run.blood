@@ -32,15 +32,20 @@ pub fn copy_plain(what: str, from: str, to: str) needs { std.sys.Process } fails
     let _ = must("copying $what", "/bin/cp", ["-X", from.clone(), to.clone()], "")?
 }
 
-/// Runs `program` with its output on the screen.
-pub fn show(program: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } fails { Problem } {
+/// Runs `program` with its output on the screen. Answers its exit code, or -1 when a signal ended it.
+pub fn show_code(program: str, args: Vec<str>, folder: str) -> i32 needs { std.sys.Process } fails { Problem } {
     let command = std.sys.command(program)
     command.args = args.clone()
     command.cwd = folder.clone()
     command.stdout = .Inherit
     command.stderr = .Inherit
     let ended = std.sys.Process.run_status(command) catch { e => fail io_problem("could not run $program", e) }
-    ended.status is .Code { code: 0 }
+    if ended.status is .Code { code } { code.to_i32() } else { -1 }
+}
+
+/// Runs `program` with its output on the screen. Answers whether it worked.
+pub fn show(program: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } fails { Problem } {
+    show_code(program, args, folder)? == 0
 }
 
 /// Prints one line. When nobody can read it any more, as in `bloodseal doctor | head -1`, there is

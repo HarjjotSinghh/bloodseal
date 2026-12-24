@@ -44,14 +44,15 @@ def close_disk(at):
     run("/usr/bin/hdiutil", "detach", "-force", at)
 
 
-def project(root, extra="", icon=(1024, 1024), name="Tiny Tool"):
+# Cases run side by side, so those that open their app give it its own id.
+def project(root, extra="", icon=(1024, 1024), name="Tiny Tool", app_id="com.test.tiny"):
     folder = root / "tiny app"
     (folder / "src").mkdir(parents=True)
     (folder / "package.blood").write_text('Package {\n    name: "tiny"\n    src: "src"\n    entry: "tiny.main"\n    version: "1.2.0"\n    toolchain: "0.0.22"\n}\n')
     (folder / "src/main.blood").write_text('namespace tiny\n\npub fn main() -> u8 {\n    provide { std.sys.Host } { std.sys.Stdio.eprintln("tiny runs") }\n    0\n}\n')
     if icon:
         png(folder / "icon.png", *icon)
-    (folder / "bloodseal.toml").write_text(f'name = "{name}"\nid = "com.test.tiny"\n' + ('icon = "icon.png"\n' if icon else "") + extra)
+    (folder / "bloodseal.toml").write_text(f'name = "{name}"\nid = "{app_id}"\n' + ('icon = "icon.png"\n' if icon else "") + extra)
     return folder
 
 
@@ -1731,7 +1732,7 @@ def running(program):
 
 def opens_the_app(root):
     """`bloodseal run` opens the app like Finder does, brings its output back and can stop it."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny $HOME [a+b] ü", app_id="com.test.talks")
     (root / "talks.c").write_text("""#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1743,7 +1744,7 @@ int main(int n, char **said) {
     fprintf(stderr, "a complaint\\n");
     if (n > 1 && !strcmp(said[1], "deaf")) signal(SIGTERM, SIG_IGN);
     if (n > 1 && strcmp(said[1], "--on now")) sleep(60);
-    return 3;
+    return 0;
 }
 """)
     run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "talks.c", "-o", root / "talks")
@@ -1785,9 +1786,10 @@ int main(int n, char **said) {
 
 
 def crashed_app(root):
-    """`run` says why the app crashed, from the report macOS writes."""
-    name = "Tiny Crash With Many Words"
-    folder = project(root, "menu_bar_only = true\n", name=name)
+    """`run` says how the app ended, and why it crashed."""
+    # A new name each time: macOS writes only so many reports a day about one program.
+    name = f"Tiny Crash With Many Words {os.getpid()}"
+    folder = project(root, "menu_bar_only = true\n", name=name, app_id="com.test.crash")
     (root / "crash.c").write_text("""#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1800,6 +1802,7 @@ int main(int n, char **said) {
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "null")) *(volatile int *)0 = 1;
     if (!strcmp(how, "status")) return 3;
+    if (!strcmp(how, "killed")) { char ask[60]; snprintf(ask, sizeof ask, "/bin/kill -KILL %d", getpid()); system(ask); }
     if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
     return 0;
 }
@@ -1812,9 +1815,13 @@ int main(int n, char **said) {
         for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "the whole report is" in said, said
-        # One that just quits is no crash, whatever its status or its helper's, and the reports from before say nothing.
-        for how in ["", "status", "helper"]:
-            assert "crash" not in run(SEAL, "run", "--no-build", folder, "--", how)
+        # The exit code and a signal from elsewhere come from the log. Neither is a crash.
+        for how, why in [("status", f"{name} quit with exit code 3"), ("killed", f"{name} did not quit by itself: SIGKILL, sent by kill[")]:
+            said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
+            assert "it opened" in said and why in said and "crash" not in said, said
+        # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
+        for how in ["", "helper"]:
+            assert "bloodseal:" not in run(SEAL, "run", "--no-build", folder, "--", how)
     finally:
         for report in set(reports.glob("tiny-crash-*.ips")) - there:
             report.unlink()
@@ -1848,7 +1855,7 @@ int main(int n, char **said) {
 
 def app_with_a_helper(root):
     """`run` is done when the app is, though a helper it started still holds its output."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny Parent")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Parent", app_id="com.test.parent")
     (root / "parent.c").write_text("""#include <stdio.h>
 #include <unistd.h>
 int main(void) {
@@ -1874,7 +1881,7 @@ int main(void) {
 
 def quiet_copies(root):
     """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
-    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet")
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet", app_id="com.test.quiet")
     (root / "quiet.c").write_text("""#include <stdio.h>
 #include <unistd.h>
 int main(void) {
