@@ -1,0 +1,58 @@
+namespace bloodseal
+
+priv const SPOKEN: str = "name = \"Lamp\"\nid = \"b.c\"\ncopyright = \"Me\"\n[permissions]\nmicrophone = \"To hear\"\n"
+
+priv fn no_translation(text: str) -> str {
+    let _ = parse_config("$SPOKEN$text", "1.0") catch { e => return e.message }
+    ""
+}
+
+test "language codes" {
+    for s in ["de", "fil", "pt-BR", "zh-Hans", "zh-Hant-TW", "es-419"] { assert is_language(s) }
+    for s in ["", "d", "german", "DE", "pt-br", "pt_BR", "zh-hans", "de-", "-DE", "de/x", "..", "de-DE-DE-DE"] { assert !is_language(s) }
+}
+
+test "translations are read, with the app's own language beside them" {
+    let c = parse_config("$SPOKEN[translations.de]\nname = \"Lampe\"\nmicrophone = \"Hört \\\"zu\\\" & mehr\"\n[translations.fr]\ncopyright = \"Moi\"\n", "1.0")?
+    let files = strings_files(c)
+    assert files.len() == 3
+    assert files[0].0 == "de"
+    assert files[0].1.contains("<key>CFBundleDisplayName</key>\n    <string>Lampe</string>")
+    assert files[0].1.contains("<key>NSMicrophoneUsageDescription</key>\n    <string>Hört \"zu\" &amp; mehr</string>")
+    assert files[1].0 == "fr"
+    assert !files[1].1.contains("CFBundleName")
+    assert files[2].0 == "en"
+    assert files[2].1.contains("<string>Lamp</string>")
+    assert files[2].1.contains("<string>To hear</string>")
+    assert files[2].1.contains("<string>Me</string>")
+    assert info_plist(c, false, "").contains("LSHasLocalizedDisplayName")
+}
+
+test "an app without translations stays as it was" {
+    let c = parse_config(SPOKEN, "1.0")?
+    assert strings_files(c).is_empty()
+    assert !info_plist(c, false, "").contains("LSHasLocalizedDisplayName")
+    // Without a name among them Finder has nothing to look up.
+    assert !info_plist(parse_config("$SPOKEN[translations.de]\ncopyright = \"Ich\"", "1.0")?, false, "").contains("LSHasLocalizedDisplayName")
+    assert strings_files(parse_config("$SPOKEN[translations.de]\n", "1.0")?).is_empty()
+}
+
+test "the app's own language can be another one" {
+    let c = parse_config("$SPOKEN[info]\nCFBundleDevelopmentRegion = \"de\"\n[translations.en]\nname = \"Light\"\n", "1.0")?
+    assert strings_files(c)[1].0 == "de"
+    assert no_translation("[info]\nCFBundleDevelopmentRegion = \"de\"\n[translations.de]\nname = \"x\"").contains("is the language the app's other texts are in")
+    assert no_translation("[info]\nCFBundleDevelopmentRegion = \"../x\"\n[translations.de]\nname = \"x\"").contains("need a language code there")
+}
+
+test "mistakes in translations are named" {
+    assert no_translation("[translations.en]\nname = \"x\"").contains("is the language the app's other texts are in")
+    assert no_translation("[translations.german]\nname = \"x\"").contains("is not a language code")
+    assert no_translation("[translations]\nname = \"x\"").contains("must be tables")
+    assert no_translation("[translations.de]\nname = 3").contains("must be text")
+    assert no_translation("[translations.de]\nname = \" \"").contains("is empty")
+    assert no_translation("[translations.de]\nname = \"a/b\"").contains("translations.de.name has a /")
+    assert no_translation("[translations.de]\ncamera = \"x\"").contains("has a text for NSCameraUsageDescription, and the app has none")
+    assert no_translation("[translations.de]\ncolour = \"x\"").contains("is not a text macOS shows")
+    assert no_translation("[translations.de]\nmenu_bar_only = true").contains("is under [translations.de]")
+    assert no_translation("[translations.de]\nmicrophone = \"a\"\nNSMicrophoneUsageDescription = \"b\"").contains("there twice")
+}

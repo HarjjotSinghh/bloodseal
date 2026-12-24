@@ -220,6 +220,7 @@ pub fn made_from(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Proce
     if c.bundle_libraries { all.push("bundle_libraries") }
     if !c.command.is_empty() { all.push("command ${c.command}") }
     if !c.before_build.is_empty() { all.push("before_build ${join(c.before_build, " ")}") }
+    for (language, text) in strings_files(c) { all.push("translation $language\n$text") }
     let sum = std.crypto.sha256(std.bytes.of_str(join(all, "\n")).view_of())
     let out = ""
     for i in 0..32 {

@@ -1,0 +1,127 @@
+/// `[translations.de]`: the app's name and the texts macOS shows for it, in other languages.
+namespace bloodseal
+
+pub struct Translation {
+    /// A code such as `de` or `pt-BR`.
+    language: str,
+    /// The Info.plist keys it has a text for.
+    texts: Vec<Permission> = [],
+}
+
+/// Whether `s` looks like a language code macOS knows: `de`, `pt-BR` or `zh-Hans`.
+pub fn is_language(s: str) -> bool {
+    let at: u64 = 0
+    for part in s.split("-") {
+        for i in 0..part.len() {
+            let b = std.text.byte(part, i)
+            let small = b >= 97 && b <= 122
+            let capital = b >= 65 && b <= 90
+            let digit = b >= 48 && b <= 57
+            // The first letter of a script and all of a country are capitals.
+            let fits = if at == 0 { small } else if part.len() == 4 { if i == 0 { capital } else { small } } else if part.len() == 2 { capital } else { digit }
+            if !fits { return false }
+        }
+        if at == 0 && part.len() != 2 && part.len() != 3 { return false }
+        if at > 0 && (part.len() < 2 || part.len() > 4) { return false }
+        at = at + 1
+    }
+    at <= 3
+}
+
+/// `[translations]`, with a table in it for each language.
+pub fn translations_of(v: toml.Value) -> Vec<Translation> fails { Problem } {
+    let shape = Problem { message: "$CONFIG_FILE: translations must be tables", fix: "write [translations.de] on its own line, with the code of the language, then one text per line" }
+    let .Table { entries } = v else { fail shape }
+    let all: Vec<Translation> = []
+    for e in entries {
+        let .Table { entries: said } = e.value else { fail shape }
+        let where_from = "translations.${e.key}"
+        if !is_language(e.key) { fail Problem { message: "$CONFIG_FILE: \"${e.key}\" in [$where_from] is not a language code", fix: "use one such as de, pt-BR or zh-Hans" } }
+        let texts: Vec<Permission> = []
+        for t in said {
+            let keys: Vec<str> = if t.key == "name" { ["CFBundleDisplayName", "CFBundleName"] }
+                else if t.key == "copyright" { ["NSHumanReadableCopyright"] }
+                else {
+                    refuse_misplaced(where_from, t.key)?
+                    let key = permission_key(t.key) catch { _ => fail Problem { message: "$CONFIG_FILE: $where_from.${t.key} is not a text macOS shows", fix: "a language takes name, copyright and the names in [permissions]" } }
+                    [key]
+                }
+            let text = text_of("$where_from.${t.key}", t.value)?
+            if text.trim().is_empty() { fail Problem { message: "$CONFIG_FILE: $where_from.${t.key} is empty", fix: "write the text, or remove the line; people then see the one in your own language" } }
+            if t.key == "name" { if name_fault(text) is .Some(why) { fail Problem { message: "$CONFIG_FILE: $where_from.name $why" } } }
+            for key in keys {
+                for had in texts { if had.key == key { fail Problem { message: "$CONFIG_FILE: $where_from.${t.key} is there twice, as its short name and as $key", fix: "keep one of them" } } }
+                texts.push(Permission { key: key.clone(), reason: text.clone() })
+            }
+        }
+        all.push(Translation { language: e.key.clone(), texts })
+    }
+    all
+}
+
+/// The language of the texts in the settings themselves.
+pub fn own_language(c: Config) -> str {
+    for e in c.info {
+        if e.key == "CFBundleDevelopmentRegion" { return e.value.replace("<string>", "").replace("</string>", "") }
+    }
+    "en"
+}
+
+/// The text the settings themselves have for `key`, or "".
+priv fn own_text(c: Config, key: str) -> str {
+    if key == "CFBundleDisplayName" || key == "CFBundleName" { return c.name.clone() }
+    if key == "NSHumanReadableCopyright" { return c.copyright.clone() }
+    for p in c.permissions { if p.key == key { return p.reason.clone() } }
+    ""
+}
+
+/// What only shows once all settings are read: a translation of nothing, or into the app's own language.
+pub fn check_translations(c: Config) fails { Problem } {
+    if c.translations.is_empty() { return }
+    let own = own_language(c)
+    if !is_language(own) { fail Problem { message: "$CONFIG_FILE: CFBundleDevelopmentRegion is \"$own\", and translations need a language code there", fix: "use the code of the language your other texts are in, such as en" } }
+    for t in c.translations {
+        if t.language == own { fail Problem { message: "$CONFIG_FILE: [translations.$own] is the language the app's other texts are in", fix: "change those, or say which language they are in: CFBundleDevelopmentRegion = \"...\" under [info]" } }
+        for text in t.texts {
+            if own_text(c, text.key).is_empty() {
+                let setting = if text.key == "NSHumanReadableCopyright" { "copyright = \"...\" above the first table" } else { "it to [permissions]" }
+                fail Problem { message: "$CONFIG_FILE: [translations.${t.language}] has a text for ${text.key}, and the app has none", fix: "add $setting too, or remove the translation" }
+            }
+        }
+    }
+}
+
+/// Whether any language has a name of its own for the app. Finder only looks for one when told to.
+pub fn has_other_names(c: Config) -> bool {
+    for t in c.translations { for text in t.texts { if text.key == "CFBundleName" { return true } } }
+    false
+}
+
+/// Each language and its `InfoPlist.strings`. The app's own language is among them: people who
+/// speak none of the others should get those texts whichever way macOS picks.
+pub fn strings_files(c: Config) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    let own: Vec<Permission> = []
+    for t in c.translations {
+        if t.texts.is_empty() { continue }
+        all.push((t.language.clone(), strings_plist(t.texts)))
+        for text in t.texts {
+            let has = false
+            for had in own { if had.key == text.key { has = true } }
+            if !has { own.push(Permission { key: text.key.clone(), reason: own_text(c, text.key) }) }
+        }
+    }
+    if !own.is_empty() { all.push((own_language(c), strings_plist(own))) }
+    all
+}
+
+/// Writes the texts of each language into the app's `Resources` folder.
+pub fn add_translations(c: Config, resources: str) needs { std.sys.Fs } fails { Problem } {
+    for (language, text) in strings_files(c) {
+        let folder = "$resources/$language.lproj"
+        let file = "$folder/InfoPlist.strings"
+        if is_there(file)? { fail Problem { message: "the resources already have a $language.lproj/InfoPlist.strings, and [translations] makes one", fix: "keep one of them" } }
+        std.sys.Fs.make_dir_all(folder) catch { e => fail io_problem("could not add the translations", e) }
+        std.sys.write_text(file, text) catch { e => fail io_problem("could not add the translations", e) }
+    }
+}

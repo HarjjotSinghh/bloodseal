@@ -48,6 +48,7 @@ pub struct Config {
     command: str = "",
     resources: Vec<str> = [],
     permissions: Vec<Permission> = [],
+    translations: Vec<Translation> = [],
     url_schemes: Vec<str> = [],
     documents: Vec<Document> = [],
     /// More for Info.plist.
@@ -87,7 +88,7 @@ pub fn permission_keys() -> Vec<(str, str)> {
     ]
 }
 
-priv fn permission_key(name: str) -> str fails { Problem } {
+pub fn permission_key(name: str) -> str fails { Problem } {
     if name.starts_with("NS") && name.ends_with("UsageDescription") { return name.clone() }
     let names: Vec<str> = []
     for (short, key) in permission_keys() {
@@ -106,7 +107,7 @@ pub fn join(parts: Vec<str>, between: str) -> str {
     out
 }
 
-priv fn text_of(key: str, v: toml.Value) -> str fails { Problem } {
+pub fn text_of(key: str, v: toml.Value) -> str fails { Problem } {
     match v {
         .Str { v: s } => s.clone(),
         _ => fail Problem { message: "$CONFIG_FILE: $key must be text", fix: "put it in quotes" },
@@ -148,7 +149,7 @@ priv fn document_of(v: toml.Value) -> Document fails { Problem } {
 }
 
 /// The settings that say something about an app's windows, files or details. A tool has none of those.
-const APP_ONLY: str = " build icon mac_icon_shape category copyright menu_bar_only bundle_libraries open_help resources permissions url_schemes documents info "
+const APP_ONLY: str = " build icon mac_icon_shape category copyright menu_bar_only bundle_libraries open_help resources permissions translations url_schemes documents info "
 
 /// Reads `bloodseal.toml`'s text. `package_version` is the version in `package.blood`, used when
 /// the file doesn't give one.
@@ -191,6 +192,7 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "build_flags" { c.build_flags = texts_of(e.key, e.value)? }
         else if e.key == "before_build" { c.before_build = texts_of(e.key, e.value)? }
         else if e.key == "info" { c.info = info_of(e.value)? }
+        else if e.key == "translations" { c.translations = translations_of(e.value)? }
         else if e.key == "entitlements" { c.entitlements = entitlements_of(e.value)? }
         else if e.key == "documents" {
             let .Array { items } = e.value else { fail Problem { message: "$CONFIG_FILE: documents must be tables", fix: "write [[documents]] on its own line for each kind of file" } }
@@ -250,6 +252,7 @@ priv fn check_config(c: Config) fails { Problem } {
     for f in c.build_flags {
         if !is_build_flag(f) { fail Problem { message: "$CONFIG_FILE: \"$f\" can't go in build_flags", fix: "use --opt=..., --lto=..., --pgo=..., --symbols or --frozen, each as one entry" } }
     }
+    check_translations(c)?
 }
 
 /// How many characters `s` has.

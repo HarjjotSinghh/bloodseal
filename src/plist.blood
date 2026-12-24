@@ -54,6 +54,14 @@ priv fn has_key(extras: Vec<Extra>, key: str) -> bool {
     false
 }
 
+/// An `InfoPlist.strings` with `texts`. A property list does the same as Apple's own format for these.
+pub fn strings_plist(texts: Vec<Permission>) -> str {
+    let out = PLIST_START.clone()
+    for t in texts { push_text(mut out, t.key, t.reason) }
+    out.push(PLIST_END)
+    out
+}
+
 /// The whole file for `c`. `icon` says whether the bundle has an `AppIcon.icns`, and `from` is
 /// what `made_from` says about the rest.
 pub fn info_plist(c: Config, icon: bool, from: str) -> str {
@@ -69,6 +77,7 @@ pub fn info_plist(c: Config, icon: bool, from: str) -> str {
     push_text(mut out, "CFBundlePackageType", "APPL")
     push_text(mut out, "CFBundleShortVersionString", c.version)
     push_text(mut out, "CFBundleVersion", c.build)
+    if has_other_names(c) && !has_key(c.info, "LSHasLocalizedDisplayName") { out.push("    <key>LSHasLocalizedDisplayName</key>\n    <true/>\n") }
     push_text(mut out, "LSMinimumSystemVersion", c.min_macos)
     if !c.category.is_empty() { push_text(mut out, "LSApplicationCategoryType", c.category) }
     if !c.copyright.is_empty() { push_text(mut out, "NSHumanReadableCopyright", c.copyright) }
