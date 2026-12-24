@@ -4192,6 +4192,10 @@ def inspects_downloads(root):
     run("/usr/bin/codesign", "--remove-signature", pack / "count")
     assert "problem  the tool is not signed" in look(pack / "count", code=1)
 
+    # Rosetta runs a program for Intel without a signature.
+    run("/usr/bin/clang", old, "-arch", "x86_64", root / "mark.c", "-o", root / "intel")
+    assert "note     the tool is not signed" in look(root / "intel")
+
     # Files that nobody can open, or that nobody should.
     def refused(file, *words):
         said = look(file, code=1)

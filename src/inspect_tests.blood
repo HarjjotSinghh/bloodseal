@@ -53,6 +53,11 @@ test "whose signature it is, and the first open" {
     assert told_signature(own, "app").text.contains("Lamp Signing, a certificate that isn't from Apple")
     assert (first_open(own, false, "") ?? told_signature(own, "app")).text.starts_with("macOS blocks the first open")
 
+    // Macs with Intel, and Rosetta, run code without a signature.
+    let old = Signature { trust: .Unsigned, needed: false }
+    assert told_signature(old, "app").level == .Note
+    assert (first_open(old, false, "") ?? told_signature(old, "app")).text.starts_with("macOS blocks the first open")
+
     // Nothing opens these, so there is no way round to tell.
     for s in [Signature { trust: .Unsigned }, Signature { trust: .Nobody, fault: "changed" }] {
         assert told_signature(s, "app").level == .Bad && first_open(s, false, "") is .None

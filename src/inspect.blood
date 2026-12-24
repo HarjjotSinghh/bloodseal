@@ -30,6 +30,8 @@ pub struct Signature {
     fault: str = "",
     /// Whether only the half for Apple silicon has one, which is what Apple's linker gives a program.
     half: bool = false,
+    /// Whether a Mac runs it only with a signature. Only code for Apple silicon needs one.
+    needed: bool = true,
 }
 
 /// What to look at, out of the file that was named.
@@ -230,7 +232,7 @@ priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.F
     if others > 0 { note(mut all, "the app holds ${others + 1} programs; what follows about macOS, processors and libraries is about $called", "") }
     look_at_program(mut all, demands(app, program)?, program, bundle_text(app, "LSMinimumSystemVersion")? ?? "", "add bundle_libraries = true to $CONFIG_FILE to copy it into the app, or link it into the program")?
 
-    let signature = signature_of(app)?
+    let signature = signature_of(app, program)?
     all.push(told_signature(signature, "app"))
     let stapled = found.ticket || has_ticket(app)?
     if first_open(signature, stapled, "") is .Some(finding) { all.push(finding) }
@@ -238,7 +240,7 @@ priv fn look_at_any_app(mut all: Vec<Finding>, found: Subject) needs { std.sys.F
 
 priv fn look_at_any_tool(mut all: Vec<Finding>, found: Subject) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let name = std.path.file_name(found.path) ?? found.path
-    let signature = signature_of(found.path)?
+    let signature = signature_of(found.path, found.path)?
     good(mut all, if signature.id.is_empty() { "$name, a program for the terminal" } else { "$name, a program for the terminal, ${signature.id}" })
     look_at_program(mut all, tool_demands(found.path)?, found.path, "", "link it into the program: a tool is a single file, so it can't bring libraries along")?
     all.push(told_signature(signature, "tool"))
@@ -301,12 +303,12 @@ pub fn told_archs(archs: Vec<str>) -> Finding {
     else { Finding { level: .Bad, text: "runs on no Mac of today: it is for ${join(archs, " and ")}", fix: "build it for arm64" } }
 }
 
-/// Reads the signature on the app or program at `path`.
-priv fn signature_of(path: str) -> Signature needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// Reads the signature on the app or program at `path`, whose code is in the file `program`.
+priv fn signature_of(path: str, program: str) -> Signature needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     // codesign names files by where they really are.
     let whole = std.sys.Fs.resolve(path) catch { e => fail io_problem("could not read the signature", e) }
     let shown = ask("/usr/bin/codesign", ["-d", "--verbose=2", whole.clone()], "")?
-    if shown.err.contains("not signed at all") { return Signature { trust: .Unsigned } }
+    if shown.err.contains("not signed at all") { return Signature { trust: .Unsigned, needed: ask("/usr/bin/lipo", ["-archs", program.clone()], "")?.out.contains("arm64") } }
     let checked = ask("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", whole.clone()], "")?
     let by = signer_named_in(shown.err)
     let id = ""
@@ -342,6 +344,7 @@ priv fn has_ticket(path: str) -> bool needs { std.sys.Process } fails { Problem 
 }
 
 pub fn told_signature(s: Signature, noun: str) -> Finding {
+    if s.trust == .Unsigned && !s.needed { return Finding { level: .Note, text: "the $noun is not signed, which Macs allow for code that isn't for Apple silicon", fix: "sign it all the same; bloodseal build does" } }
     if s.trust == .Unsigned { return Finding { level: .Bad, text: "the $noun is not signed, and Macs with Apple silicon refuse to run it", fix: "sign it; bloodseal build does" } }
     if !s.fault.is_empty() { return Finding { level: .Bad, text: "the signature is broken, so macOS says the $noun is damaged: ${s.fault}", fix: "build and pack it again, and don't change it in between" } }
     let whose = match s.trust {
@@ -357,7 +360,7 @@ pub fn told_signature(s: Signature, noun: str) -> Finding {
 /// What macOS does when someone opens it after a download. `tool` is the name of a program for the
 /// terminal, or "" for an app. There is nothing to add when the signature is no good.
 pub fn first_open(s: Signature, ticket: bool, tool: str) -> Option<Finding> {
-    if s.trust == .Unsigned || !s.fault.is_empty() { return .None }
+    if (s.trust == .Unsigned && s.needed) || !s.fault.is_empty() { return .None }
     if s.trust == .DeveloperId && ticket { return .Some(Finding { level: .Good, text: "opens after a download: Apple has checked it, and its ticket is in the file" }) }
     let way = if tool.is_empty() { "open it once, then System Settings, Privacy & Security, Open Anyway" } else { "run this once: xattr -d com.apple.quarantine $tool" }
     if s.trust == .DeveloperId {
