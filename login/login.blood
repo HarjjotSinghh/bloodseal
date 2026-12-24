@@ -1,0 +1,104 @@
+/// Opens an app when its person logs in to the Mac, through the login items of macOS 13 and later.
+namespace login
+
+/// What macOS says about the app right now. People can change it in System Settings at any time.
+@derive(Copy, Eq, Show)
+pub enum State {
+    /// The app opens at login.
+    On
+    Off
+    /// It was switched on, and opens at login once the person allows it in System Settings.
+    NeedsApproval
+    /// It can't: the program doesn't run from an `.app` with an id, or macOS is older than 13.
+    Unavailable
+}
+
+/// Why it didn't work, in words to show a person.
+@derive(Eq, Show)
+pub struct Problem { pub message: str }
+
+/// Whether the app opens at login.
+pub fn state() -> State needs { Mac } {
+    let pool = Mac.push()
+    defer Mac.pop(pool)
+    let app = this_app() catch { Problem { .. } => return .Unavailable }
+    state_of(Mac.status(app))
+}
+
+/// Has macOS open the app at login. The answer is `.On`, or `.NeedsApproval` if the person has to
+/// allow it in System Settings first. macOS tells them about the new login item.
+pub fn turn_on() -> State needs { Mac } fails { Problem } {
+    let pool = Mac.push()
+    defer Mac.pop(pool)
+    let app = this_app()?
+    let error: Option<Object> = .None
+    let _ = Mac.register(app, mut error)
+    let now = state_of(Mac.status(app))
+    if !is_on(now) { fail refused(error) }
+    now
+}
+
+/// Stops macOS from opening the app at login. Does nothing if it is off already.
+pub fn turn_off() needs { Mac } fails { Problem } {
+    let pool = Mac.push()
+    defer Mac.pop(pool)
+    let app = this_app()?
+    // An app that was never on can't be switched off: macOS calls that "not permitted".
+    if !is_on(state_of(Mac.status(app))) { return () }
+    let error: Option<Object> = .None
+    let _ = Mac.unregister(app, mut error)
+    if is_on(state_of(Mac.status(app))) { fail refused(error) }
+}
+
+/// Opens System Settings where people allow and remove login items.
+pub fn open_settings() needs { Mac } fails { Problem } {
+    let pool = Mac.push()
+    defer Mac.pop(pool)
+    Mac.open_settings(service_class()?)
+}
+
+const FRAMEWORK: std.ffi.CStr = c"/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement"
+/// dlopen's RTLD_LAZY.
+const LAZY: i32 = 1
+
+/// The class macOS 13 added. The framework is loaded here rather than linked, so that a program
+/// starts on a Mac without it.
+fn service_class() -> Object needs { Mac } fails { Problem } {
+    let _ = Mac.load(FRAMEWORK, LAZY)
+    Mac.class(c"SMAppService") ?? fail Problem { message: "opening at login needs macOS 13 or later" }
+}
+
+/// The running app as a login item.
+fn this_app() -> Object needs { Mac } fails { Problem } {
+    let services = service_class()?
+    if !in_app() { fail Problem { message: "only an app can open at login, and this program doesn't run from one" } }
+    Mac.main_app(services) ?? fail Problem { message: "macOS has no login item for this app" }
+}
+
+/// Without an app and its id, macOS would take whatever folder the program is in for the app.
+fn in_app() -> bool needs { Mac } {
+    let .Some(bundles) = Mac.class(c"NSBundle") else { return false }
+    let .Some(bundle) = Mac.main_bundle(bundles) else { return false }
+    text(Mac.bundle_path(bundle)).ends_with(".app") && !text(Mac.bundle_id(bundle)).is_empty()
+}
+
+/// Apple's numbers: 0 is not registered, 1 enabled, 2 requires approval. 3 is not found, which is
+/// what macOS says about an app that was never switched on.
+fn state_of(status: i64) -> State {
+    match status { 1 => .On, 2 => .NeedsApproval, _ => .Off }
+}
+
+/// Whether the person asked for it, even if macOS still waits for them to allow it. What counts is
+/// this and not the answer to a change: macOS also refuses to switch on what is on already.
+fn is_on(now: State) -> bool { now is .On | .NeedsApproval }
+
+fn refused(error: Option<Object>) -> Problem needs { Mac } {
+    let .Some(e) = error else { return Problem { message: "macOS didn't change it, and gave no reason" } }
+    Problem { message: "macOS refused: ${text(Mac.description(e))} (error ${Mac.code(e)})" }
+}
+
+/// A copy of what an NSString says, which outlives the pool.
+fn text(string: Option<Object>) -> str needs { Mac } {
+    let .Some(s) = string else { return "" }
+    Mac.utf8(s) ?? ""
+}

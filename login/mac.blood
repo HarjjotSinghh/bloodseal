@@ -1,0 +1,28 @@
+/// The calls of macOS behind the switch.
+namespace login
+
+/// An Objective-C object or class. It belongs to macOS, and is only good inside the pool it came from.
+@derive(Copy)
+@repr(transparent) struct Object { priv raw: u64 }
+
+/// What `login` asks macOS. Provide it in `main`, beside `std.sys.Host`.
+pub extern service Mac {
+    priv fn load(path: std.ffi.CStr, how: i32) -> u64 = "dlopen";
+    priv fn class(name: std.ffi.CStr) -> Option<Object> = "objc_getClass";
+    priv fn push() -> u64 = "objc_autoreleasePoolPush";
+    priv fn pop(pool: u64) = "objc_autoreleasePoolPop";
+
+    @objc("mainBundle") priv fn main_bundle(class: Object) -> Option<Object>;
+    @objc("bundleIdentifier") priv fn bundle_id(bundle: Object) -> Option<Object>;
+    @objc("bundlePath") priv fn bundle_path(bundle: Object) -> Option<Object>;
+
+    @objc("mainAppService") priv fn main_app(class: Object) -> Option<Object>;
+    @objc("status") priv fn status(app: Object) -> i64;
+    @objc("registerAndReturnError:") priv fn register(app: Object, mut error: Option<Object>) -> bool;
+    @objc("unregisterAndReturnError:") priv fn unregister(app: Object, mut error: Option<Object>) -> bool;
+    @objc("openSystemSettingsLoginItems") priv fn open_settings(class: Object);
+
+    @objc("code") priv fn code(error: Object) -> i64;
+    @objc("localizedDescription") priv fn description(error: Object) -> Option<Object>;
+    @objc("UTF8String") priv fn utf8(text: Object) -> Option<str>;
+}
