@@ -1,0 +1,140 @@
+/// Who signs the app. Without a certificate the signature is "ad hoc": enough for the app to run,
+/// but it names nobody, and macOS forgets the app's permissions with every new build.
+namespace bloodseal
+
+/// The way to ask for an ad hoc signature, as `codesign` has it.
+pub const AD_HOC: str = "-"
+
+@derive(Eq, Show)
+pub struct Signer {
+    /// The certificate's fingerprint. Empty for an ad hoc signature.
+    hash: str = "",
+    name: str = "",
+    /// Why the certificate can't be used any more, or empty.
+    fault: str = "",
+}
+
+pub fn Signer.is_ad_hoc(s: Signer) -> bool { s.hash.is_empty() }
+
+/// Apple's certificate for apps shared outside the App Store. Its signatures carry Apple's
+/// timestamp, so they stay good after the certificate runs out.
+pub fn Signer.is_developer_id(s: Signer) -> bool { s.name.starts_with("Developer ID") }
+
+/// Whether the certificate is one of Apple's, which name the team they belong to.
+pub fn Signer.is_from_apple(s: Signer) -> bool {
+    for kind in ["Developer ID ", "Apple Development", "Apple Distribution", "Mac Developer", "3rd Party Mac Developer"] {
+        if s.name.starts_with(kind) { return true }
+    }
+    false
+}
+
+/// The certificates in `security find-identity` output, each once.
+pub fn signers_in(said: str) -> Vec<Signer> {
+    let all: Vec<Signer> = []
+    for line in said.split("\n") {
+        let parts = [part.clone() for part in line.split("\"")]
+        if parts.len() < 3 { continue }
+        let hash = ""
+        for word in parts[0].trim().split(" ") { hash = word.clone() }
+        if hash.len() != 40 { continue }
+        let name = parts[1]
+        for i in 2..parts.len() - 1 { name = "$name\"${parts[i]}" }
+        let last = parts[parts.len() - 1]
+        let fault = if last.contains("EXPIRED") { "has expired" } else if last.contains("REVOKED") { "was revoked" } else { "" }
+        let known = false
+        for s in all { if s.hash == hash { known = true } }
+        if !known { all.push(Signer { hash, name: name.clone(), fault }) }
+    }
+    all
+}
+
+/// The certificate `wanted` means: its fingerprint, its name, or a part of its name.
+pub fn pick_signer(all: Vec<Signer>, wanted: str) -> Signer fails { Problem } {
+    let exact: Vec<Signer> = []
+    let close: Vec<Signer> = []
+    for s in all {
+        if in_lowercase(s.hash) == in_lowercase(wanted) || s.name == wanted { exact.push(s.clone()) }
+        else if s.name.contains(wanted) { close.push(s.clone()) }
+    }
+    let found = if exact.is_empty() { close } else { exact }
+    let good = [s.clone() for s in found if s.fault.is_empty()]
+    if good.len() == 1 {
+        for s in found {
+            // A renewed certificate keeps its name, so only an old one with that name doesn't count.
+            if s.name != good[0].name { fail Problem { message: "\"$wanted\" matches ${s.name}, which ${s.fault}, and also ${good[0].name}", fix: "use the whole name of the one you want" } }
+        }
+        return good[0].clone()
+    }
+    if good.len() > 1 {
+        let which = join(["${s.hash} (${s.name})" for s in good], ", ")
+        fail Problem { message: "more than one certificate matches \"$wanted\"", fix: "use the fingerprint of one: $which" }
+    }
+    if !found.is_empty() { fail Problem { message: "the certificate ${found[0].name} ${found[0].fault}", fix: "renew it, or sign with another one" } }
+    let names = join(["\"${s.name}\"" for s in all if s.fault.is_empty()], ", ")
+    let fix = if names.is_empty() { "add a certificate for signing code to your keychain, or leave out the signer" } else { "use one of $names" }
+    fail Problem { message: "no certificate for signing matches \"$wanted\"", fix }
+}
+
+/// The signer `asked` for on the command line, or else in the settings.
+pub fn find_signer(asked: Option<str>, c: Config) -> Signer needs { std.sys.Process } fails { Problem } {
+    if asked is .Some(name) {
+        // A script whose variable is not set. Signing with something else would hide that.
+        if name.trim().is_empty() { fail Problem { message: "--sign has no certificate after it", fix: "name one, or use --sign - for none" } }
+    }
+    let wanted = asked ?? c.sign_with
+    if wanted.is_empty() || wanted == AD_HOC { return Signer {} }
+    let all = signers_in(ask("/usr/bin/security", ["find-identity", "-p", "codesigning"], "")?.out)
+    let unnamed = false
+    for s in all { if s.name == UNNAMED { unnamed = true } }
+    if unnamed {
+        let said = ask("/usr/bin/security", ["find-certificate", "-a", "-Z"], "")?.out
+        all = [Signer { hash: s.hash.clone(), name: if s.name == UNNAMED { certificate_name(said, s.hash) } else { s.name.clone() }, fault: s.fault.clone() } for s in all]
+    }
+    pick_signer(all, wanted)?
+}
+
+/// What `security find-identity` calls a certificate whose name is all in Japanese, for example.
+const UNNAMED: str = "<unknown>"
+
+/// The name of the certificate with the fingerprint `hash` in `security find-certificate -a -Z`
+/// output, which writes such names as the bytes they are made of.
+pub fn certificate_name(said: str, hash: str) -> str {
+    let here = false
+    for line in said.split("\n") {
+        let words = line.trim()
+        if words.starts_with("SHA-1 hash: ") { here = words.ends_with(hash) }
+        if !here || !words.starts_with("\"alis\"<blob>=0x") { continue }
+        let hex = std.text.strip_prefix(words, "\"alis\"<blob>=0x") ?? ""
+        let bytes = std.bytes.Bytes.new()
+        for i in 0..hex.len() / 2 {
+            let (Option.Some(high), Option.Some(low)) = (hex_digit(std.text.byte(hex, i * 2)), hex_digit(std.text.byte(hex, i * 2 + 1))) else { break }
+            bytes.push_byte(high * 16 + low)
+        }
+        return std.text.from_utf8_lossy(bytes.view_of())
+    }
+    UNNAMED.clone()
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { .Some(b - 48) } else if b >= 65 && b <= 70 { .Some(b - 55) } else { .None }
+}
+
+/// The name in `codesign -d` output, or "" for an ad hoc signature.
+pub fn signer_named_in(said: str) -> str {
+    for line in said.split("\n") {
+        if line.starts_with("Authority=") { return std.text.strip_prefix(line, "Authority=") ?? "" }
+    }
+    ""
+}
+
+/// What to say when the app at `app` was signed by someone else, or "".
+pub fn signer_fault(app: str, s: Signer) -> str needs { std.sys.Process } fails { Problem } {
+    let has = signer_named_in(ask("/usr/bin/codesign", ["-d", "--verbose=2", app.clone()], "")?.err)
+    // Two certificates can share a name, so the fingerprint decides.
+    let same = if s.is_ad_hoc() { has.is_empty() } else { ask("/usr/bin/codesign", ["--verify", "-R=certificate leaf = H\"${s.hash}\"", app.clone()], "")?.ok }
+    if same { return "" }
+    let is_by = if has.is_empty() { "has no signer" } else { "is signed by $has" }
+    let wants = if s.is_ad_hoc() { "no signer" } else { s.name.clone() }
+    if has == s.name { return "the built app is signed by another certificate called $has" }
+    "the built app $is_by, and you asked for $wants"
+}

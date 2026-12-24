@@ -12,6 +12,17 @@ pub struct Permission {
     reason: str,
 }
 
+/// A kind of file the app opens.
+pub struct Document {
+    name: str,
+    extensions: Vec<str> = [],
+    /// Apple's names for kinds of file, such as `public.plain-text`.
+    types: Vec<str> = [],
+    edits: bool = false,
+    /// Whether the app is the one these files belong to.
+    default_app: bool = false,
+}
+
 pub struct Config {
     name: str,
     id: str,
@@ -26,6 +37,14 @@ pub struct Config {
     menu_bar_only: bool = false,
     resources: Vec<str> = [],
     permissions: Vec<Permission> = [],
+    url_schemes: Vec<str> = [],
+    documents: Vec<Document> = [],
+    /// More for Info.plist.
+    info: Vec<Extra> = [],
+    entitlements: Vec<Extra> = [],
+    /// The certificate to sign with. Ad hoc when empty.
+    sign_with: str = "",
+    build_flags: Vec<str> = [],
 }
 
 /// The short names `[permissions]` takes, and the Info.plist key each stands for.
@@ -75,12 +94,47 @@ priv fn text_of(key: str, v: toml.Value) -> str fails { Problem } {
     }
 }
 
+priv fn texts_of(key: str, v: toml.Value) -> Vec<str> fails { Problem } {
+    let .Array { items } = v else { fail Problem { message: "$CONFIG_FILE: $key must be a list", fix: "$key = [\"...\"]" } }
+    let all: Vec<str> = []
+    for item in items { all.push(text_of("each entry in $key", item)?) }
+    all
+}
+
+priv fn flag_of(key: str, v: toml.Value) -> bool fails { Problem } {
+    match v {
+        .Bool { v: b } => b,
+        _ => fail Problem { message: "$CONFIG_FILE: $key must be true or false" },
+    }
+}
+
+priv fn document_of(v: toml.Value) -> Document fails { Problem } {
+    let .Table { entries } = v else { fail Problem { message: "$CONFIG_FILE: documents must be tables", fix: "write [[documents]] on its own line for each kind of file" } }
+    let d = Document { name: "" }
+    for e in entries {
+        let key = "documents.${e.key}"
+        if e.key == "name" { d.name = text_of(key, e.value)? }
+        else if e.key == "extensions" { d.extensions = texts_of(key, e.value)? }
+        else if e.key == "types" { d.types = texts_of(key, e.value)? }
+        else if e.key == "edits" { d.edits = flag_of(key, e.value)? }
+        else if e.key == "default" { d.default_app = flag_of(key, e.value)? }
+        else { fail Problem { message: "$CONFIG_FILE: \"$key\" is not a setting", fix: "a document has name, extensions, types, edits and default" } }
+    }
+    if d.name.trim().is_empty() { fail Problem { message: "$CONFIG_FILE: a document has no name", fix: "name = \"Lamp scene\"; Finder shows it as the kind of file" } }
+    if d.extensions.is_empty() && d.types.is_empty() { fail Problem { message: "$CONFIG_FILE: the document \"${d.name}\" fits no files", fix: "add extensions = [\"txt\"] or types = [\"public.plain-text\"]" } }
+    for x in d.extensions {
+        if x.is_empty() || x.starts_with(".") || x.contains("/") { fail Problem { message: "$CONFIG_FILE: \"$x\" is not a file extension", fix: "leave out the dot, as in extensions = [\"txt\"]" } }
+    }
+    d
+}
+
 /// Reads `bloodseal.toml`'s text. `package_version` is the version in `package.blood`, used when
 /// the file doesn't give one.
 pub fn parse_config(text: str, package_version: str) -> Config fails { Problem } {
     let doc = toml.parse(text) catch { e =>
         fail Problem { message: "$CONFIG_FILE, line ${e.line}: ${e.msg}" }
     }
+    refuse_control_characters(doc)?
     let c = Config { name: "", id: "", version: package_version.clone(), build: "" }
     let .Table { entries } = doc else { fail Problem { message: "$CONFIG_FILE is not a table" } }
     for e in entries {
@@ -93,22 +147,30 @@ pub fn parse_config(text: str, package_version: str) -> Config fails { Problem }
         else if e.key == "entry" { c.entry = text_of(e.key, e.value)? }
         else if e.key == "category" { c.category = text_of(e.key, e.value)? }
         else if e.key == "copyright" { c.copyright = text_of(e.key, e.value)? }
-        else if e.key == "menu_bar_only" {
-            let .Bool { v } = e.value else { fail Problem { message: "$CONFIG_FILE: menu_bar_only must be true or false" } }
-            c.menu_bar_only = v
-        }
-        else if e.key == "resources" {
-            let .Array { items } = e.value else { fail Problem { message: "$CONFIG_FILE: resources must be a list of paths" } }
-            for item in items { c.resources.push(text_of("each path in resources", item)?) }
+        else if e.key == "sign_with" { c.sign_with = text_of(e.key, e.value)? }
+        else if e.key == "menu_bar_only" { c.menu_bar_only = flag_of(e.key, e.value)? }
+        else if e.key == "resources" { c.resources = texts_of(e.key, e.value)? }
+        else if e.key == "url_schemes" { c.url_schemes = texts_of(e.key, e.value)? }
+        else if e.key == "build_flags" { c.build_flags = texts_of(e.key, e.value)? }
+        else if e.key == "info" { c.info = info_of(e.value)? }
+        else if e.key == "entitlements" { c.entitlements = entitlements_of(e.value)? }
+        else if e.key == "documents" {
+            let .Array { items } = e.value else { fail Problem { message: "$CONFIG_FILE: documents must be tables", fix: "write [[documents]] on its own line for each kind of file" } }
+            for item in items { c.documents.push(document_of(item)?) }
         }
         else if e.key == "permissions" {
             let .Table { entries: asked } = e.value else { fail Problem { message: "$CONFIG_FILE: permissions must be a table", fix: "write [permissions] on its own line, then one permission per line" } }
             for p in asked {
+                refuse_misplaced("permissions", p.key)?
                 let reason = text_of("permissions.${p.key}", p.value)?
                 if reason.trim().is_empty() {
                     fail Problem { message: "$CONFIG_FILE: permissions.${p.key} is empty", fix: "say why the app needs it; macOS shows this text when it asks" }
                 }
-                c.permissions.push(Permission { key: permission_key(p.key)?, reason })
+                let key = permission_key(p.key)?
+                for had in c.permissions {
+                    if had.key == key { fail Problem { message: "$CONFIG_FILE: permissions.${p.key} is there twice, as its short name and as $key", fix: "keep one of them" } }
+                }
+                c.permissions.push(Permission { key, reason })
             }
         }
         else {
@@ -131,6 +193,28 @@ priv fn check_config(c: Config) fails { Problem } {
     for r in c.resources {
         if !stays_inside(r) { fail Problem { message: "$CONFIG_FILE: resource \"$r\" must be a path inside the app's folder" } }
     }
+    for scheme in c.url_schemes {
+        if !is_scheme(scheme) { fail Problem { message: "$CONFIG_FILE: \"$scheme\" is not a link scheme", fix: "use a letter, then letters, digits, dots, hyphens or plus signs, without ://" } }
+    }
+    for f in c.build_flags {
+        if !is_build_flag(f) { fail Problem { message: "$CONFIG_FILE: \"$f\" can't go in build_flags", fix: "use --opt=..., --lto=..., --pgo=..., --symbols or --frozen, each as one entry" } }
+    }
+}
+
+/// Whether `s` can start a link, as in `s://`.
+pub fn is_scheme(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = std.text.byte(s, i)
+        let is_letter = is_letter_or_digit(b) && b > 57
+        if i == 0 && !is_letter { return false }
+        if !(is_letter_or_digit(b) || b == 43 || b == 45 || b == 46) { return false }
+    }
+    !s.is_empty()
+}
+
+/// Whether `f` changes how the program is compiled and leaves what comes out, and where, alone.
+priv fn is_build_flag(f: str) -> bool {
+    f == "--symbols" || f == "--frozen" || f.starts_with("--opt=") || f.starts_with("--lto=") || f.starts_with("--pgo=")
 }
 
 /// What is wrong with `name` as an app's name.

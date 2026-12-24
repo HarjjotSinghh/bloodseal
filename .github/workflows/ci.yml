@@ -1,5 +1,8 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 
@@ -24,3 +27,11 @@ jobs:
           open example/dist/Lamp.app
           sleep 5
           pgrep -f example/dist/Lamp.app/Contents/MacOS/lamp
+      - name: Open it signed with a certificate
+        run: |
+          pkill -f example/dist/Lamp.app/Contents/MacOS/lamp
+          scripts/test-certificate.sh "$RUNNER_TEMP/home" "Apple Development: bloodseal test"
+          HOME="$RUNNER_TEMP/home" out/bloodseal build --sign "bloodseal test" --binary example/dist/Lamp.app/Contents/MacOS/lamp --out "$RUNNER_TEMP/signed" example
+          open "$RUNNER_TEMP/signed/Lamp.app"
+          sleep 5
+          pgrep -f "$RUNNER_TEMP/signed/Lamp.app/Contents/MacOS/lamp"

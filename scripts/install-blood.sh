@@ -2,8 +2,8 @@
 # Downloads the Blood compiler this repository is pinned to, checks it, and unpacks it into a folder.
 # usage: scripts/install-blood.sh FOLDER
 set -eu
-version=0.0.21
-sha256=6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+version=0.0.22
+sha256=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
 
 folder="$1"
 mkdir -p "$folder"

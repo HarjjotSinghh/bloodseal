@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs bloodseal the way people do, on real files, with the Mac's own tools.
 
-usage: tests/e2e.py path/to/bloodseal
+usage: tests/e2e.py path/to/bloodseal [case ...]
 
 Each case gets its own folder and they run side by side. Set BLOOD to the compiler.
 """
@@ -14,6 +14,7 @@ BLOOD = os.environ.get("BLOOD") or shutil.which("blood") or ""
 if "/" in BLOOD:
     BLOOD = str(Path(BLOOD).resolve())
 ENV = {**os.environ, "BLOOD": BLOOD}
+CERTIFICATE = Path(__file__).resolve().parent.parent / "scripts/test-certificate.sh"
 
 
 def png(path, width, height, damaged=False):
@@ -34,7 +35,7 @@ def run(*args, code=0, env=ENV, cwd=None):
 def project(root, extra="", icon=(1024, 1024), name="Tiny Tool"):
     folder = root / "tiny app"
     (folder / "src").mkdir(parents=True)
-    (folder / "package.blood").write_text('Package {\n    name: "tiny"\n    src: "src"\n    entry: "tiny.main"\n    version: "1.2.0"\n    toolchain: "0.0.21"\n}\n')
+    (folder / "package.blood").write_text('Package {\n    name: "tiny"\n    src: "src"\n    entry: "tiny.main"\n    version: "1.2.0"\n    toolchain: "0.0.22"\n}\n')
     (folder / "src/main.blood").write_text('namespace tiny\n\npub fn main() -> u8 {\n    provide { std.sys.Host } { std.sys.Stdio.eprintln("tiny runs") }\n    0\n}\n')
     if icon:
         png(folder / "icon.png", *icon)
@@ -61,6 +62,22 @@ def leftovers(folder):
     return [p.name for p in folder.glob(".bloodseal*")]
 
 
+def signers(home, *names):
+    """The environment in which certificates called `names` can sign."""
+    for name in names:
+        run(CERTIFICATE, home, name)
+    return {**ENV, "HOME": str(home)}
+
+
+def signature(path):
+    return run("/usr/bin/codesign", "-d", "--verbose=4", path)
+
+
+def entitlements(app):
+    done = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True, check=True)
+    return plistlib.loads(done.stdout) if done.stdout else {}
+
+
 def compiles_and_runs(root):
     folder = project(root, 'min_macos = "14.0"\n')
     run(SEAL, "build", folder)
@@ -70,6 +87,15 @@ def compiles_and_runs(root):
     assert "minos 14.0" in said, said
     assert "No problems found" in run(SEAL, "doctor", folder)
     assert not leftovers(folder / "dist")
+
+    # The same program runs with a certificate's signature and the hardened runtime.
+    home = signers(root / "home", "Apple Development: bloodseal test")
+    (root / "made").mkdir()
+    shutil.copy(app / "Contents/MacOS/tiny-tool", root / "made/tiny")
+    run(SEAL, "build", "--binary", root / "made/tiny", "--sign", "bloodseal test", "--out", root / "signed", folder, env=home)
+    signed = root / "signed/Tiny Tool.app"
+    assert "flags=0x10000(runtime)" in signature(signed)
+    assert "tiny runs" in run(signed / "Contents/MacOS/tiny-tool")
 
 
 def compile_error_keeps_last_app(root):
@@ -99,6 +125,198 @@ def bundle_contents(root):
     assert (app / "Contents/Info.plist").stat().st_mode & 0o777 == 0o644
     assert (app / "Contents/MacOS/tiny-tool").stat().st_mode & 0o777 == 0o755
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+
+def links_documents_and_extras(root):
+    folder = project(root, """url_schemes = ["tiny", "tiny-dev"]
+[[documents]]
+name = "Tiny note"
+extensions = ["tiny"]
+edits = true
+default = true
+[[documents]]
+name = "Text"
+types = ["public.plain-text"]
+[info]
+LSAppNapIsDisabled = true
+CFBundleLocalizations = ["en", "de"]
+Ratio = 1.5
+[info.LSEnvironment]
+MODE = "a <b> & c"
+[entitlements]
+"com.apple.security.network.client" = true
+""")
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    app = folder / "dist/Tiny Tool.app"
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert info["CFBundleURLTypes"] == [{"CFBundleURLName": "com.test.tiny", "CFBundleURLSchemes": ["tiny", "tiny-dev"]}]
+    note, text = info["CFBundleDocumentTypes"]
+    assert note == {"CFBundleTypeName": "Tiny note", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Owner", "CFBundleTypeExtensions": ["tiny"]}
+    assert text == {"CFBundleTypeName": "Text", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.plain-text"]}
+    assert info["LSAppNapIsDisabled"] is True and info["CFBundleLocalizations"] == ["en", "de"] and info["Ratio"] == 1.5
+    assert info["LSEnvironment"] == {"MODE": "a <b> & c"}
+    assert entitlements(app) == {"com.apple.security.network.client": True}
+    run(app / "Contents/MacOS/tiny-tool")
+
+    # Any setting that ends up in the app makes the built one out of date.
+    settings = folder / "bloodseal.toml"
+    settings.write_text(settings.read_text().replace("1.5", "2.5"))
+    assert "settings, the icon" in run(SEAL, "dmg", "--no-build", folder, code=1)
+
+
+def changes_are_noticed(root):
+    """Whatever goes into the app makes the built one out of date when it changes."""
+    folder = project(root, 'resources = ["data"]\n')
+    (folder / "data").mkdir()
+    (folder / "data/one.txt").write_text("1")
+    settings = folder / "bloodseal.toml"
+    kept = settings.read_text()
+
+    def notices(change):
+        run(SEAL, "build", "--binary", ready_program(), folder)
+        assert "changed since" not in run(SEAL, "doctor", folder)
+        change()
+        assert "changed since" in run(SEAL, "doctor", folder)
+        assert "changed since" in run(SEAL, "dmg", "--no-build", folder, code=1)
+        settings.write_text(kept)
+
+    notices(lambda: settings.write_text(kept + '[entitlements]\n"com.apple.security.cs.allow-jit" = true\n'))
+    notices(lambda: settings.write_text('build_flags = ["--opt=z"]\n' + kept))
+    notices(lambda: settings.write_text('entry = "tiny.other"\n' + kept))
+    notices(lambda: settings.write_text(kept.replace('["data"]', "[]")))
+    notices(lambda: (folder / "data/one.txt").write_text("2"))
+    notices(lambda: (folder / "data/two.txt").write_text("2"))
+    notices(lambda: (folder / "data/one.txt").unlink())
+    notices(lambda: png(folder / "icon.png", 512, 512))
+
+    # What Finder leaves behind is no change, and neither is moving the project.
+    run(SEAL, "build", "--binary", ready_program(), folder)
+    (folder / "data/.DS_Store").write_text("x")
+    folder.rename(root / "moved")
+    run(SEAL, "dmg", "--no-build", root / "moved")
+
+
+def odd_resources(root):
+    folder = project(root, 'resources = ["data"]\n')
+    data = folder / "data"
+    data.mkdir()
+
+    def refused(expect):
+        said = run(SEAL, "build", "--binary", ready_program(), folder, code=1)
+        assert expect in said, said
+        assert not leftovers(folder / "dist")
+    (data / "link").symlink_to("nowhere")
+    refused("leads nowhere")
+    (data / "link").unlink()
+    (data / "link").symlink_to("/etc/hosts")
+    refused("leads out of the app")
+    (data / "link").unlink()
+    os.mkfifo(data / "pipe")
+    refused("is not a file")
+    (data / "pipe").unlink()
+    data.rmdir()
+    data.symlink_to("/private/etc/ssl")
+    refused("leads out of the app's folder")
+    data.unlink()
+    data.symlink_to("dist")
+    refused("holds the folder the app is built in")
+
+
+def programs_in_resources(root):
+    """Programs and libraries that come along run as well, whoever signs."""
+    home = signers(root / "home", "Self made", "Apple Development: tiny")
+    folder = project(root, 'resources = ["data"]\n')
+    data = folder / "data"
+    helper = data / "Helper.app/Contents"
+    for place in ("MacOS", "Frameworks"):
+        (helper / place).mkdir(parents=True)
+    (helper / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "helper", "CFBundleIdentifier": "com.test.helper"}))
+    (root / "lib.c").write_text("int f(void) { return 0; }\n")
+    (root / "load.c").write_text("#include <dlfcn.h>\nint main(int n, char **a) { return dlopen(a[1], RTLD_NOW) ? 0 : 3; }\n")
+    old = "-mmacosx-version-min=14.0"
+    run("clang", old, "-dynamiclib", root / "lib.c", "-o", data / "l i b.dylib")
+    run("clang", old, root / "load.c", "-o", root / "load")
+    for copy in (data / "tool", helper / "MacOS/helper"):
+        shutil.copy(ready_program(), copy)
+        run("/usr/bin/codesign", "--remove-signature", copy)
+    shutil.copy(data / "l i b.dylib", helper / "Frameworks/inner.dylib")
+    app = folder / "dist/Tiny Tool.app"
+    inside = app / "Contents/Resources/data"
+    for signer in ("-", "Self made", "Apple Development: tiny"):
+        run(SEAL, "build", "--binary", root / "load", "--sign", signer, folder, env=home)
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", inside / "Helper.app")
+        run(inside / "tool")
+        run(inside / "Helper.app/Contents/MacOS/helper")
+        if signer != "-":
+            for part in ("tool", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
+                assert f"Authority={signer}" in signature(inside / part), part
+        if not signer.startswith("Apple"):  # a pretend Apple certificate has no team to share
+            run(app / "Contents/MacOS/tiny-tool", inside / "l i b.dylib")
+
+
+def signing(root):
+    home = signers(root / "home", "First signer", "Second signer")
+    folder = project(root, 'sign_with = "First signer"\n[permissions]\nmicrophone = "To hear you"\n')
+    app = folder / "dist/Tiny Tool.app"
+
+    assert "no certificate for signing matches" in run(SEAL, "build", "--sign", "Nobody", "--binary", ready_program(), folder, code=1, env=home)
+    assert "more than one certificate" in run(SEAL, "build", "--sign", "signer", "--binary", ready_program(), folder, code=1, env=home)
+    assert not app.exists()
+
+    said = run(SEAL, "dmg", "--binary", ready_program(), folder, env=home)
+    assert "Signed by First signer" in said, said
+    assert "Authority=First signer" in signature(app) and "(runtime)" not in signature(app)
+    assert entitlements(app) == {"com.apple.security.device.audio-input": True}
+    assert "Authority=First signer" in signature(next((folder / "dist").glob("*.dmg")))
+    assert "certificate First signer" in run(SEAL, "doctor", folder, env=home)
+
+    # The rule macOS remembers permissions by stays the same from build to build.
+    def rule():
+        return [line for line in run("/usr/bin/codesign", "-d", "-r-", app).splitlines() if "designated" in line]
+    first = rule()
+    package = folder / "package.blood"
+    package.write_text(package.read_text().replace("1.2.0", "1.3.0"))
+    run(SEAL, "build", "--binary", ready_program(), folder, env=home)
+    assert rule() == first and "certificate" in first[0], first
+
+    said = run(SEAL, "dmg", "--no-build", "--sign", "Second signer", folder, code=1, env=home)
+    assert "is signed by First signer, and you asked for Second signer" in said, said
+    assert "has no certificate after it" in run(SEAL, "dmg", "--no-build", "--sign", "", folder, code=1, env=home)
+    run(SEAL, "build", "--sign", "-", "--binary", ready_program(), folder)
+    assert "adhoc" in signature(app)
+    assert "has no signer" in run(SEAL, "doctor", folder, env=home)
+    assert "no certificate for signing" in run(SEAL, "doctor", folder, code=1)
+
+
+def certificate_names(root):
+    """Two certificates with one name, and a name that `security` can't show."""
+    home = signers(root / "home", "Twin", "Twin", "山田太郎")
+    folder = project(root)
+    listed = run("/usr/bin/security", "find-identity", "-p", "codesigning", env=home)
+    twins = [line.split()[1] for line in listed.splitlines() if '"Twin"' in line]
+    assert len(twins) == 2, listed
+    assert "more than one certificate" in run(SEAL, "build", "--sign", "Twin", "--binary", ready_program(), folder, code=1, env=home)
+    run(SEAL, "build", "--sign", twins[0], "--binary", ready_program(), folder, env=home)
+    assert "another certificate called Twin" in run(SEAL, "dmg", "--no-build", "--sign", twins[1], folder, code=1, env=home)
+    run(SEAL, "dmg", "--no-build", "--sign", twins[0], folder, env=home)
+    assert "Signed by 山田太郎" in run(SEAL, "dmg", "--sign", "山田", "--binary", ready_program(), folder, env=home)
+    assert "Authority=山田太郎" in signature(folder / "dist/Tiny Tool.app")
+
+
+def build_settings(root):
+    """What the compiler is asked to do."""
+    folder = project(root, 'build_flags = ["--opt=z", "--lto=full"]\n')
+    fake = root / "blood"
+    fake.write_text(f"""#!/bin/sh
+echo "$@ cpu=$BLOOD_CPU for=$MACOSX_DEPLOYMENT_TARGET" > "{root}/asked"
+while [ "$1" != "-o" ]; do shift; done
+/bin/cp "{ready_program()}" "$2"
+""")
+    fake.chmod(0o755)
+    run(SEAL, "build", folder, env={**ENV, "BLOOD": str(fake), "BLOOD_CPU": "native"})
+    asked = (root / "asked").read_text()
+    assert "--release" in asked and "--opt=z --lto=full cpu= for=15.0" in asked, asked
 
 
 def icons(root):
@@ -298,13 +516,14 @@ def odd_names(root):
     assert (folder / "dist/Löwe & Söhne $HOME.app/Contents/Info.plist").exists()
 
 
-CASES = [compiles_and_runs, compile_error_keeps_last_app, bundle_contents, icons, broken_signature, other_apps_are_safe,
+CASES = [compiles_and_runs, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, changes_are_noticed, odd_resources, programs_in_resources, signing, certificate_names, build_settings, icons, broken_signature, other_apps_are_safe,
          disk_image, other_files_are_safe, old_builds_are_refused, too_new_program, last_build_survives, installed_places,
          outside_library, first_run, not_a_program, odd_names]
 
 
 def main():
     failed = 0
+    cases = [c for c in CASES if c.__name__ in sys.argv[2:]] or CASES
     with tempfile.TemporaryDirectory(prefix="bloodseal-test-") as top:
         READY.append(c_program(Path(top).resolve() / "ready"))
 
@@ -316,13 +535,13 @@ def main():
                 return case.__name__, ""
             except Exception:
                 return case.__name__, traceback.format_exc()
-        with ThreadPoolExecutor(4) as pool:
-            for name, fault in pool.map(one, CASES):
+        with ThreadPoolExecutor(max(4, (os.cpu_count() or 4) // 2)) as pool:
+            for name, fault in pool.map(one, cases):
                 print(f"{'FAIL' if fault else 'ok  '}  {name}", flush=True)
                 if fault:
                     failed += 1
                     print(fault)
-    print(f"{len(CASES) - failed} of {len(CASES)} passed")
+    print(f"{len(cases) - failed} of {len(cases)} passed")
     return 1 if failed else 0
 
 

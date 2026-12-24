@@ -24,11 +24,13 @@ priv fn check_ours(path: str, id: str) needs { std.sys.Fs, std.sys.Process } fai
 
 /// Packs the finished app at `app` into `out`. The app must be whole, match the settings, and be
 /// able to run on other Macs.
-pub fn make_dmg(c: Config, app: str, out: str) -> Dmg needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
+pub fn make_dmg(p: Project, c: Config, app: str, out: str, by: Signer) -> Dmg needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if !is_there(app)? { fail Problem { message: "$app does not exist", fix: "leave out --no-build, or run bloodseal build first" } }
     if (bundle_id(app)? ?? "") != c.id { fail Problem { message: "$app was not built with id ${c.id}", fix: "run bloodseal build" } }
     check_signature(app)?
-    if stale_fault(app, c)? is .Some(fault) { fail Problem { message: fault, fix: "leave out --no-build, or run bloodseal build first" } }
+    if stale_fault(app, p, c)? is .Some(fault) { fail Problem { message: fault, fix: "leave out --no-build, or run bloodseal build first" } }
+    let other = signer_fault(app, by)?
+    if !other.is_empty() { fail Problem { message: other, fix: "leave out --no-build, or run bloodseal build with the same signer" } }
     let program = "$app/Contents/MacOS/${program_name(c)}"
     let libraries = outside_libraries(must("reading the program's libraries", "/usr/bin/otool", ["-L", program.clone()], "")?)
     if !libraries.is_empty() {
@@ -42,7 +44,7 @@ pub fn make_dmg(c: Config, app: str, out: str) -> Dmg needs { std.sys.Fs, std.sy
     check_ours("$out/$name", c.id)?
     check_ours("$out/$name.sha256", c.id)?
     let work = make_work_folder(out)?
-    let result = try pack(c, app, work, name, out)
+    let result = try pack(c, app, work, name, out, by)
     std.sys.Fs.remove_tree(work) catch { e => say("note: could not remove $work: ${e.kind}") }
     match move result {
         .Ok(dmg) => dmg,
@@ -50,12 +52,17 @@ pub fn make_dmg(c: Config, app: str, out: str) -> Dmg needs { std.sys.Fs, std.sy
     }
 }
 
-priv fn pack(c: Config, app: str, work: str, name: str, out: str) -> Dmg needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+priv fn pack(c: Config, app: str, work: str, name: str, out: str, by: Signer) -> Dmg needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let disk = "$work/disk"
     let _ = must("copying the app", "/usr/bin/ditto", [app.clone(), "$disk/${c.name}.app"], "")?
     let _ = must("adding the Applications shortcut", "/bin/ln", ["-s", "/Applications", "$disk/Applications"], "")?
     let made = "$work/$name"
     let _ = must("making the .dmg", "/usr/bin/hdiutil", ["create", "-quiet", "-volname", c.name.clone(), "-srcfolder", disk, "-fs", "HFS+", "-format", "UDZO", made.clone()], "")?
+    if !by.is_ad_hoc() {
+        let args = sign_args(by)
+        args.push(made.clone())
+        let _ = must("signing the .dmg", "/usr/bin/codesign", args, "")?
+    }
     let _ = must("checking the .dmg", "/usr/bin/hdiutil", ["verify", "-quiet", made.clone()], "")?
     let sum = must("adding up the .dmg", "/usr/bin/shasum", ["-a", "256", name.clone()], work)?
     let made_sums = "$made.sha256"

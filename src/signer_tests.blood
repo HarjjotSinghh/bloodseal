@@ -1,0 +1,66 @@
+namespace bloodseal
+
+priv const FOUND: str = """
+
+Policy: Code Signing
+  Matching identities
+  1) 1111111111111111111111111111111111111111 "Apple Development: Ann (AAAAAAAAAA)"
+  2) 2222222222222222222222222222222222222222 "Developer ID Application: Ann \"Ace\" (BBBBBBBBBB)" (CSSMERR_TP_CERT_EXPIRED)
+  3) 3333333333333333333333333333333333333333 "Developer ID Application: Ann \"Ace\" (BBBBBBBBBB)"
+  4) 4444444444444444444444444444444444444444 "mine" (CSSMERR_TP_NOT_TRUSTED)
+     4 identities found
+
+  Valid identities only
+  1) 1111111111111111111111111111111111111111 "Apple Development: Ann (AAAAAAAAAA)"
+     1 valid identities found
+"""
+
+/// The name `wanted` finds, or what stops it.
+priv fn picked(wanted: str) -> str {
+    let found: Result<Signer, Problem> = try pick_signer(signers_in(FOUND), wanted)
+    match found { .Ok(s) => s.hash.clone(), .Err(e) => "${e.message}. ${e.fix}" }
+}
+
+test "each certificate is read once" {
+    let all = signers_in(FOUND)
+    assert all.len() == 4
+    assert all[1].name == "Developer ID Application: Ann \"Ace\" (BBBBBBBBBB)"
+    assert all[1].fault == "has expired"
+    assert all[3].fault == ""
+    assert all[2].is_developer_id()
+    assert !all[0].is_developer_id()
+}
+
+test "a certificate is found by name, part of it, or fingerprint" {
+    assert picked("mine").starts_with("4444")
+    assert picked("Apple Development").starts_with("1111")
+    assert picked("Developer ID Application").starts_with("3333")
+    assert picked("3333333333333333333333333333333333333333").starts_with("3333")
+    assert picked("Ann").contains("more than one certificate matches")
+    assert picked("2222222222222222222222222222222222222222").contains("has expired")
+    assert picked("Bob").contains("no certificate for signing matches \"Bob\"")
+    assert picked("Bob").contains("\"mine\"")
+}
+
+test "an expired certificate never hides behind another one" {
+    let all: Vec<Signer> = [Signer { hash: "1", name: "Developer ID Application: Ann (T)", fault: "has expired" }, Signer { hash: "2", name: "Apple Distribution: Ann (T)" }]
+    let found: Result<Signer, Problem> = try pick_signer(all, "(T)")
+    match found { .Ok(_) => assert false, .Err(e) => assert e.message.contains("which has expired, and also Apple Distribution") }
+}
+
+test "names that security can't show" {
+    let said = "SHA-256 hash: 33\nSHA-1 hash: AA\n    \"alis\"<blob>=\"Plain\"\nSHA-1 hash: BB\n    \"alis\"<blob>=0xE5B1B1E794B0 \n"
+    assert certificate_name(said, "BB") == "山田"
+    assert certificate_name(said, "AA") == "<unknown>"
+}
+
+test "only Apple's certificates have a team" {
+    assert Signer { hash: "1", name: "Apple Development: Ann (A)" }.is_from_apple()
+    assert Signer { hash: "1", name: "Developer ID Application: Ann (A)" }.is_from_apple()
+    assert !Signer { hash: "1", name: "Ann" }.is_from_apple()
+}
+
+test "the signer of an app" {
+    assert signer_named_in("Identifier=a\nAuthority=mine\nAuthority=Root\n") == "mine"
+    assert signer_named_in("Signature=adhoc\n") == ""
+}

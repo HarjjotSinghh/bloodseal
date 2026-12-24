@@ -29,8 +29,13 @@ microphone = "Lamp listens for a clap to switch the light on."
 | `copyright` | none | The line shown in Finder's Get Info. |
 | `menu_bar_only` | `false` | `true` keeps the app out of the Dock. |
 | `resources` | none | Files and folders to copy into the app's `Contents/Resources`. |
+| `url_schemes` | none | Links that open the app: `["lamp"]` for `lamp://...`. |
+| `sign_with` | none | The certificate to sign with: its name, part of its name, or its fingerprint. `--sign` on the command line wins. See [signing.md](signing.md). |
+| `build_flags` | none | More flags for `blood build --release`, such as `["--opt=z", "--lto=full"]` for a smaller program. Takes `--opt=`, `--lto=`, `--pgo=`, `--symbols` and `--frozen`. |
 
-Paths are relative to the app's folder and can't leave it.
+Paths are relative to the app's folder and can't leave it, links included. A link inside a resource folder may only point to something else in that folder. Programs, libraries and nested apps among the resources are signed along with the app.
+
+In TOML, a plain setting has to come before the first `[table]`. A setting that ended up under a table by mistake is an error.
 
 ## Permissions
 
@@ -55,3 +60,57 @@ macOS ends an app that uses the microphone, camera and similar without saying wh
 | `speech` | `NSSpeechRecognitionUsageDescription` |
 
 For anything else, write the full key: `NSHomeKitUsageDescription = "..."`.
+
+When the app is signed with a certificate, macOS also wants an entitlement for some of these. bloodseal adds it for the microphone, camera, location, contacts, calendars, reminders, photos and Apple events.
+
+## Files the app opens
+
+One `[[documents]]` block for each kind of file:
+
+```toml
+[[documents]]
+name = "Lamp scene"
+extensions = ["lamp"]
+edits = true
+default = true
+
+[[documents]]
+name = "Text"
+types = ["public.plain-text"]
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `name` | required | What Finder calls this kind of file. |
+| `extensions` | none | File extensions, without the dot. |
+| `types` | none | Apple's [type identifiers](https://developer.apple.com/documentation/uniformtypeidentifiers/system-declared-uniform-type-identifiers). They cover every extension of a type. |
+| `edits` | `false` | `true` when the app changes these files, `false` when it only shows them. |
+| `default` | `false` | `true` for files that belong to your app, so it opens them unless the person chose otherwise. |
+
+Each needs `extensions` or `types`. When a block has both, macOS goes by `types`. Your program still has to handle the file macOS hands it.
+
+## Other Info.plist keys
+
+`[info]` takes any key that has no setting above, with text, numbers, true or false, lists and tables:
+
+```toml
+[info]
+LSAppNapIsDisabled = true
+CFBundleLocalizations = ["en", "de"]
+
+[info.LSEnvironment]
+LAMP_MODE = "app"
+```
+
+A key here also replaces two that bloodseal writes on its own: `CFBundleDevelopmentRegion` (`en`) and `NSHighResolutionCapable` (`true`). The `BloodsealMadeFrom` key in a finished app is a fingerprint of its settings, icon and resources. `dmg --no-build` and `doctor` use it to notice changes.
+
+## Entitlements
+
+`[entitlements]` takes what the app's signature should allow. Put the names in quotes, because they have dots in them:
+
+```toml
+[entitlements]
+"com.apple.security.cs.allow-jit" = true
+```
+
+An entry here wins over one that comes from a permission. Only names that start with `com.apple.security.` are accepted. The others need a provisioning profile, which bloodseal can't add, and macOS ends an app that claims one without it.

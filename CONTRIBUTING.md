@@ -4,14 +4,16 @@ Search the [issues](https://github.com/HarjjotSinghh/bloodseal/issues) first. Fo
 
 ## Build and test
 
-You need an Apple silicon Mac, Xcode Command Line Tools, Python 3 and [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21). Put `blood` on your PATH, or run `scripts/install-blood.sh .tools` to download the pinned version into `.tools/`.
+You need an Apple silicon Mac, Xcode Command Line Tools, Python 3 and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). Put `blood` on your PATH, or run `scripts/install-blood.sh .tools` to download the pinned version into `.tools/`.
 
 ```sh
 make test      # check, lint, unit tests, end-to-end tests
 make example   # package the example app; downloads the ui package
 ```
 
-Unit tests sit beside the code in `src/*_tests.blood`. `tests/e2e.py` runs the built program on throwaway apps in a temporary folder. Add a case there for anything that touches files, signatures or disk images.
+Unit tests sit beside the code in `src/*_tests.blood`. `tests/e2e.py` runs the built program on throwaway apps in a temporary folder. Add a case there for anything that touches files, signatures or disk images. The signing tests make their own certificate in a pretend home folder and leave your keychains alone.
+
+A daily job runs all of this with the newest Blood. To move the repository to a new release, run `scripts/use-blood.sh VERSION`, then change it in README.md and this file.
 
 ## Rules for changes
 

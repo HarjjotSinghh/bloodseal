@@ -1,7 +1,7 @@
 /// `bloodseal`: Mac apps from Blood programs.
 namespace bloodseal
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 @derive(cli.Command)
 @cli.Command(name: "bloodseal", about: "Turn a program written in Blood into a Mac app people can open.")
@@ -17,12 +17,14 @@ pub enum Cli {
     Build {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the app (default: dist)") out: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
     @cli.Command(help: "Build the app and pack it in a .dmg to share")
     Dmg {
         @cli.Command(last_wins: true, default: "", value_name: "FOLDER", help: "Where to put the .dmg (default: dist)") out: str,
         @cli.Command(last_wins: true, default: "", value_name: "FILE", help: "Package this program instead of building one") binary: str,
+        @cli.Command(last_wins: true, value_name: "SIGNER", help: "Sign with this certificate: its name, part of it, or its fingerprint (- for none)") sign: Option<str>,
         @cli.Command(help: "Pack the app that is already in dist") no_build: bool,
         @cli.Command(positional: true, value_name: "FOLDER", help: "The app's folder (default: this one)") folder: Option<str>,
     },
@@ -33,8 +35,9 @@ pub enum Cli {
     },
 }
 
-priv fn tell_built(b: Built, c: Config) needs { std.sys.Stdio } {
+priv fn tell_built(b: Built, c: Config, by: Signer) needs { std.sys.Stdio } {
     say("Built ${b.app}")
+    if !by.is_ad_hoc() { say("Signed by ${by.name}") }
     if !b.outside.is_empty() { say("warning: it needs ${join(b.outside, ", ")}, which other Macs won't have") }
     let too_new = minimum_fault(b.program_min, c)
     if !too_new.is_empty() { say("warning: $too_new") }
@@ -49,20 +52,22 @@ priv fn run(command: Cli) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             say("Next: check the name, id and icon in it, then run bloodseal build")
             0
         }
-        .Build { out, binary, folder } => {
+        .Build { out, binary, sign, folder } => {
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
-            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone() })?, c)
+            let signer = find_signer(sign, c)?
+            tell_built(build_app(p, c, BuildOptions { out: out.clone(), binary: binary.clone(), signer: signer.clone() })?, c, signer)
             0
         }
-        .Dmg { out, binary, no_build, folder } => {
+        .Dmg { out, binary, sign, no_build, folder } => {
             if no_build && !binary.is_empty() { fail Problem { message: "--no-build and --binary can't be used together" } }
             let p = open_project(folder ?? ".")?
             let c = load_config(p)?
+            let signer = find_signer(sign, c)?
             let to = out_folder(p, out)?
             let app = "${out_folder(p, "")?}/${c.name}.app"
-            if !no_build { tell_built(build_app(p, c, BuildOptions { binary: binary.clone() })?, c) }
-            let dmg = make_dmg(c, app, to)?
+            if !no_build { tell_built(build_app(p, c, BuildOptions { binary: binary.clone(), signer: signer.clone() })?, c, signer) }
+            let dmg = make_dmg(p, c, app, to, signer)?
             say("Packed ${dmg.path}")
             say("Checksum in ${dmg.sums}")
             say("")

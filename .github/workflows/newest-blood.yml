@@ -1,0 +1,23 @@
+# Blood changes between releases. This finds out within a day when a new one breaks bloodseal.
+name: Newest Blood
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Move everything to the newest Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/use-blood.sh "$(gh release view --repo anomalyco/blood --json tagName --jq .tagName)"
+      - name: Test
+        run: make test example

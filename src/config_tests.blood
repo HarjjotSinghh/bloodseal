@@ -88,3 +88,70 @@ test "paths stay inside" {
     assert !stays_inside("-rf")
     assert !stays_inside("")
 }
+
+test "links, documents and extra keys" {
+    let c = parse_config("${SMALL}url_schemes = [\"lamp\", \"x-lamp+2\"]\nsign_with = \"mine\"\nbuild_flags = [\"--opt=z\", \"--lto=full\"]\n[[documents]]\nname = \"Scene\"\nextensions = [\"lamp\"]\nedits = true\ndefault = true\n[[documents]]\nname = \"Text\"\ntypes = [\"public.plain-text\"]\n[info]\nLSAppNapIsDisabled = true\nCount = 3\n[info.LSEnvironment]\nMODE = \"a<b\"\n[entitlements]\n\"com.apple.security.cs.allow-jit\" = true\n", "1.0")?
+    assert c.sign_with == "mine"
+    assert c.build_flags.len() == 2
+    assert c.documents.len() == 2
+    assert c.documents[0].default_app
+    assert !c.documents[1].edits
+    let info = info_plist(c, false, "f00d")
+    assert info.contains("<string>x-lamp+2</string>")
+    assert info.contains("<string>Owner</string>")
+    assert info.contains("<string>public.plain-text</string>")
+    assert info.contains("<key>LSAppNapIsDisabled</key>\n    <true/>")
+    assert info.contains("<integer>3</integer>")
+    assert info.contains("<dict><key>MODE</key><string>a&lt;b</string></dict>")
+    assert entitlements_plist(c).contains("<key>com.apple.security.cs.allow-jit</key>\n    <true/>")
+}
+
+test "mistakes in links, documents and extra keys are named" {
+    assert refusal("${SMALL}url_schemes = [\"lamp://\"]").contains("not a link scheme")
+    assert refusal("${SMALL}url_schemes = [\"2lamp\"]").contains("not a link scheme")
+    assert refusal("${SMALL}url_schemes = \"lamp\"").contains("must be a list")
+    assert refusal("${SMALL}build_flags = [\"-o\", \"/tmp/x\"]").contains("can't go in build_flags")
+    assert refusal("${SMALL}build_flags = [\"--target=wasm\"]").contains("can't go in build_flags")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"").contains("fits no files")
+    assert refusal("$SMALL[[documents]]\nextensions = [\"a\"]").contains("has no name")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\nextensions = [\".a\"]").contains("not a file extension")
+    assert refusal("$SMALL[[documents]]\nname = \"A\"\nicon = \"a\"").contains("documents.icon")
+    assert refusal("$SMALL[info]\nCFBundleVersion = \"2\"").contains("bloodseal writes CFBundleVersion itself")
+    assert refusal("$SMALL[info]\nWhen = 2026-01-01").contains("is a date")
+    assert refusal("$SMALL[info]\nNSCameraUsageDescription = \"x\"").contains("itself")
+    assert refusal("$SMALL[info]\nCFBundlePackageType = \"BNDL\"").contains("itself")
+    assert refusal("$SMALL[info]\nurl_schemes = [\"lamp\"]").contains("url_schemes is under [info]")
+    assert refusal("$SMALL[info]\nRatio = inf").contains("not a number")
+    assert refusal("$SMALL[permissions]\ncamera = \"a\"\nNSCameraUsageDescription = \"b\"").contains("there twice")
+    assert refusal("$SMALL[permissions]\ncamera = \"a\"\nmenu_bar_only = true").contains("under [permissions]")
+    assert refusal("${SMALL}copyright = \"a\\u0001b\"").contains("control character")
+    assert refusal("$SMALL[info]\nA = [\"a\\uFFFEb\"]").contains("control character")
+}
+
+test "entitlements that would stop the app from opening are refused" {
+    assert refusal("$SMALL[entitlements]\n\"com.apple.developer.icloud-services\" = true").contains("provisioning profile")
+    assert refusal("$SMALL[entitlements]\n\"keychain-access-groups\" = [\"X.a\"]").contains("provisioning profile")
+    assert refusal("$SMALL[entitlements]\n\"x.y\" = true").contains("provisioning profile")
+    assert refusal("$SMALL[entitlements]\ncom.apple.security.cs.allow-jit = true").contains("no quotes around its name")
+    assert refusal("$SMALL[entitlements]\nmenu_bar_only = true").contains("menu_bar_only is under [entitlements]")
+    assert refusal("$SMALL[entitlements]\n\"com.apple.security.cs.allow-jit\" = \"true\"").contains("without quotes")
+    assert refusal("$SMALL[entitlements]\n\"com.apple.security.cs.allow-jit\" = 1.5").contains("must be true or false")
+    assert refusal("$SMALL[entitlements]\n\"com.apple.security.application-groups\" = [\"T.a\"]") == ""
+}
+
+test "a key in [info] takes the place of bloodseal's own" {
+    let info = info_plist(parse_config("$SMALL[info]\nCFBundleDevelopmentRegion = \"de\"\nNSHighResolutionCapable = false\n", "1.0")?, false, "f00d")
+    assert info.contains("<key>CFBundleDevelopmentRegion</key>\n    <string>de</string>")
+    assert !info.contains("<string>en</string>")
+    assert !info.contains("<true/>")
+}
+
+test "permissions bring the entitlements they need" {
+    let c = parse_config("$SMALL[permissions]\nmicrophone = \"To hear\"\ncalendars = \"a\"\nreminders = \"b\"\ndownloads_folder = \"c\"\n", "1.0")?
+    assert all_entitlements(c).len() == 2
+    assert all_entitlements(c)[0].key == "com.apple.security.device.audio-input"
+    let own = parse_config("$SMALL[permissions]\nmicrophone = \"To hear\"\n[entitlements]\n\"com.apple.security.device.audio-input\" = false\n", "1.0")?
+    assert all_entitlements(own).len() == 1
+    assert all_entitlements(own)[0].value == "<false/>"
+    assert entitlements_plist(parse_config(SMALL, "1.0")?) == ""
+}

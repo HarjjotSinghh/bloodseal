@@ -8,7 +8,7 @@ Turns a program written in [Blood](https://github.com/anomalyco/blood) into a Ma
 
 ## Install
 
-You need an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21).
+You need an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). Your app can use any Blood release; bloodseal runs whichever compiler you have.
 
 ```sh
 curl -fLO https://github.com/HarjjotSinghh/bloodseal/releases/latest/download/bloodseal-macos-arm64.tar.gz
@@ -41,13 +41,13 @@ icon = "icon.png"
 min_macos = "15.0"
 ```
 
-The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files and menu bar apps.
+The version comes from `package.blood`. [docs/config.md](docs/config.md) has every setting, including permissions, bundled files, menu bar apps, links such as `lamp://`, the files your app opens, and any other `Info.plist` key.
 
 `doctor` prints one line per check and exits with 1 if it finds a problem, so it works in CI:
 
 ```
 ok       the Mac tools are here
-ok       Blood 0.0.21, the version the app asks for
+ok       Blood 0.0.22, the version the app asks for
 ok       Lamp 1.0.0, com.example.lamp, for macOS 15.0 and later
 problem  the id com.example.lamp is a placeholder
          fix: use your own domain backwards; the id can't change once people have the app
@@ -58,20 +58,32 @@ note     not built yet
 
 If `blood` isn't on your PATH, set `BLOOD=/path/to/blood`. To package a program you already compiled, pass `--binary path/to/program`.
 
+## Signing
+
+By default the signature is ad hoc: the app runs, but the signature names nobody, and macOS forgets the permissions people gave the app each time you build a new version.
+
+If you have a certificate for signing code, name it in `bloodseal.toml` or on the command line:
+
+```sh
+bloodseal dmg --sign "Developer ID Application"
+```
+
+Part of the name is enough if only one certificate matches. bloodseal then adds the entitlements your app's permissions need, and signs the `.dmg` too. With a certificate from Apple it also turns on the hardened runtime. A certificate you made yourself in Keychain Access works as well. Other people's Macs won't trust it, but yours will remember the app's permissions between builds.
+
+[docs/signing.md](docs/signing.md) has the details, and the steps to have Apple check the app.
+
 ## What people see when they open it
 
-Apps made with this version are not notarized, so Apple hasn't checked them. A Mac that downloads one blocks the first open. The person has to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. `bloodseal dmg` reminds you of this.
-
-Signing with a Developer ID and notarizing are planned. They need a paid Apple developer account.
+bloodseal doesn't notarize apps yet, so Apple hasn't checked them. A Mac that downloads one blocks the first open. The person has to open it once, then go to System Settings, Privacy & Security, and choose Open Anyway. `bloodseal dmg` reminds you of this.
 
 ## What it won't do
 
-- Upload anything. It makes no network requests. The Blood compiler may download your app's packages when it builds.
+- Upload your app. The only network request is for a timestamp from Apple when you sign with a Developer ID, which sends a fingerprint of the signature. The Blood compiler may download your app's packages when it builds.
 - Build into an Applications folder, or replace an app or `.dmg` it didn't make for the same id.
 - Leave you without an app when a build fails. The last good one stays until the new one is ready.
-- Pack a `.dmg` around an app whose signature is broken, whose version is out of date, or that needs a newer macOS than its settings say. The same goes for apps that link to libraries other Macs don't have, such as Homebrew's.
+- Pack a `.dmg` around an app whose signature is broken, that was built before its settings, icon or resources last changed, or that needs a newer macOS than its settings say. The same goes for apps that link to libraries other Macs don't have, such as Homebrew's.
 
-Intel Macs aren't supported, because Blood 0.0.21 has no Intel build.
+Intel Macs aren't supported: Blood 0.0.22 has no compiler for them, and building for Intel from Apple silicon fails in the compiler.
 
 ## Example
 
@@ -79,6 +91,6 @@ Intel Macs aren't supported, because Blood 0.0.21 has no Intel build.
 
 ## Development
 
-`make test` runs the unit tests, then packages small apps with the real Mac tools and inspects what came out. See [CONTRIBUTING.md](CONTRIBUTING.md). bloodseal is written in Blood and pinned to 0.0.21, because the language still changes between releases.
+`make test` runs the unit tests, then packages small apps with the real Mac tools and inspects what came out. See [CONTRIBUTING.md](CONTRIBUTING.md). bloodseal is written in Blood and pinned to 0.0.22, because the language still changes between releases.
 
 bloodseal is an independent project, not made by the Blood team. [MIT license](LICENSE).

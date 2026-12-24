@@ -32,7 +32,7 @@ pub fn version_in(said: str) -> str {
 
 priv fn look_at_tools(mut all: Vec<Finding>) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let missing: Vec<str> = []
-    let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "otool", "plutil", "shasum", "sips", "vtool", "xattr"]
+    let tools: Vec<str> = ["codesign", "ditto", "hdiutil", "iconutil", "lipo", "otool", "plutil", "security", "shasum", "sips", "vtool", "xattr"]
     for t in tools {
         if !is_there("/usr/bin/$t")? { missing.push(t.clone()) }
     }
@@ -82,7 +82,7 @@ priv fn look_at_settings(mut all: Vec<Finding>, p: Project, c: Config) needs { s
     }
 }
 
-priv fn look_at_app(mut all: Vec<Finding>, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+priv fn look_at_app(mut all: Vec<Finding>, p: Project, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     if !is_there(app)? { note(mut all, "not built yet", "run bloodseal build"); return }
     let id = bundle_id(app)? ?? ""
     if id != c.id { bad(mut all, "$app has the id \"$id\", not ${c.id}", "run bloodseal build; if it says the app is in the way, move the old one"); return }
@@ -100,7 +100,21 @@ priv fn look_at_app(mut all: Vec<Finding>, c: Config, app: str) needs { std.sys.
     let least = program_minimum(ask("/usr/bin/vtool", ["-show-build", program], "")?.out)
     let too_new = minimum_fault(least, c)
     if !too_new.is_empty() { bad(mut all, too_new, "run bloodseal build, or set min_macos = \"$least\"") }
-    if stale_fault(app, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
+    if stale_fault(app, p, c)? is .Some(fault) { note(mut all, fault, "run bloodseal build") }
+}
+
+priv fn look_at_signer(mut all: Vec<Finding>, c: Config, app: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if c.sign_with.is_empty() { return }
+    let found: Result<Signer, Problem> = try find_signer(.None, c)
+    match found {
+        .Err(e) => bad(mut all, e.message, e.fix),
+        .Ok(s) => {
+            if !s.is_ad_hoc() { good(mut all, "certificate ${s.name}") }
+            if !is_there(app)? { return }
+            let other = signer_fault(app, s)?
+            if !other.is_empty() { note(mut all, other, "run bloodseal build") }
+        }
+    }
 }
 
 /// Everything there is to say about the app in `p`.
@@ -115,7 +129,8 @@ pub fn examine(p: Project, out: str) -> Vec<Finding> needs { std.sys.Env, std.sy
             look_at_settings(mut all, p, c)?
             look_at_icon(mut all, p, c)
             let folder = if out.is_empty() { "${p.folder}/dist" } else { out.clone() }
-            look_at_app(mut all, c, "$folder/${c.name}.app")?
+            look_at_app(mut all, p, c, "$folder/${c.name}.app")?
+            look_at_signer(mut all, c, "$folder/${c.name}.app")?
             for app in stranded_apps(folder)? { note(mut all, "a stopped build left your last app in $app", "move it back if you need it, then delete that folder") }
         }
     }

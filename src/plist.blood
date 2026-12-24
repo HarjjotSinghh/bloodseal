@@ -1,18 +1,65 @@
-/// `Info.plist`: how macOS knows an app's name, version, icon and what it may ask for.
+/// `Info.plist` and the entitlements file: how macOS knows an app's name, version, icon and what
+/// it may ask for.
 namespace bloodseal
 
 pub fn escape_xml(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
+const PLIST_START: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
+const PLIST_END: str = "</dict>\n</plist>\n"
+
 priv fn push_text(mut out: str, key: str, value: str) {
     out.push("    <key>${escape_xml(key)}</key>\n    <string>${escape_xml(value)}</string>\n")
 }
 
-/// The whole file for `c`. `icon` says whether the bundle has an `AppIcon.icns`.
-pub fn info_plist(c: Config, icon: bool) -> str {
-    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
-    push_text(mut out, "CFBundleDevelopmentRegion", "en")
+priv fn push_list(mut out: str, key: str, items: Vec<str>) {
+    out.push("    <key>$key</key>\n    <array>\n")
+    for item in items { out.push("        <string>${escape_xml(item)}</string>\n") }
+    out.push("    </array>\n")
+}
+
+/// `v` in a property list's own terms. `where_from` names the setting, for the error.
+pub fn plist_value(where_from: str, v: toml.Value) -> str fails { Problem } {
+    match v {
+        .Str { v: s } => "<string>${escape_xml(s)}</string>",
+        .Int { v: n } => "<integer>$n</integer>",
+        .Float { v: n } => {
+            if !std.f64.is_finite(n) { fail Problem { message: "$CONFIG_FILE: $where_from is not a number macOS can read" } }
+            "<real>$n</real>"
+        },
+        .Bool { v: b } => if b { "<true/>" } else { "<false/>" },
+        .DateTime { .. } => fail Problem { message: "$CONFIG_FILE: $where_from is a date, which bloodseal can't write", fix: "put it in quotes if the key takes text" },
+        .Array { items } => {
+            let out = "<array>"
+            for item in items { out.push(plist_value(where_from, item)?) }
+            out.push("</array>")
+            out
+        },
+        .Table { entries } => {
+            let out = "<dict>"
+            for e in entries { out.push("<key>${escape_xml(e.key)}</key>${plist_value("$where_from.${e.key}", e.value)?}") }
+            out.push("</dict>")
+            out
+        },
+    }
+}
+
+priv fn push_extras(mut out: str, extras: Vec<Extra>) {
+    for e in extras { out.push("    <key>${escape_xml(e.key)}</key>\n    ${e.value}\n") }
+}
+
+priv fn has_key(extras: Vec<Extra>, key: str) -> bool {
+    for e in extras { if e.key == key { return true } }
+    false
+}
+
+/// The whole file for `c`. `icon` says whether the bundle has an `AppIcon.icns`, and `from` is
+/// what `made_from` says about the rest.
+pub fn info_plist(c: Config, icon: bool, from: str) -> str {
+    let out = PLIST_START.clone()
+    push_text(mut out, MADE_FROM, from)
+    if !has_key(c.info, "CFBundleDevelopmentRegion") { push_text(mut out, "CFBundleDevelopmentRegion", "en") }
     push_text(mut out, "CFBundleDisplayName", c.name)
     push_text(mut out, "CFBundleExecutable", program_name(c))
     if icon { push_text(mut out, "CFBundleIconFile", "AppIcon") }
@@ -26,8 +73,62 @@ pub fn info_plist(c: Config, icon: bool) -> str {
     if !c.category.is_empty() { push_text(mut out, "LSApplicationCategoryType", c.category) }
     if !c.copyright.is_empty() { push_text(mut out, "NSHumanReadableCopyright", c.copyright) }
     for p in c.permissions { push_text(mut out, p.key, p.reason) }
-    out.push("    <key>NSHighResolutionCapable</key>\n    <true/>\n")
+    if !has_key(c.info, "NSHighResolutionCapable") { out.push("    <key>NSHighResolutionCapable</key>\n    <true/>\n") }
     if c.menu_bar_only { out.push("    <key>LSUIElement</key>\n    <true/>\n") }
-    out.push("</dict>\n</plist>\n")
+    if !c.url_schemes.is_empty() {
+        out.push("    <key>CFBundleURLTypes</key>\n    <array>\n    <dict>\n")
+        push_text(mut out, "CFBundleURLName", c.id)
+        push_list(mut out, "CFBundleURLSchemes", c.url_schemes)
+        out.push("    </dict>\n    </array>\n")
+    }
+    if !c.documents.is_empty() {
+        out.push("    <key>CFBundleDocumentTypes</key>\n    <array>\n")
+        for d in c.documents {
+            out.push("    <dict>\n")
+            push_text(mut out, "CFBundleTypeName", d.name)
+            push_text(mut out, "CFBundleTypeRole", if d.edits { "Editor" } else { "Viewer" })
+            push_text(mut out, "LSHandlerRank", if d.default_app { "Owner" } else { "Alternate" })
+            if !d.extensions.is_empty() { push_list(mut out, "CFBundleTypeExtensions", d.extensions) }
+            if !d.types.is_empty() { push_list(mut out, "LSItemContentTypes", d.types) }
+            out.push("    </dict>\n")
+        }
+        out.push("    </array>\n")
+    }
+    push_extras(mut out, c.info)
+    out.push(PLIST_END)
+    out
+}
+
+/// What each permission needs in the signature as well, once the app is signed by someone. Without
+/// it macOS refuses quietly, however good the reason in Info.plist is.
+priv fn entitlement_for(permission: str) -> str {
+    if permission == "NSMicrophoneUsageDescription" { return "com.apple.security.device.audio-input" }
+    if permission == "NSCameraUsageDescription" { return "com.apple.security.device.camera" }
+    if permission.starts_with("NSLocation") { return "com.apple.security.personal-information.location" }
+    if permission == "NSContactsUsageDescription" { return "com.apple.security.personal-information.addressbook" }
+    if permission.starts_with("NSCalendars") || permission.starts_with("NSReminders") { return "com.apple.security.personal-information.calendars" }
+    if permission.starts_with("NSPhotoLibrary") { return "com.apple.security.personal-information.photos-library" }
+    if permission == "NSAppleEventsUsageDescription" { return "com.apple.security.automation.apple-events" }
+    ""
+}
+
+/// What the signature lets the app do: the entitlements in the settings, and those its
+/// permissions need.
+pub fn all_entitlements(c: Config) -> Vec<Extra> {
+    let all = c.entitlements.clone()
+    for p in c.permissions {
+        let key = entitlement_for(p.key)
+        if !key.is_empty() && !has_key(all, key) { all.push(Extra { key, value: "<true/>" }) }
+    }
+    all
+}
+
+/// The entitlements file, or "" when the app needs none.
+pub fn entitlements_plist(c: Config) -> str {
+    let all = all_entitlements(c)
+    if all.is_empty() { return "" }
+    let out = PLIST_START.clone()
+    push_extras(mut out, all)
+    out.push(PLIST_END)
     out
 }

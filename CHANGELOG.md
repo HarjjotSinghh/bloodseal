@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+Signing with a certificate, and more of what an app can say about itself.
+
+- `sign_with` and `--sign` sign the app and the `.dmg` with a certificate from your keychain. Certificates from Apple turn the hardened runtime on. Tested with self-made certificates, not yet with a Developer ID.
+- Programs, libraries and nested apps among the resources are signed too.
+- `[entitlements]`, and the entitlements that go with the app's permissions.
+- `url_schemes` for links and `[[documents]]` for the files an app opens.
+- `[info]` for any other `Info.plist` key.
+- `build_flags` for the Blood compiler, such as `--opt=z`.
+- `dmg --no-build` and `doctor` notice when the settings, the icon or the resources changed since the app was built.
+- Resources can't be links that lead out of the app or nowhere.
+- `BLOOD_CPU` in your shell no longer reaches the compiler. With `native`, the app would have crashed on older Macs.
+- Built with Blood 0.0.22.
+
 ## 0.1.0
 
 First release.

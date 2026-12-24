@@ -1,0 +1,11 @@
+namespace bloodseal
+
+test "programs in what file says" {
+    let all = programs_in("r/a b| application/x-mach-binary\nr/fat| application/x-mach-binary\nr/fat (for architecture arm64):\tapplication/x-mach-binary\nr/t.txt| text/plain\nr/x.o| application/x-mach-binary\n")
+    assert join(all, ",") == "r/a b,r/fat"
+}
+
+test "what is inside gets signed first" {
+    let all = signing_order(["/r/H.app/Contents/MacOS/h", "/r/H.app/Contents/Frameworks/F.framework/Versions/A/F", "/r/H.app/Contents/Frameworks/l.dylib", "/r/tool"], ["/r/H.app", "/r/H.app/Contents/Frameworks/F.framework", "/r/Pictures.bundle"])
+    assert join(all, " ") == "/r/H.app/Contents/Frameworks/F.framework/Versions/A/F /r/H.app/Contents/Frameworks/l.dylib /r/H.app/Contents/Frameworks/F.framework /r/H.app/Contents/MacOS/h /r/tool /r/H.app"
+}

@@ -7,6 +7,7 @@ pub struct BuildOptions {
     out: str = "",
     /// A program that is already built, to package as it is.
     binary: str = "",
+    signer: Signer = Signer {},
 }
 
 pub struct Built {
@@ -19,7 +20,7 @@ pub struct Built {
 
 /// `text` for comparing: A to Z in lowercase, because Mac disks usually treat the two as the same,
 /// and `_` for each byte outside ASCII.
-priv fn in_lowercase(text: str) -> str {
+pub fn in_lowercase(text: str) -> str {
     let out = ""
     for i in 0..text.len() {
         let b = std.text.byte(text, i)
@@ -118,13 +119,16 @@ pub fn bundle_text(app: str, key: str) -> Option<str> needs { std.sys.Process } 
 pub fn bundle_id(app: str) -> Option<str> needs { std.sys.Process } fails { Problem } { bundle_text(app, "CFBundleIdentifier")? }
 
 /// How the bundle at `app` is out of step with the settings, or `.None` when it isn't.
-pub fn stale_fault(app: str, c: Config) -> Option<str> needs { std.sys.Process } fails { Problem } {
+pub fn stale_fault(app: str, p: Project, c: Config) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let version = bundle_text(app, "CFBundleShortVersionString")? ?? ""
     let build = bundle_text(app, "CFBundleVersion")? ?? ""
     if version != c.version { return .Some("the built app is version $version, and the settings say ${c.version}") }
     if build != c.build { return .Some("the built app is build $build, and the settings say ${c.build}") }
     let least = bundle_text(app, "LSMinimumSystemVersion")? ?? ""
     if least != c.min_macos { return .Some("the built app is for macOS $least, and the settings say ${c.min_macos}") }
+    let icon = is_there("$app/Contents/Resources/AppIcon.icns")?
+    let has = read_text("$app/Contents/Info.plist")?
+    if icon == c.icon.is_empty() || has != info_plist(c, icon, made_from(p, c)?) { return .Some("the settings, the icon or the resources changed since the app was built") }
     .None
 }
 
@@ -184,20 +188,10 @@ priv fn compile(p: Project, c: Config, to: str) needs { std.sys.Env, std.sys.Fs,
     if entry.is_empty() { fail Problem { message: "don't know what to build: package.blood has no entry", fix: "add entry: \"app.main\" to package.blood, or entry = \"app.main\" to $CONFIG_FILE" } }
     let blood = compiler_path()?
     say("Building ${entry} with Blood")
-    let args: Vec<str> = ["MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood, "build", entry, "--release", "-o", to.clone()]
+    // BLOOD_CPU=native in someone's shell would make a program that crashes on older Macs.
+    let args: Vec<str> = ["-u", "BLOOD_CPU", "MACOSX_DEPLOYMENT_TARGET=${c.min_macos}", blood, "build", entry, "--release", "-o", to.clone()]
+    for f in c.build_flags { args.push(f.clone()) }
     if !show("/usr/bin/env", args, p.folder)? { fail Problem { message: "the app did not build", fix: "fix the errors above; blood check shows them too" } }
-}
-
-priv fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    for r in c.resources {
-        let path = std.path.normalize(r)
-        let from = "${p.folder}/$path"
-        if !is_there(from)? { fail Problem { message: "resource \"$r\" does not exist", fix: "check the path in $CONFIG_FILE" } }
-        let name = std.path.file_name(path) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
-        let target = "$to/$name"
-        if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
-        let _ = must("copying $r", "/usr/bin/ditto", [from, target], "")?
-    }
 }
 
 /// Builds, signs and checks the app, then puts it in place of the last build.
@@ -224,6 +218,8 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     std.sys.Fs.make_dir_all("$bundle/Contents/MacOS") catch { e => fail io_problem("could not make the app", e) }
     std.sys.Fs.make_dir_all(resources) catch { e => fail io_problem("could not make the app", e) }
 
+    // Before anything is copied: a change from here on makes the app out of date, not wrong.
+    let from = made_from(p, c)?
     // The icon first: it is quick, and a bad one should not cost a whole build.
     if !c.icon.is_empty() { make_icns("${p.folder}/${c.icon}", c.icon, "$resources/AppIcon.icns", work)? }
     copy_resources(p, c, resources)?
@@ -234,11 +230,11 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     if !kind.ok { fail Problem { message: "${options.binary} is not a Mac program", fix: "name a program built with blood build" } }
 
     let plist = "$bundle/Contents/Info.plist"
-    std.sys.write_text(plist, info_plist(c, !c.icon.is_empty())) catch { e => fail io_problem("could not write Info.plist", e) }
+    std.sys.write_text(plist, info_plist(c, !c.icon.is_empty(), from)) catch { e => fail io_problem("could not write Info.plist", e) }
     let _ = must("checking Info.plist", "/usr/bin/plutil", ["-lint", plist], "")?
     let _ = must("setting file permissions", "/bin/chmod", ["-R", "u+rwX,go+rX,go-w", bundle.clone()], "")?
     let _ = must("setting file permissions", "/bin/chmod", ["755", program.clone()], "")?
-    sign(bundle, c.id)?
+    sign(bundle, c, options.signer, work)?
 
     let libraries = must("reading the program's libraries", "/usr/bin/otool", ["-L", program.clone()], "")?
     let built_for = ask("/usr/bin/vtool", ["-show-build", program.clone()], "")?
@@ -246,12 +242,32 @@ priv fn assemble(p: Project, c: Config, options: BuildOptions, work: str, app: s
     Built { app: app.clone(), outside: outside_libraries(libraries), program_min: program_minimum(built_for.out) }
 }
 
-/// Signs with no identity ("ad hoc"), which Apple silicon needs before it will run anything.
-priv fn sign(bundle: str, id: str) needs { std.sys.Process } fails { Problem } {
+priv fn sign(bundle: str, c: Config, by: Signer, work: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     // Finder tags and download marks make codesign refuse.
     let _ = must("cleaning file tags", "/usr/bin/xattr", ["-cr", bundle.clone()], "")?
-    let _ = must("signing", "/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", id.clone(), "--timestamp=none", bundle.clone()], "")?
+    sign_resources("$bundle/Contents/Resources", by)?
+    let args = sign_args(by)
+    args.push("--identifier")
+    args.push(c.id.clone())
+    let allowed = entitlements_plist(c)
+    if !allowed.is_empty() {
+        let file = "$work/entitlements.plist"
+        std.sys.write_text(file, allowed) catch { e => fail io_problem("could not write the entitlements", e) }
+        args.push("--entitlements")
+        args.push(file)
+    }
+    args.push(bundle.clone())
+    let _ = must("signing", "/usr/bin/codesign", args, "")?
     check_signature(bundle)?
+}
+
+/// The start of a `codesign` command that signs as `by`.
+pub fn sign_args(by: Signer) -> Vec<str> {
+    let args: Vec<str> = ["--force", "--sign", if by.is_ad_hoc() { AD_HOC.clone() } else { by.hash.clone() }, if by.is_developer_id() { "--timestamp" } else { "--timestamp=none" }]
+    // The hardened runtime, which Apple's check asks for. It only lets a program load libraries
+    // from the same team, and a certificate that isn't Apple's has no team.
+    if by.is_from_apple() { args.push("--options"); args.push("runtime") }
+    args
 }
 
 pub fn check_signature(app: str) needs { std.sys.Process } fails { Problem } {

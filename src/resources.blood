@@ -1,0 +1,117 @@
+/// What goes into the app besides its program and icon: copying it, signing the programs in it,
+/// and telling later whether any of it changed.
+namespace bloodseal
+
+priv fn lines_in(said: str) -> Vec<str> { [line.clone() for line in said.split("\n") if !line.trim().is_empty()] }
+
+priv fn find(what: Vec<str>, folder: str) -> str needs { std.sys.Process } fails { Problem } {
+    must("looking through the app's files", "/usr/bin/find", what, folder)?
+}
+
+/// Copies the resources in the settings to the folder `to`, inside the app being built.
+pub fn copy_resources(p: Project, c: Config, to: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    for r in c.resources {
+        let path = std.path.normalize(r)
+        if !is_there("${p.folder}/$path")? { fail Problem { message: "resource \"$r\" does not exist", fix: "check the path in $CONFIG_FILE" } }
+        let from = std.sys.Fs.resolve("${p.folder}/$path") catch { e => fail io_problem("could not open a resource", e) }
+        if !from.starts_with("${p.folder}/") { fail Problem { message: "resource \"$r\" leads out of the app's folder, to $from", fix: "copy the file into the app's folder" } }
+        if to.starts_with("$from/") { fail Problem { message: "resource \"$r\" holds the folder the app is built in", fix: "name the files you need, without that folder" } }
+        let odd = lines_in(find([from.clone(), "!", "-type", "f", "!", "-type", "d", "!", "-type", "l"], "")?)
+        if !odd.is_empty() { fail Problem { message: "${odd[0]} is not a file, a folder or a link, so it can't go into an app", fix: "move it out of the resource \"$r\"" } }
+        let name = std.path.file_name(path) catch { _ => fail Problem { message: "resource \"$r\" has no name" } }
+        let target = "$to/$name"
+        if is_there(target)? || name == "AppIcon.icns" { fail Problem { message: "two resources are called \"$name\"", fix: "rename one of them; the app's Resources folder can hold only one" } }
+        let _ = must("copying $r", "/usr/bin/ditto", [from, target], "")?
+    }
+    // Only now, because one resource may link to the next.
+    let dead = lines_in(find([to.clone(), "-type", "l", "!", "-exec", "/bin/test", "-e", "{}", ";", "-print"], "")?)
+    if !dead.is_empty() {
+        let shown = std.text.strip_prefix(dead[0], "$to/") ?? dead[0].clone()
+        fail Problem { message: "the link $shown in the resources leads nowhere", fix: "remove it, or put what it leads to in the resources too" }
+    }
+    for link in lines_in(find([to.clone(), "-type", "l"], "")?) {
+        let shown = std.text.strip_prefix(link, "$to/") ?? link
+        let leads = std.sys.Fs.resolve(link) catch { e => fail io_problem("could not follow the link $shown", e) }
+        if !leads.starts_with("$to/") { fail Problem { message: "the link $shown in the resources leads out of the app, to $leads", fix: "use a copy of the file, or a relative link to something in the resources" } }
+    }
+}
+
+/// The programs and libraries in the output of `file --mime-type -N -F "|"`.
+pub fn programs_in(said: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in said.split("\n") {
+        let path = std.text.strip_suffix(line, "| application/x-mach-binary") ?? ""
+        // An object file is something to link, not to run.
+        if !path.is_empty() && !path.ends_with(".o") { all.push(path) }
+    }
+    all
+}
+
+/// `programs` and the bundles in `folders` that hold any of them, in the order to sign them in:
+/// whatever is inside a bundle before the bundle, and a bundle's own program last.
+pub fn signing_order(programs: Vec<str>, folders: Vec<str>) -> Vec<str> {
+    let ranked: Vec<(u64, str)> = []
+    let highest: u64 = 0
+    for path in programs {
+        let rank = depth(path) * 2
+        if !path.contains("/MacOS/") { rank = rank + 1 }
+        if rank > highest { highest = rank }
+        ranked.push((rank, path.clone()))
+    }
+    for path in folders {
+        let holds = false
+        for program in programs { if program.starts_with("$path/") { holds = true } }
+        if holds { ranked.push((depth(path) * 2 + 1, path.clone())) }
+    }
+    let all: Vec<str> = []
+    for down in 0..highest + 1 {
+        for (rank, path) in ranked { if rank == highest - down { all.push(path.clone()) } }
+    }
+    all
+}
+
+priv fn depth(path: str) -> u64 {
+    let n: u64 = 0
+    for _ in path.split("/") { n = n + 1 }
+    n
+}
+
+/// Signs the programs and libraries among the resources in `folder`. With a certificate, all of
+/// them get the same signer as the app. Without one, a signature that is good is left alone.
+pub fn sign_resources(folder: str, by: Signer) needs { std.sys.Process } fails { Problem } {
+    let programs = programs_in(find([folder.clone(), "-type", "f", "-exec", "/usr/bin/file", "--mime-type", "-N", "-F", "|", "{}", "+"], "")?)
+    if programs.is_empty() { return }
+    let folders = lines_in(find([folder.clone(), "-type", "d", "(", "-name", "*.app", "-o", "-name", "*.framework", "-o", "-name", "*.xpc", "-o", "-name", "*.appex", "-o", "-name", "*.bundle", "-o", "-name", "*.plugin", ")"], "")?)
+    for path in signing_order(programs, folders) {
+        if by.is_ad_hoc() && ask("/usr/bin/codesign", ["--verify", path.clone()], "")?.ok { continue }
+        let args = sign_args(by)
+        args.push("--preserve-metadata=identifier,entitlements")
+        args.push(path.clone())
+        let _ = must("signing ${std.text.strip_prefix(path, "$folder/") ?? path}", "/usr/bin/codesign", args, "")?
+    }
+}
+
+/// A fingerprint of everything an app is made from that its Info.plist doesn't show: what is in
+/// the icon and the resources, the entitlements, and how the program is compiled.
+pub fn made_from(p: Project, c: Config) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let all: Vec<str> = [entitlements_plist(c), c.entry.clone(), join(c.build_flags, " ")]
+    let paths = c.resources.clone()
+    if !c.icon.is_empty() { paths.push(c.icon.clone()) }
+    for r in paths {
+        let path = "./${std.path.normalize(r)}"
+        all.push(path.clone())
+        if !is_there("${p.folder}/$path")? { continue }
+        // Finder leaves a .DS_Store in each folder someone opens.
+        let kinds = find(["-H", path.clone(), "!", "-name", ".DS_Store", "-exec", "/usr/bin/stat", "-f", "%Sp %N %Y", "{}", "+"], p.folder)?
+        let sums = find(["-H", path, "-type", "f", "!", "-name", ".DS_Store", "-exec", "/usr/bin/shasum", "-a", "256", "{}", "+"], p.folder)?
+        let lines = lines_in("$kinds\n$sums")
+        lines.sort()
+        all.push(join(lines, "\n"))
+    }
+    let sum = std.crypto.sha256(std.bytes.of_str(join(all, "\n")).view_of())
+    let out = ""
+    for i in 0..32 {
+        for half in [sum[i] / 16, sum[i] % 16] { out.push_byte((if half < 10 { 48 + half } else { 87 + half }) & 127) }
+    }
+    out
+}

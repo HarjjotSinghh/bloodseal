@@ -17,11 +17,11 @@ test "broken manifests don't trap" {
 
 test "the plist escapes text" {
     let c = parse_config("name = \"Salt & <Pepper>\"\nid = \"a.b\"\nmenu_bar_only = true", "1.0")?
-    let text = info_plist(c, true)
+    let text = info_plist(c, true, "f00d")
     assert text.contains("<string>Salt &amp; &lt;Pepper&gt;</string>")
     assert text.contains("<key>LSUIElement</key>")
     assert text.contains("<key>CFBundleIconFile</key>")
-    assert !info_plist(c, false).contains("CFBundleIconFile")
+    assert !info_plist(c, false, "f00d").contains("CFBundleIconFile")
 }
 
 test "png headers" {

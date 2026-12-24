@@ -1,0 +1,106 @@
+/// The tables in `bloodseal.toml` that take Apple's own names: `[info]` and `[entitlements]`, and
+/// what must not go in them.
+namespace bloodseal
+
+/// A key and value for a property list, the value already in its own terms.
+pub struct Extra {
+    key: str,
+    value: str,
+}
+
+/// The key in Info.plist that holds `made_from`.
+pub const MADE_FROM: str = "BloodsealMadeFrom"
+
+/// The settings that belong above the first table.
+priv const SETTINGS: str = " name id version build icon min_macos entry category copyright sign_with menu_bar_only resources url_schemes build_flags "
+
+/// In TOML everything after `[info]` is part of it, so a setting written there would go unheard.
+pub fn refuse_misplaced(table: str, key: str) fails { Problem } {
+    if SETTINGS.contains(" $key ") { fail Problem { message: "$CONFIG_FILE: $key is under [$table], so it doesn't count", fix: "move it above the first line that has [ ] around a name" } }
+}
+
+/// What stops a text from going into a property list, anywhere in `v`.
+pub fn refuse_control_characters(v: toml.Value) fails { Problem } {
+    match v {
+        .Str { v: s } => if has_control_character(s) { fail Problem { message: "$CONFIG_FILE: a control character is in \"${s.trim()}\"", fix: "remove it; only line breaks and tabs can go into an app's details" } },
+        .Array { items } => for item in items { refuse_control_characters(item)? },
+        .Table { entries } => for e in entries {
+            if has_control_character(e.key) { fail Problem { message: "$CONFIG_FILE: a control character is in the name of a setting" } }
+            refuse_control_characters(e.value)?
+        },
+        _ => {},
+    }
+}
+
+priv fn has_control_character(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = std.text.byte(s, i)
+        if b < 32 && b != 9 && b != 10 && b != 13 { return true }
+        // U+FFFE and U+FFFF, which XML leaves out too.
+        if b == 239 && i + 2 < s.len() && std.text.byte(s, i + 1) == 191 && std.text.byte(s, i + 2) >= 190 { return true }
+    }
+    false
+}
+
+/// `[info]`: more keys for Info.plist.
+pub fn info_of(v: toml.Value) -> Vec<Extra> fails { Problem } {
+    let .Table { entries } = v else { fail Problem { message: "$CONFIG_FILE: info must be a table", fix: "write [info] on its own line, then one key per line" } }
+    let all: Vec<Extra> = []
+    for e in entries {
+        refuse_misplaced("info", e.key)?
+        if setting_behind(e.key) is .Some(setting) {
+            fail Problem { message: "$CONFIG_FILE: bloodseal writes ${e.key} itself", fix: if setting.is_empty() { "remove it" } else { "use $setting instead" } }
+        }
+        all.push(Extra { key: e.key.clone(), value: plist_value("info.${e.key}", e.value)? })
+    }
+    all
+}
+
+/// The setting that writes `key` into Info.plist, for the keys bloodseal looks after. Empty when
+/// it is the same for every app.
+priv fn setting_behind(key: str) -> Option<str> {
+    if key.starts_with("NS") && key.ends_with("UsageDescription") { return .Some("[permissions]") }
+    let kept = [
+        (MADE_FROM.clone(), ""),
+        ("CFBundleDisplayName", "name"),
+        ("CFBundleDocumentTypes", "[[documents]]"),
+        ("CFBundleExecutable", "name"),
+        ("CFBundleIconFile", "icon"),
+        ("CFBundleIdentifier", "id"),
+        ("CFBundleInfoDictionaryVersion", ""),
+        ("CFBundleName", "name"),
+        ("CFBundlePackageType", ""),
+        ("CFBundleShortVersionString", "version"),
+        ("CFBundleURLTypes", "url_schemes"),
+        ("CFBundleVersion", "build"),
+        ("LSApplicationCategoryType", "category"),
+        ("LSMinimumSystemVersion", "min_macos"),
+        ("LSUIElement", "menu_bar_only"),
+        ("NSHumanReadableCopyright", "copyright"),
+    ]
+    for (k, setting) in kept { if k == key { return .Some(setting.clone()) } }
+    .None
+}
+
+/// `[entitlements]`. macOS kills an app at launch for an entitlement it doesn't expect there, with
+/// no word about why, so anything that can do that stops here.
+pub fn entitlements_of(v: toml.Value) -> Vec<Extra> fails { Problem } {
+    let .Table { entries } = v else { fail Problem { message: "$CONFIG_FILE: entitlements must be a table", fix: "write [entitlements] on its own line, then one per line" } }
+    let all: Vec<Extra> = []
+    for e in entries {
+        refuse_misplaced("entitlements", e.key)?
+        if e.value is .Table { .. } { fail Problem { message: "$CONFIG_FILE: the entitlement that starts with \"${e.key}\" has no quotes around its name", fix: "write it as \"com.apple.security.cs.allow-jit\" = true, quotes included" } }
+        if !e.key.starts_with("com.apple.security.") {
+            fail Problem { message: "$CONFIG_FILE: macOS won't open an app with the entitlement \"${e.key}\" unless a provisioning profile from Apple allows it, and bloodseal can't add one", fix: "remove it; the ones that start with com.apple.security. work" }
+        }
+        let fits = match e.value {
+            .Bool { .. } => true,
+            .Str { v: s } => s != "true" && s != "false",
+            .Array { .. } => true,
+            _ => false,
+        }
+        if !fits { fail Problem { message: "$CONFIG_FILE: the entitlement ${e.key} must be true or false, without quotes, or a text or a list of texts" } }
+        all.push(Extra { key: e.key.clone(), value: plist_value("entitlements.${e.key}", e.value)? })
+    }
+    all
+}
