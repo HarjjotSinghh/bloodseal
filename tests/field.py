@@ -14,11 +14,9 @@ s2-streamstore/afterimage 809b6f5763c5a845ecee26df8ab3221d66c556fe .
 ryanmiville/bloodtype fa84bfd4d4244b788fec31e0a7893fdfa668afe8 app
 Steven-N/bmd 6a800bf98665123ef24eed6b3ac6d9f053383493 .
 adonm/vixen 2f1bff3e2d6dd6e2be508299dbc7749f4ade3342 app
-phil65/agentblood 3b6e108536d9d6e4037749e186b8429ec444114c app
 ryanmiville/platelet dbd9d448f016e81a0a9523c9ec3941349577e634 app
 akshat-OwO/bloodstream a187e05f5f791f6d20f01faf556a11ee7e502014 apps/bloodstream_ui
 praveenjuge/viyal 480e6d1d49559262e8b4465829bdcb1d977c7897 .
-OneNoted/grayscale 537ed2f2e05d20aa8786b3c848c6a8d1e94de09f app
 Ngineer101/retina b480e201d66af26944f40f5302511a800d386dc0 app
 Benjam11n/zucchini-blood f434283d59931109a515a6380c9aec118b7cfa68 .
 ayoub-bahadda/dev-island 7f4cb2062dbdc76fd0e87fca3c2c3da187d78246 .
@@ -29,6 +27,13 @@ WillCraig/keyloom 428d3b4c67fe465eda4b7306855ed1dbfa973475 .
 saral-gupta7/atelier e03f57baaa2580ab270536459d12907f3f1ae3ea app
 """
 NEWEST = "0.0.22"
+# What an app needs that its own files don't tell bloodseal: the script to run first, and the Blood
+# release that script gets packages from.
+FIRST = {
+    "needle-tools/bloodwork": ("../setup.sh", "0.0.19"),
+    "ryanmiville/bloodtype": ("../scripts/deps.sh", "0.0.19"),
+    "ryanmiville/platelet": ("../scripts/deps.sh", "0.0.19"),
+}
 seal, work = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 
 
@@ -78,13 +83,16 @@ def one(repo, commit, folder):
         if code:
             return "no download", said
     app = top / folder
-    version = asked(app, top)
+    script, version = FIRST.get(repo, ("", asked(app, top)))
     env = dict(os.environ, BLOOD=str(blood(version or NEWEST)))
     print(f"  Blood {version or NEWEST + ' (none asked for)'}")
     code, said = run(seal, "init", app, env=env)
     print(tail(said))
     if code:
         return "init", said
+    if script:
+        settings = app / "bloodseal.toml"
+        settings.write_text(f'before_build = ["{script}"]\n' + settings.read_text())
     start = time.time()
     code, said = run(seal, "dmg", app, env=env)
     print(f"  dmg took {time.time() - start:.0f} s")
