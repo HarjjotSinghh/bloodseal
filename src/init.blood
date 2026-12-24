@@ -1,18 +1,19 @@
 /// `bloodseal init`: writes a first `bloodseal.toml`.
 namespace bloodseal
 
-/// `bmpeg` as `Bmpeg`, `my_app` as `My App`.
+/// `bmpeg` as `Bmpeg`, `my_app` as `My App`. A folder's name can also have accents and an apostrophe,
+/// which stay: `Ann's Büro`.
 pub fn title(name: str) -> str {
-    let out = ""
+    let out: Vec<u8> = []
     let first = true
     for i in 0..name.len() {
         let b = std.text.byte(name, i)
-        if !is_letter_or_digit(b) { first = true; continue }
-        if first && !out.is_empty() { out.push(" ") }
-        out.push_byte((if first && b >= 97 { b - 32 } else { b }) & 127)
+        if !(is_letter_or_digit(b) || b >= 128 || b == 39 && !first) { first = true; continue }
+        if first && !out.is_empty() { out.push(32) }
+        out.push(if first && b >= 97 && b <= 122 { b - 32 } else { b })
         first = false
     }
-    if out.is_empty() { "My App" } else { out }
+    if out.is_empty() { "My App" } else { std.text.from_utf8_lossy(out.view_of()) }
 }
 
 /// What people call the program, from the name of its package: `lamp` for `lamp.cli`, whose last part

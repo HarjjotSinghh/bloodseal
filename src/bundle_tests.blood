@@ -70,6 +70,7 @@ test "installed places" {
 test "first settings" {
     assert title("my_app") == "My App"
     assert title("lamp") == "Lamp"
+    assert title("Ann's büro") == "Ann's Büro"
     let text = first_config(Start { name: "La\"mp", id: "com.example.lamp", icon: "", version: "0.1.0" })
     let c = parse_config(text, "")?
     assert c.name == "La\"mp"
