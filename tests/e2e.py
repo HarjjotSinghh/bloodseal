@@ -4055,7 +4055,7 @@ def raises_the_version(root):
 
 
 def raises_bloodseal(root):
-    """After a bump of bloodseal itself, its own check finds the new version everywhere."""
+    """After a bump of bloodseal itself, its own check passes and the guides keep naming the newest release."""
     here = Path(__file__).resolve().parent.parent
     for name in ("src", "docs", "scripts"):
         shutil.copytree(here / name, root / name)
@@ -4066,7 +4066,7 @@ def raises_bloodseal(root):
     assert run("/bin/sh", root / "scripts/check-version.sh") == ""
     said = run(SEAL, "bump", "minor", root)
     assert run("/bin/sh", root / "scripts/check-version.sh") == "", said
-    assert "README.md" in said and "docs/github.md" in said and "still has" not in said, said
+    assert "README.md" not in said and "docs/github.md" not in said and "still has" not in said, said
 
 
 def raises_all_or_nothing(root):
