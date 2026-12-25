@@ -131,6 +131,15 @@ test "slugs" {
     assert slug("Su\u{308}per A\u{308}pp") == "super-app"
     assert slug("Straße Œuvre Žluťoučký kůň Łódź İstanbul Ștefan ſÿ") == "strasse-oeuvre-zlutoucky-kun-lodz-istanbul-stefan-sy"
     assert slug("Þór × ðĳ–Ø") == "thor-dij-o"
+    assert slug("Phở Đường Tiếng Việt") == "pho-duong-tieng-viet"
+    assert slug("ẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặẸẹẺẻẼẽẾếỀềỂểỄễỆệỈỉỊịỌọỎỏỐốỒồỔổỖỗỘộỚớỜờỞởỠỡỢợỤụỦủỨứỪừỬửỮữỰựỲỳỴỵỶỷỸỹ") == "aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy"
+    assert slug("ƠơƯư") == "oouu"
+    // The letters right before and after the Vietnamese ones.
+    assert slug("aẟbỺc") == "a-b-c"
+    // The same name with its accents apart, as some keyboards and Finder write it.
+    assert slug("Pho\u{31b}\u{309} Tie\u{302}\u{301}ng Vie\u{323}\u{302}t") == "pho-tieng-viet"
+    // Nothing but accents is no name.
+    assert slug("\u{301}\u{36f}") == ""
     assert program_name(parse_config("name = \"ランプ\"\nid = \"com.you.lamp\"", "1.0")?) == "com-you-lamp"
 }
 

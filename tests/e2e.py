@@ -126,6 +126,41 @@ def compiles_and_runs(root):
     assert "tiny runs" in run(signed / "Contents/MacOS/tiny-tool")
 
 
+def compiles_again(root):
+    """The program of the last build is used again only while it is the right one."""
+    folder = project(root, 'min_macos = "14.0"\n')
+    program = folder / "dist/Tiny Tool.app/Contents/MacOS/tiny-tool"
+    run(SEAL, "build", folder)
+    first = program.read_bytes()
+    run(SEAL, "build", folder)
+    assert program.read_bytes() == first
+
+    kept = [f for f in (folder / ".blood/bloodseal").rglob("tiny-tool") if f.is_file()]
+    assert len(kept) == 1, kept
+    kept[0].write_bytes(Path("/usr/bin/true").read_bytes())
+    run(SEAL, "build", folder)
+    assert "tiny runs" in run(program)
+
+    source = folder / "src/main.blood"
+    source.write_text(source.read_text().replace("tiny runs", "tiny walks"))
+    (folder / "bloodseal.toml").write_text((folder / "bloodseal.toml").read_text().replace("14.0", "15.0"))
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+    said = run("/usr/bin/vtool", "-show-build", program)
+    assert "minos 15.0" in said, said
+
+    # Two at once don't get in each other's way, and a file in the place of the folder is no problem.
+    both = [subprocess.Popen([SEAL, "build", "--out", root / name, folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in ("one", "two")]
+    for at, name in zip(both, ("one", "two")):
+        said = at.communicate(timeout=300)[0]
+        assert at.returncode == 0, said
+        assert "tiny walks" in run(root / name / "Tiny Tool.app/Contents/MacOS/tiny-tool")
+    shutil.rmtree(folder / ".blood/bloodseal")
+    (folder / ".blood/bloodseal").write_text("in the way")
+    run(SEAL, "build", folder)
+    assert "tiny walks" in run(program)
+
+
 def compile_error_keeps_last_app(root):
     folder = project(root)
     run(SEAL, "build", "--binary", ready_program(), folder)
@@ -736,6 +771,9 @@ def programs_in_resources(root):
         shutil.copy(ready_program(), copy)
         run("/usr/bin/codesign", "--remove-signature", copy)
     shutil.copy(data / "l i b.dylib", helper / "Frameworks/inner.dylib")
+    # Signed by its maker, and after others that are not signed at all.
+    shutil.copy(ready_program(), data / "z made")
+    run("/usr/bin/codesign", "--force", "--sign", "Self made", data / "z made", env=home)
     app = folder / "dist/Tiny Tool.app"
     inside = app / "Contents/Resources/data"
     for signer in ("-", "Self made", "Apple Development: tiny"):
@@ -745,6 +783,8 @@ def programs_in_resources(root):
         run(inside / "tool")
         run(inside / "Loose.bundle/inner")
         run(inside / "Helper.app/Contents/MacOS/helper")
+        if signer == "-":
+            assert (inside / "z made").read_bytes() == (data / "z made").read_bytes()
         if signer != "-":
             for part in ("tool", "Loose.bundle/inner", "l i b.dylib", "Helper.app", "Helper.app/Contents/Frameworks/inner.dylib"):
                 assert f"Authority={signer}" in signature(inside / part), part
@@ -1488,6 +1528,140 @@ def install(root):
     assert os.listdir(app / "Contents") and os.listdir(apps) == ["Tiny Tool.app"]
 
 
+@contextmanager
+def own_trash(root):
+    """A disk of the test's own. What is thrown away there never gets into the Trash of whoever runs this."""
+    disk = root / "disk"
+    run("/usr/bin/hdiutil", "create", "-quiet", "-size", "60m", "-fs", "APFS", "-volname", "bloodseal test", root / "disk.dmg")
+    run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", disk, root / "disk.dmg")
+    try:
+        yield disk.resolve()
+    finally:
+        close_disk(disk)
+
+
+def uninstall(root):
+    """`bloodseal uninstall` moves the app that `install` put there to the Trash, with its links and nothing else."""
+    folder = project(root, 'command = "tiny"\n')
+    waits = root / "waits"
+    (root / "waits.c").write_text("#include <unistd.h>\nint main(void) { pause(); return 0; }\n")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", root / "waits.c", "-o", waits)
+    with own_trash(root) as disk:
+        home, apps = disk / "home", disk / "My [Apps]"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        own.mkdir(parents=True)
+        env = {**ENV, "HOME": str(home), "PATH": f"/usr/bin:/bin:{own}"}
+
+        def seal(command, *more, code=0):
+            return run(SEAL, command, *more, "--to", apps, folder, code=code, env=env)
+        app, gone = apps / "Tiny Tool.app", trash / "Tiny Tool.app"
+        assert f"there is no Tiny Tool.app in {apps}" in seal("uninstall", code=1)
+        assert not (folder / "dist").exists()
+        seal("install", "--binary", waits)
+        (own / "again").symlink_to(app / "Contents/Resources/bin/tiny")
+        (own / "other").symlink_to("/nowhere/at/all")
+        # A name can have a line break in it, and what comes before it is another file here.
+        (own / "mine").write_text("x")
+        (own / "mine\nbin").symlink_to(app / "Contents/Resources/bin/tiny")
+        shutil.copytree(app, apps / "Other.app")
+        library = home / "Library"
+        saved = [library / "Preferences/com.test.tiny.plist", library / "Application Support/Tiny Tool", library / "Containers/com.test.tiny"]
+        saved[0].parent.mkdir(parents=True)
+        saved[0].write_text("x")
+        for place in saved[1:]:
+            place.mkdir(parents=True)
+
+        # An app that is open stays, and so does all that belongs to it. A helper counts too.
+        helper = app / "Contents/Resources/helper"
+        shutil.copy(app / "Contents/MacOS/tiny-tool", helper)
+        for program in (app / "Contents/MacOS/tiny-tool", helper):
+            opened = subprocess.Popen([program])
+            try:
+                time.sleep(0.5)
+                said = seal("uninstall", code=1)
+                assert f"Tiny Tool is still running (process {opened.pid})" in said and "bloodseal uninstall again" in said, said
+            finally:
+                opened.kill()
+                opened.wait()
+        # So does an app that isn't this one, or that something else made.
+        info = app / "Contents/Info.plist"
+        plain = info.read_bytes()
+        for change, why in (({"CFBundleIdentifier": "com.someone.else"}, "is a different app (com.someone.else)"), ({"BloodsealMadeFrom": None}, "was not built by bloodseal")):
+            info.write_bytes(plistlib.dumps({k: v for k, v in {**plistlib.loads(plain), **change}.items() if v is not None}))
+            assert why in seal("uninstall", code=1)
+        info.write_bytes(plain)
+        apps.chmod(0o555)
+        try:
+            assert f"you can't change {apps}" in seal("uninstall", code=1)
+        finally:
+            apps.chmod(0o755)
+        assert "--to is empty" in run(SEAL, "uninstall", "--to", "", folder, code=1, env=env)
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "dist", folder, code=1, env=env)
+        (disk / "built").symlink_to(folder / "dist")
+        assert "is where the app was built" in run(SEAL, "uninstall", "--to", disk / "built", folder, code=1, env=env)
+        # Most Mac disks don't tell capitals apart.
+        if (folder / "DIST").exists():
+            assert "is where the app was built" in run(SEAL, "uninstall", "--to", folder / "DIST", folder, code=1, env=env)
+        assert app.is_dir() and sorted(os.listdir(own)) == ["again", "mine", "mine\nbin", "other", "tiny"]
+
+        said = seal("uninstall")
+        assert f"Moved {app} to the Trash\n" in said and f"Took away {own}/tiny," in said and f"Took away {own}/again," in said, said
+        assert [l.strip() for l in said.splitlines()[-3:]] == [str(s) for s in saved] and all(s.exists() for s in saved), said
+        assert os.listdir(apps) == ["Other.app"] and sorted(os.listdir(own)) == ["mine", "other"]
+        assert (gone / "Contents/MacOS/tiny-tool").is_file() and (folder / "dist/Tiny Tool.app").is_dir()
+
+        # Links that stayed behind when someone dragged the app away.
+        seal("install", "--no-build")
+        shutil.rmtree(app)
+        own.chmod(0o555)
+        assert f"run: sudo rm '{own}/tiny'" in seal("uninstall")
+        own.chmod(0o755)
+        assert seal("uninstall") == f"Took away {own}/tiny, the link to its command\n"
+        app.symlink_to(folder / "dist/Tiny Tool.app")
+        assert "is a link" in seal("uninstall", code=1) and app.is_symlink()
+
+
+def tool_uninstalled(root):
+    """`uninstall` takes away the tool that `install` put there, and never another program."""
+    folder, program = tool_project(root)
+    with own_trash(root) as disk:
+        home, other, more = disk / "home", disk / "other", disk / "more"
+        own, trash = home / ".local/bin", disk / f".Trashes/{os.getuid()}"
+        for place in (own, other, more):
+            place.mkdir(parents=True)
+
+        def seal(command, *path, to=None, code=0):
+            words = (["--binary", program] if command == "install" else []) + ([] if to is None else ["--to", to])
+            return run(SEAL, command, *words, folder, code=code, env={**ENV, "HOME": str(home), "PATH": ":".join(map(str, path))})
+        assert "can't find count" in seal("uninstall", "/usr/bin", own, code=1)
+        seal("install", "/usr/bin", own)
+        seal("install", own, to=more)
+        # Neither another program nor someone's own link to the tool is what `install` put there.
+        (other / "count").write_text("mine")
+        (other / "count").chmod(0o755)
+        (home / "bin").mkdir()
+        (home / "bin/count").symlink_to(folder / "dist/count")
+        (home / "Library/Caches/com.test.tiny").mkdir(parents=True)
+        (own / "neighbor").write_text("x")
+        (disk / "built").symlink_to(folder / "dist")
+        said = seal("uninstall", folder / "dist", disk / "built", other, home / "bin", own)
+        assert f"Moved {own}/count to the Trash\n" in said and said.endswith(f"  {home}/Library/Caches/com.test.tiny\n"), said
+        assert os.listdir(own) == ["neighbor"] and (trash / "count").is_file() and (folder / "dist/count").is_file()
+        assert "can't find count" in seal("uninstall", folder / "dist", other, home / "bin", own, code=1)
+        # The folder it is in counts even when the terminal doesn't look there.
+        seal("install", "/usr/bin")
+        assert f"Moved {own}/count to the Trash" in seal("uninstall", "/usr/bin")
+
+        assert "is another program" in seal("uninstall", own, to=other, code=1) and (other / "count").read_text() == "mine"
+        assert "is a link" in seal("uninstall", own, to=home / "bin", code=1)
+        assert "is where the tool was built" in seal("uninstall", own, to=folder / "dist", code=1)
+        if (folder / "DIST").exists():
+            assert "is where the tool was built" in seal("uninstall", own, to=folder / "DIST", code=1)
+            assert "can't find count" in seal("uninstall", folder / "DIST", code=1) and (folder / "dist/count").is_file()
+        assert "there is no count in" in seal("uninstall", own, to=own, code=1)
+        assert f"Moved {more}/count to the Trash" in seal("uninstall", own, to=more) and os.listdir(more) == []
+
+
 def counted_builds(root):
     """build = "git" numbers the build after the commits, and never guesses."""
     folder = project(root, 'build = "git"\n')
@@ -1818,6 +1992,36 @@ def bundled_libraries(root):
     # A program that needs none.
     assert "Copied" not in run(SEAL, "build", "--binary", ready_program(), folder)
     assert not (app / "Contents/Frameworks").exists()
+
+
+def many_libraries(root):
+    """More libraries than go to a tool at once, among them some that are not signed right."""
+    folder = project(root, "bundle_libraries = true\n")
+    old, away = "-mmacosx-version-min=14.0", root / "libs"
+    away.mkdir()
+    (root / "one.c").write_text("int one(void) { return 1; }\n")
+    run("clang", old, "-dynamiclib", root / "one.c", "-install_name", away / "lib0.dylib", "-Wl,-headerpad,0x1000", "-o", root / "one.dylib")
+    names = [f"lib{i}.dylib" for i in range(205)]
+
+    def named(name):
+        shutil.copy(root / "one.dylib", away / name)
+        run("install_name_tool", "-id", away / name, away / name)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(named, names))
+    run("codesign", "--remove-signature", away / "lib7.dylib")
+    (root / "main.c").write_text("int one(void); int main(void) { return one() - 1; }\n")
+    linked = root / "linked"
+    run("clang", old, root / "main.c", *[away / n for n in names], "-o", linked)
+    run(SEAL, "build", "--binary", linked, folder)
+    app = folder / "dist/Tiny Tool.app"
+    copies = sorted((app / "Contents/Frameworks").iterdir())
+    assert [p.name for p in copies] == sorted(names)
+    said = run("otool", "-m", "-L", app / "Contents/MacOS/tiny-tool", *copies)
+    assert str(away) not in said, said
+    run("codesign", "--verify", "--strict", *copies)
+    run("codesign", "--verify", "--deep", "--strict", app)
+    away.rename(root / "gone")
+    run(app / "Contents/MacOS/tiny-tool")
 
 
 def bundled_frameworks(root):
@@ -2526,7 +2730,7 @@ def unusual_libraries(root):
         run(program)
         (root / "away").rename(libs)
         for file in [program, *(copies.iterdir() if copies.exists() else [])]:
-            assert str(root) not in run("/usr/bin/otool", "-arch", "all", "-l", file).replace(f"{file}", ""), file
+            assert str(root) not in run("/usr/bin/otool", "-m", "-arch", "all", "-l", file).replace(f"{file}", ""), file
 
     # Two names for one file. macOS refuses a program that names the same library twice.
     one = library("one", at=libs / "libone.dylib")
@@ -2550,6 +2754,26 @@ def unusual_libraries(root):
     ready(root / "parts")
     assert run("/usr/bin/lipo", "-archs", program).split() == ["x86_64", "arm64"] and len(list(copies.iterdir())) == 4
     assert [p.name for p in program.parent.iterdir()] == ["tiny-tool"]
+
+    # A library put together from two builds, each with its own name for itself. One is for other Macs.
+    halves = [library(f"half{arch}", arch, "-Wl,-headerpad_max_install_names", code="int half(void) { return 1; }\n", at=at) for arch, at in (("arm64", libs / "libhalf.dylib"), ("x86_64", "/usr/local/nowhere/libhalf.dylib"))]
+    run("/usr/bin/lipo", "-create", *halves, "-output", libs / "libhalf.dylib")
+    both = [linked(f"half{arch}", arch, "int half(void); int main(void) { return half() == 1 ? 0 : 1; }\n", libs / "libhalf.dylib", "-Wl,-headerpad_max_install_names") for arch in ("arm64", "x86_64")]
+    run("/usr/bin/install_name_tool", "-change", "/usr/local/nowhere/libhalf.dylib", libs / "libhalf.dylib", both[1])
+    run("/usr/bin/lipo", "-create", *both, "-output", root / "halves")
+    ready(root / "halves")
+    assert [p.name for p in copies.iterdir()] == ["libhalf.dylib"]
+    assert "nowhere" not in run("/usr/bin/otool", "-arch", "all", "-l", copies / "libhalf.dylib")
+
+    # One with the name that otool gives to a part of the one before it.
+    inner = library("inner", at=libs / "libinner.dylib")
+    fat = [library(f"fat{arch}", arch, *more, code=code, at=libs / "fat") for arch, code, more in (
+        ("arm64", "int inner(void); int fat(void) { return inner(); }\n", [inner, "-Wl,-headerpad_max_install_names"]), ("x86_64", "int fat(void) { return 1; }\n", []))]
+    run("/usr/bin/lipo", "-create", *fat, "-output", libs / "fat")
+    odd = library("odd", at=libs / "fat (architecture arm64)")
+    odd.rename(libs / "fat (architecture arm64)")
+    ready(linked("names", "arm64", "int fat(void); int odd(void); int main(void) { return fat() + odd() == 2 ? 0 : 1; }\n", libs / "fat", libs / "fat (architecture arm64)", "-Wl,-headerpad_max_install_names"))
+    assert sorted(p.name for p in copies.iterdir()) == ["fat", "fat (architecture arm64)", "libinner.dylib"]
 
     # A library that is missing, and may be, leaves nothing to copy.
     gone = library("gone")
@@ -2796,6 +3020,67 @@ int main(int n, char **said) {
     run("/usr/bin/plutil", "-replace", "CFBundleExecutable", "-string", "tiny-home-a-b", program.parent.parent / "Info.plist")
     assert "has another name" in run(SEAL, "run", "--no-build", folder, code=1)
     assert "put -- before" in run(SEAL, "run", folder, "on", code=1)
+
+
+def no_program_here(root):
+    """In a project of several packages, bloodseal says which ones it can pack."""
+    def package(name, entry="", code="pub fn double(n: u32) -> u32 { n * 2 }\n"):
+        folder = root / "lamp" / name
+        folder.mkdir(parents=True)
+        (folder / "package.blood").write_text(f'Package {{ name: "lamp.{name}", src: ".", toolchain: "0.0.22"{entry} }}\n')
+        (folder / f"{name}.blood").write_text(f"namespace lamp.{name}\n\n{code}")
+        return folder
+
+    core = package("core")
+    settings = core / "bloodseal.toml"
+    said = run(SEAL, "init", core, code=1)
+    assert "a library or code for a web page" in said and "with the namespace of its main function" in said and not settings.exists(), said
+    command = package("cli", ', entry: "lamp.cli.main"', "pub fn main() -> u8 { 0 }\n")
+    (root / "lamp/workspace.blood").write_text('Workspace { members: ["core", "cli", "bench"] }\n')
+    assert f"run bloodseal in {command.resolve()}, which has a program" in run(SEAL, "init", core, code=1)
+    # The top folder has no package of its own. What only measures the program comes last.
+    bench = package("bench", ', entry: "lamp.bench.main"')
+    assert f"{command.resolve()}, {bench.resolve()}\n" in run(SEAL, "init", root / "lamp", code=1)
+    settings.write_text('name = "Lamp"\nid = "com.test.lamp"\nversion = "1.0"\n')
+    for word in ["doctor", "build"]:
+        assert "not a program that can run on a Mac" in run(SEAL, word, core, code=1)
+    # A program whose entry was forgotten.
+    (core / "core.blood").write_text("namespace lamp.core\n\npub fn main() -> u8 { 0 }\n")
+    assert 'add entry: "lamp.core.main" to package.blood; if not, run bloodseal in a folder' in run(SEAL, "doctor", core, code=1)
+    (core / "more.blood").write_text("namespace lamp.more\n\npub fn main() -> u8 { 0 }\n")
+    assert "2 source files have a main function" in run(SEAL, "doctor", core, code=1)
+
+    # Nobody asked for a look around in a home folder that is in git.
+    home = root / "home"
+    (home / "Library/Preferences").mkdir(parents=True)
+    (home / ".git").mkdir()
+    shutil.copytree(command, home / "lamp")
+    assert "in the folder of a Blood app" in run(SEAL, "init", home, code=1)
+
+    said = run(SEAL, "init", "--tool", command)
+    text = (command / "bloodseal.toml").read_text()
+    assert 'name = "Lamp"' in text and "command =" not in text, text
+
+
+def first_settings(root):
+    """What init takes from the project: its repository, and a picture in one of the usual places."""
+    top = root / "work"
+    folder = top / "app"
+    (folder / "logo").mkdir(parents=True)
+    (folder / "package.blood").write_text('Package { name: "app", src: ".", entry: "app.main" }\n')
+    (folder / "main.blood").write_text("namespace app\n\npub fn main() -> u8 { 0 }\n")
+    png(folder / "logo/icon.png", 1024, 1024)
+    run("/usr/bin/git", "init", "-q", top)
+    run("/usr/bin/git", "-C", top, "remote", "add", "origin", "git@github.com:ann/night-light.git")
+    settings = folder / "bloodseal.toml"
+    run(SEAL, "init", folder)
+    text = settings.read_text()
+    assert 'name = "Night Light"' in text and 'id = "io.github.ann.night-light"' in text and 'icon = "logo/icon.png"' in text, text
+    assert "# package.blood has no version to follow" in text, text
+    settings.unlink()
+    run(SEAL, "init", "--tool", folder)
+    text = settings.read_text()
+    assert '# homepage = "https://github.com/ann/night-light"' in text and "command =" not in text, text
 
 
 def first_steps(root):
@@ -3049,6 +3334,7 @@ int main(int n, char **said) {
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "null")) *(volatile int *)0 = 1;
     if (!strcmp(how, "status")) return 3;
+    if (!strcmp(how, "late")) { sleep(2); return 4; }
     if (!strcmp(how, "killed")) { char ask[60]; snprintf(ask, sizeof ask, "/bin/kill -KILL %d", getpid()); system(ask); }
     if (!strcmp(how, "leaves")) { if (fork() == 0) { sleep(3); return 0; } return 5; }
     if (!strcmp(how, "helper")) { if (fork() == 0) abort(); sleep(2); }
@@ -3063,13 +3349,23 @@ int main(int n, char **said) {
         for how, why in [("abort", f"{name} crashed: Abort trap: 6"), ("null", "Segmentation fault: 11, KERN_INVALID_ADDRESS at 0x0")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "the whole report is" in said, said
-        # The exit code and a signal from elsewhere come from the log. Neither is a crash.
+        # The exit code of one that quits at once and a signal from elsewhere come from the log. Neither is a crash.
         for how, why in [("status", f"{name} quit with exit code 3"), ("killed", f"{name} did not quit by itself: SIGKILL, sent by kill[")]:
             said = run(SEAL, "run", "--no-build", folder, "--", how, code=1)
             assert "it opened" in said and why in said and "crash" not in said, said
         # Nor does a copy that the app leaves behind hide how the app ended.
         said = run(SEAL, "run", "--no-build", folder, "--", "leaves", code=1)
         assert f"{name} quit with exit code 5" in said, said
+        # After a moment, bloodseal follows the process itself.
+        said = run(SEAL, "run", "--no-build", folder, "--", "late", code=1)
+        assert f"{name} quit with exit code 4" in said and "crash" not in said, said
+        # The same with nowhere to say it.
+        quiet = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 2>&-', "sh", SEAL, "run", "--no-build", folder, "--", "late"], stdout=subprocess.PIPE, start_new_session=True)
+        try:
+            assert (quiet.communicate(timeout=30)[0], quiet.returncode) == (b"it opened\n", 1)
+        finally:
+            if quiet.returncode is None:
+                os.killpg(quiet.pid, signal.SIGKILL)
         # One that just quits is fine, whatever its helper does, and the endings from before say nothing.
         for how in ["", "helper"]:
             said = run(SEAL, "run", "--no-build", folder, "--", how)
@@ -3183,6 +3479,48 @@ int main(void) {
     raise AssertionError("the helper's output got lost")
 
 
+def reader_leaves(root):
+    """`bloodseal run | head -1` ends, and stops the app, once the app prints more than anyone reads."""
+    folder = project(root, "menu_bar_only = true\n", name="Tiny Flood", app_id="com.test.flood")
+    (root / "flood.c").write_text("""#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static void asked(int got) { close(open(ROOT "/asked", O_CREAT | O_WRONLY, 0644)); _exit(0); }
+int main(int n, char **said) {
+    signal(SIGTERM, asked);
+    printf("first\\n"); fflush(stdout);
+    if (!strcmp(said[1], "once")) { sleep(3); return 0; }
+    // Far more than fits in a pipe, so an app that nobody reads would wait there forever.
+    for (;;) { fprintf(strcmp(said[1], "out") ? stderr : stdout, "and more\\n"); }
+}
+""")
+    run("/usr/bin/clang", "-mmacosx-version-min=14.0", f'-DROOT="{root}"', root / "flood.c", "-o", root / "flood")
+    run(SEAL, "build", "--binary", root / "flood", folder)
+    program = folder / "dist/Tiny Flood.app/Contents/MacOS/tiny-flood"
+
+    def first_line(word, *more):
+        child = subprocess.Popen([SEAL, "run", "--no-build", *more, folder, "--", word], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            assert child.stdout.readline()
+            child.stdout.close()
+            return child.wait(60)
+        finally:
+            # Nothing may go on printing after a failed test.
+            for pid in running(program):
+                os.kill(int(pid), signal.SIGKILL)
+                raise AssertionError("the app is still running")
+    # What a shell says of `yes` in `yes | head -1`.
+    assert first_line("out") == 141
+    assert (root / "asked").exists(), "the app was not asked to quit first"
+    assert first_line("err") == 141
+    # An app with nothing more to say is left alone.
+    (root / "asked").unlink()
+    assert first_line("once") == 0
+    assert not (root / "asked").exists()
+
+
 def quiet_copies(root):
     """Two copies that send their output elsewhere can't be told apart: neither is stopped, and nothing keeps looking."""
     folder = project(root, "menu_bar_only = true\n", name="Tiny Quiet", app_id="com.test.quiet")
@@ -3281,6 +3619,20 @@ puts JSON.generate(SEEN)
     assert cask.read_text() == "mine"
 
 
+def spoiling_action(root):
+    """A copy of the action whose bloodseal finds each packed file changed since its checksum was made."""
+    here = Path(SEAL).parent.parent
+    copy = root / "action"
+    (copy / "out").mkdir(parents=True)
+    shutil.copytree(here / "scripts", copy / "scripts")
+    (copy / "out/bloodseal").write_text(f"""#!/bin/sh
+if [ "$1" = inspect ]; then echo "$(printf '%064d' 0)  $(basename "$2")" >"$2.sha256"; fi
+exec '{here}/out/bloodseal' "$@"
+""")
+    (copy / "out/bloodseal").chmod(0o755)
+    return copy / "scripts/action.sh"
+
+
 def github_action(root):
     """Runs the action's script as GitHub would, in a pretend home folder."""
     signers(root / "maker", "Apple Development: tiny")
@@ -3299,7 +3651,8 @@ def github_action(root):
     def works(cask="", changes="", **more):
         outputs.write_text("")
         said = run(script, env={**env, **more})
-        assert "No problems found" in said
+        # Once from doctor, once from inspect.
+        assert said.count("No problems found") == 2, said
         if changes:
             made, = temp.glob("changes.*")
             assert made.read_text() == changes, made.read_text()
@@ -3343,6 +3696,30 @@ def github_action(root):
     assert "::warning" in works()
     (folder / "CHANGELOG.md").write_text("# Changelog\n\n## 1.2.0\n\n- Costs $HOME and `nothing`.\n\n## 1.1.0\n\n- Old.\n")
     works(changes="- Costs $HOME and `nothing`.\n")
+    for made in temp.iterdir():
+        made.unlink()
+
+    # A problem in the finished file stops the job before a later step hears of the file.
+    script = spoiling_action(root)
+    outputs.write_text("")
+    stops(f"problem with {dmg.name}; the lines above say which. To publish it anyway, set inspect: false")
+    stops("problem  tiny-tool-1.2.0-arm64.dmg.sha256 doesn't fit", INSPECT="true")
+    # A slip in the setting doesn't switch it off.
+    stops("set inspect: false", INSPECT="no")
+    assert outputs.read_text() == ""
+    for off in ("false", "False", "FALSE"):
+        outputs.write_text("")
+        said = run(script, env={**env, "INSPECT": off})
+        assert "doesn't fit" not in said and f"dmg={dmg}\n" in outputs.read_text(), said
+    # The text of the changelog stays for a later step.
+    for made in temp.iterdir():
+        made.unlink()
+    # The only line about a packed file is the one of the app's own script.
+    outputs.write_text("")
+    seal = script.parent.parent / "out/bloodseal"
+    seal.write_text(f"#!/bin/bash\nset -o pipefail\n'{SEAL}' \"$@\" | sed '/^Packed \\//d'\n")
+    stops("did not say which file it packed")
+    assert outputs.read_text() == ""
 
 
 def release_workflow(root):
@@ -3384,8 +3761,16 @@ def release_workflow(root):
     assert "not enough for a Homebrew cask" in run(SEAL, "doctor", "--sign", "-", folder)
     package.write_text(package.read_text().replace('    toolchain: "0.0.22"\n', ""))
     settings.write_text(enough)
-    path.unlink()
-    assert "which Blood release" in run(SEAL, "github", folder, code=1)
+    path.write_text("name: Release\n")
+    said = run(SEAL, "github", folder, code=1)
+    assert "bloodseal didn't write it" in said and "docs/github.md#a-workflow-of-your-own" in said and path.read_text() == "name: Release\n", said
+    # GitHub also runs a file with the longer ending, so a second one would release everything twice.
+    longer = path.rename(path.with_suffix(".yaml"))
+    assert "release.yaml is already there, and bloodseal didn't write it" in run(SEAL, "github", folder, code=1) and not path.exists()
+    longer.unlink()
+    assert "package.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)
+    (top / "workspace.blood").write_text("Workspace {}\n")
+    assert "workspace.blood doesn't say which Blood release" in run(SEAL, "github", folder, code=1)
     (top / "workspace.blood").write_text('Workspace {\n    toolchain: "0.0.21"\n}\n')
     said, job = written(folder)
     checkout, seal, release = job["steps"]
@@ -3618,7 +4003,15 @@ def raises_the_version(root):
     def git(*words):
         return run("/usr/bin/git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false", *words)
 
+    # What the pages certainly say about the repository on GitHub goes along. The rest is for a person.
+    page = "uses: Ann/lamp@v1.2.0, ann/lamp/tap@v1.2.0\nhttps://github.com/Ann/lamp/releases/tag/v1.2.0\nSince 1.2.0, like Bo/lamp@v1.2.0\n"
+    raised = page.replace("nn/lamp@v1.2.0", "nn/lamp@v1.3.0").replace("lamp/tap@v1.2.0", "lamp/tap@v1.3.0")
+    pages = [folder / "README.md", folder / "docs/deep/use.md", folder / "docs/CHANGELOG.md", folder / "NOTES.md", top / "README.md"]
+    pages[1].parent.mkdir(parents=True)
+    for one in pages:
+        one.write_text(page)
     git("init", "-q")
+    git("remote", "add", "origin", "git@github.com:Ann/Lamp.git")
     git("add", "-A")
     git("commit", "-q", "-m", "First")
     git("tag", "v2.0.0")
@@ -3628,7 +4021,10 @@ def raises_the_version(root):
 
     said = run(SEAL, "bump", "minor", folder)
     line = next(l for l in said.splitlines() if l.startswith("Version 1.2.0 is now 1.3.0 in bloodseal.toml, package.blood, "))
-    assert sorted(line.split(", ")[2:]) == ["src/main.blood", "src/out/more.blood"], said
+    assert sorted(line.split(", ")[2:]) == ["README.md", "docs/deep/use.md", "src/main.blood", "src/out/more.blood"], said
+    assert [one.read_text() for one in pages] == [raised, raised, page, page, page]
+    noted = [l for l in said.splitlines() if l.endswith(" still has 1.2.0")]
+    assert noted == [f"note: {where} still has 1.2.0" for where in ("README.md:2", "docs/deep/use.md:2", f"{top.resolve()}/README.md:1", f"{top.resolve()}/README.md:2")], said
     assert (folder / "src/out/more.blood").read_text() == constant.replace("1.2.0", "1.3.0")
     assert (folder / "helper/src/lib.blood").read_text() == (folder / "tools/count.blood").read_text() == constant
     assert 'note: tools/count.blood:1 still has "1.2.0"' in said and "helper" not in said, said
@@ -3656,6 +4052,21 @@ def raises_the_version(root):
     said = run(SEAL, "bump", "patch", folder)
     assert "Version 1.2.0 is now 1.2.1 in bloodseal.toml" in said and "package.blood still says 1.3.1" in said, said
     assert 'build = "2026.12"' in said and "note" in said
+
+
+def raises_bloodseal(root):
+    """After a bump of bloodseal itself, its own check finds the new version everywhere."""
+    here = Path(__file__).resolve().parent.parent
+    for name in ("src", "docs", "scripts"):
+        shutil.copytree(here / name, root / name)
+    for name in ("package.blood", "bloodseal.toml", "README.md", "CHANGELOG.md"):
+        shutil.copy(here / name, root / name)
+    run("/usr/bin/git", "init", "-q", root)
+    run("/usr/bin/git", "-C", root, "remote", "add", "origin", "https://github.com/HarjjotSinghh/bloodseal.git")
+    assert run("/bin/sh", root / "scripts/check-version.sh") == ""
+    said = run(SEAL, "bump", "minor", root)
+    assert run("/bin/sh", root / "scripts/check-version.sh") == "", said
+    assert "README.md" in said and "docs/github.md" in said and "still has" not in said, said
 
 
 def raises_all_or_nothing(root):
@@ -3929,7 +4340,8 @@ def tool_on_github(root):
     env = {**ENV, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(outputs), "APP_FOLDER": str(folder),
            "CERTIFICATE": "", "CERTIFICATE_PASSWORD": "", "SIGN": "", "BLOOD_VERSION": "", "CASK": "true"}
     here = Path(SEAL).parent.parent
-    run(here / "scripts/action.sh", env=env)
+    said = run(here / "scripts/action.sh", env=env)
+    assert "count, a program for the terminal" in said, said
     dist = folder / "dist"
     packed = dist / "count-macos-arm64.tar.gz"
     assert outputs.read_text() == f"app={dist}/count\narchive={packed}\nformula={dist}/count.rb\nchecksum={packed}.sha256\nchanges=\nversion=1.2.0\n", outputs.read_text()
@@ -3941,6 +4353,9 @@ def tool_on_github(root):
     run(here / "scripts/action.sh", env=env)
     assert "\nformula=\n" in outputs.read_text(), outputs.read_text()
     settings.write_text(enough)
+    outputs.unlink()
+    said = run(spoiling_action(root), env=env, code=1)
+    assert f"::error title=bloodseal::people on other Macs would have a problem with {packed.name}" in said and not outputs.exists(), said
     said = run(SEAL, "github", folder)
     path = top / ".github/workflows/release.yml"
     assert "git tag v1.2.0" in said and stat.S_IMODE(path.stat().st_mode) == 0o644
@@ -4384,9 +4799,9 @@ def inspects_downloads(root):
     assert not away.exists() and not ran.exists(), "it ran a program or wrote outside its folder"
 
 
-CASES = [tool_from_blood, newer_release, opens_at_login, drawn_icon, compiles_and_runs, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
-         disk_image, zip_file, install, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
-         outside_library, bundled_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
+CASES = [tool_from_blood, no_program_here, first_settings, newer_release, opens_at_login, drawn_icon, compiles_and_runs, compiles_again, github_action, action_finds_the_blood_version, packages, blood_versions, release_workflow, homebrew_tap, changelog, raises_the_version, raises_all_or_nothing, raises_bloodseal, first_steps, opens_the_app, app_with_a_helper, watches_the_files, watches_awkward_apps, crashed_app, copies_ending_together, missing_permissions, reader_leaves, quiet_copies, homebrew, compile_error_keeps_last_app, bundle_contents, links_documents_and_extras, own_file_types, licenses, odd_licenses, translated_texts, changes_are_noticed, odd_resources, workspace_files, locked_files, new_capitals, reserved_icon_name, programs_in_resources, bundles_by_name, signing, own_certificate, certificate_names, build_settings, before_build, icons, icon_shape, broken_signature, other_apps_are_safe,
+         disk_image, zip_file, install, uninstall, tool_uninstalled, counted_builds, full_disk, dmg_window, open_help, other_files_are_safe, old_builds_are_refused, too_new_program, for_a_newer_mac, last_build_survives, other_disks, stopped_builds, installed_places,
+         outside_library, bundled_libraries, many_libraries, bundled_frameworks, helpers_libraries, helpers_same_name, names_twice, helpers_signed_by_others, helpers_left_alone, helpers_all_or_nothing, helpers_notes, library_search, unusual_libraries, terminal_command, wanted_resources, first_run, tool_runs, tool_archive, tool_installed, tool_or_app, tool_on_github, no_compiler, broken_tools, not_a_program, odd_names, inspects_downloads]
 
 
 def main():

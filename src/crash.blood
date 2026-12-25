@@ -1,6 +1,53 @@
-/// How an app that `bloodseal run` opened has ended. `open` says nothing about it, but macOS notes
-/// the app's exit code or signal in its log, and writes a report about each crash.
+/// How an app that `bloodseal run` opened has ended. `open` says nothing about it. macOS gives the exit
+/// code to whoever asked for it while the app was open. It also notes the code or signal in its log,
+/// which takes about a second to read, and writes a report about each crash.
 namespace bloodseal
+
+/// The numbers `sys/event.h` has for the end of a process and its exit status.
+priv const OF_PROCESS: i16 = -5
+priv const ITS_END: u32 = 0x8000_0000
+priv const ITS_STATUS: u32 = 0x0400_0000
+
+/// The calls of macOS for that, which Blood keeps for files and signals.
+pub extern service Endings {
+    fn kqueue() -> i32 fails { std.os.Errno } = "kqueue";
+    fn kevent64(queue: i32, change: std.os.Kevent64, changes: i32, mut event: std.os.Kevent64, events: i32, flags: u32, wait: Option<std.os.Timespec>) -> i32 fails { std.os.Errno } = "kevent64";
+    fn close(queue: i32) -> i32 fails { std.os.Errno } = "close";
+}
+
+/// Asks macOS to tell how the process `pid`, a copy of `c`'s app, ends. Gives the queue for the answer,
+/// or -1 when the process is gone already or isn't the app itself.
+pub fn follow(c: Config, pid: str) -> i32 needs { Endings, std.sys.Process } fails { Problem } {
+    let number = std.text.parse_u64(pid) ?? return -1
+    let queue = Endings.kqueue() catch { std.os.Errno { .. } => return -1 }
+    let end = std.os.Kevent64 { ident: number, filter: OF_PROCESS, flags: std.os.EV_ADD, fflags: ITS_END | ITS_STATUS, udata: 0 }
+    let refused = std.os.Kevent64.zero()
+    let asked = try Endings.kevent64(queue, end, 1, mut refused, 1, std.os.KEVENT_FLAG_ERROR_EVENTS, .None)
+    if asked is .Ok(0) {
+        // Only now is it certain that the number is still the app's. A helper can run the same file, and
+        // has the app as its parent.
+        let who = ask("/bin/ps", ["-wwo", "ppid=,comm=", "-p", pid.clone()], "")?.out.trim()
+        if who.starts_with("1 ") && who.ends_with("/Contents/MacOS/${program_name(c)}") { return queue }
+    }
+    forget(queue)
+    -1
+}
+
+/// The exit code of the process that `queue` follows, once it has ended by itself. Gives none after a
+/// signal: whether that was a crash, and who sent it, is in the log and the report.
+pub fn code_from(queue: i32) -> Option<u64> needs { Endings } {
+    if queue < 0 { return .None }
+    let end = std.os.Kevent64.zero()
+    let came = try Endings.kevent64(queue, std.os.Kevent64.zero(), 0, mut end, 1, 0, .Some(std.os.Timespec { sec: 0, nsec: 0 }))
+    if !(came is .Ok(1)) || end.filter != OF_PROCESS || (end.fflags & ITS_STATUS) == 0 { return .None }
+    exit_code(end.data.to_u64())
+}
+
+/// The exit code in what `wait` gives for an ended process, or none when a signal ended it.
+pub fn exit_code(status: u64) -> Option<u64> { if (status & 127) == 0 { .Some((status >> 8) & 255) } else { .None } }
+
+/// Closes a queue from `follow`.
+pub fn forget(queue: i32) needs { Endings } { if queue >= 0 { let _ = try Endings.close(queue) } }
 
 /// `$1` is the program. The reporters stay around for hours, so what tells is how long they have
 /// worked, which each crash adds to.
@@ -121,8 +168,10 @@ pub struct Ending {
 }
 
 /// How `c`'s app ended. `before` is from `before_a_crash`, `by_itself` is whether nobody told the app
-/// to quit, and `pid` is the number of its process, if known.
-pub fn crash_of(c: Config, before: str, by_itself: bool, pid: str) -> Ending needs { std.sys.Process } fails { Problem } {
+/// to quit, `pid` is the number of its process, if known, and `code` its exit code, if known.
+pub fn crash_of(c: Config, before: str, by_itself: bool, pid: str, code: Option<u64>) -> Ending needs { std.sys.Process } fails { Problem } {
+    // A program that chose its exit code didn't crash.
+    if code is .Some(n) { return if n == 0 || !by_itself { Ending {} } else { ending(c, "exit($n)\n") } }
     let said = ask("/bin/sh", ["-c", "$REPORTS$NEW_REPORT", "bloodseal", program_name(c), c.id.clone(), before.clone(), if by_itself { "yes" } else { "" }, pid.clone()], "")?.out.clone()
     ending(c, said)
 }

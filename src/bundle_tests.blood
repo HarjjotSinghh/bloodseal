@@ -70,6 +70,7 @@ test "installed places" {
 test "first settings" {
     assert title("my_app") == "My App"
     assert title("lamp") == "Lamp"
+    assert title("Ann's büro") == "Ann's Büro"
     let text = first_config(Start { name: "La\"mp", id: "com.example.lamp", icon: "", version: "0.1.0" })
     let c = parse_config(text, "")?
     assert c.name == "La\"mp"
@@ -77,6 +78,28 @@ test "first settings" {
     assert !c.mac_icon_shape
     let square = first_config(Start { name: "Lamp", id: "com.example.lamp", icon: "icon.png", version: "", square_icon: true })
     assert parse_config(square, "1.0")?.mac_icon_shape
+}
+
+test "names from packages" {
+    for package in ["lamp", "lamp.cli", "lamp.app", "lamp.main", "lamp-cli", "lamp_cli"] { assert known_as(package) == "lamp" }
+    // These endings are part of the name, not a kind of program.
+    assert known_as("my_app") == "my_app"
+    assert known_as("lamp.site") == "lamp.site"
+    for package in ["app", "App", "app.cli", "cli.main"] { assert known_as(package).is_empty() }
+    assert known_as("lamp.cli.main") == "lamp"
+    let p = Project { folder: "/x/desk-lamp/app", top: "/x/desk-lamp", manifest: Manifest { name: "app" } }
+    assert first_name(p, "https://github.com/ann/night-light.git") == "Night Light"
+    assert first_name(p, "https://github.com/ann/night-light-cli") == "Night Light"
+    assert first_name(p, "https://github.com/ann/app") == "App"
+    assert first_name(p, "") == "Desk Lamp"
+    assert first_name(Project { manifest: Manifest { name: "lamp.cli" }, ..p.clone() }, "") == "Lamp"
+}
+
+test "a tool's own command" {
+    assert own_command("line_count", "Line Count") == "line_count"
+    assert own_command("lamp", "Desk Lamp") == "lamp"
+    // The name says it already, or the package's name is nothing people would type.
+    for package in ["lamp", "lamp.cli", "cli", "lamp.site"] { assert own_command(package, "Lamp").is_empty() }
 }
 
 test "only lines that are there need a look" {
@@ -98,8 +121,10 @@ test "terminal commands" {
 }
 
 test "GitHub names" {
-    for remote in ["https://github.com/Ann-Lee/lamp.git\n", "git@github.com:Ann-Lee/lamp.git", "ssh://git@github.com/Ann-Lee/lamp"] { assert github_owner(remote) == "Ann-Lee" }
-    for remote in ["", "https://github.com/", "https://gitlab.com/ann/lamp.git", "https://github.com.example.org/ann/lamp", "/Users/ann/lamp.git"] { assert github_owner(remote) == "" }
+    for remote in ["https://github.com/Ann-Lee/lamp.git\n", "git@github.com:Ann-Lee/lamp.git", "ssh://git@github.com/Ann-Lee/lamp", "https://ann@github.com/Ann-Lee/lamp.git", "https://ann:secret@github.com/Ann-Lee/lamp"] { assert github_owner(remote) == "Ann-Lee"; assert github_repository(remote) == "Ann-Lee/lamp" }
+    for remote in ["", "https://github.com/", "https://gitlab.com/ann/lamp.git", "https://github.com.example.org/ann/lamp", "https://example.org/x@github.com/ann/lamp", "/Users/ann/lamp.git"] { assert github_owner(remote) == ""; assert github_repository(remote) == "" }
+    assert github_repository("https://github.com/Ann-Lee/lamp/") == "Ann-Lee/lamp"
+    for remote in ["https://github.com/Ann-Lee/", "https://github.com/Ann-Lee/lamp/tree"] { assert github_repository(remote) == "" }
 }
 
 test "compiler version" { assert version_in("blood 0.0.21 (#6a1e4800, store vintage)\n") == "0.0.21" }
@@ -133,4 +158,12 @@ test "the framework a library is in, and the version of it" {
     assert version_of("/x/Out.framework", versioned) == "/x/Out.framework/Versions/B"
     assert version_of("/x/Flat.framework", "/x/Flat.framework/Flat") == "/x/Flat.framework"
     assert framework_of("/x/libz.dylib") == ""
+}
+
+test "which build flags leave the last program usable" {
+    let none: Vec<str> = []
+    assert can_keep(none)
+    assert can_keep(["--opt=size", "--lto=thin"])
+    assert !can_keep(["--opt=size", "--symbols"])
+    assert !can_keep(["--pgo=run.profile"])
 }

@@ -43,6 +43,10 @@ pub fn close_disks(work: str) needs { std.sys.Process } fails { Problem } {
 /// Whether macOS said that a disk is in use just then, which passes.
 pub fn is_busy(said: str) -> bool { said.contains("Resource busy") || said.contains("Resource temporarily unavailable") }
 
+/// Whether another try can help. On a very busy Mac `hdiutil create` has also said that there is no
+/// such file, with every file in its place, and worked the next time.
+priv fn may_pass(said: str) -> bool { is_busy(said) || said.contains("create failed - No such file or directory") }
+
 /// Runs `program`, which must work and may make the file `makes`. Now and then macOS says that a disk
 /// is busy, most often while it looks at files that were just written. This then tries again for a
 /// while, `pause` seconds apart.
@@ -50,7 +54,7 @@ pub fn patiently(doing: str, program: str, args: Vec<str>, makes: str, work: str
     for _ in 0..8 {
         let ran = ask(program, args, "")?
         if ran.ok { return }
-        if !is_busy(ran.err) { fail Problem { message: "$doing failed: ${ran.err.trim()}" } }
+        if !may_pass(ran.err) { fail Problem { message: "$doing failed: ${ran.err.trim()}" } }
         // What is left of this try would be in the way of the next one.
         close_disks(work)?
         if !makes.is_empty() && is_there(makes)? { std.sys.Fs.remove(makes) catch { e => fail io_problem("could not try again", e) } }

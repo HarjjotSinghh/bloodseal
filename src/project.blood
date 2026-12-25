@@ -15,7 +15,9 @@ pub fn open_project(folder: str) -> Project needs { std.sys.Fs } fails { Problem
     let path = "$whole/package.blood"
     if !is_there(path)? {
         let above = nearest_with("package.blood", whole)?
-        fail Problem { message: "no package.blood in $whole", fix: if above is .Some(at) { "the app's folder is $at: run bloodseal there, or name that folder" } else { "run bloodseal in the folder of a Blood app, or name that folder" } }
+        // The top folder of a project often has none. Any other folder, such as someone's home, may be large.
+        let there = if is_there("$whole/workspace.blood")? || is_there("$whole/.git")? { go_to_program(folders_with_programs(whole)) } else { "" }
+        fail Problem { message: "no package.blood in $whole", fix: if above is .Some(at) { "the app's folder is $at: run bloodseal there, or name that folder" } else if !there.is_empty() { there } else { "run bloodseal in the folder of a Blood app, or name that folder" } }
     }
     let text = read_text(path)?
     Project { top: nearest_with("workspace.blood", whole)? ?? whole.clone(), folder: whole, manifest: parse_manifest(text) }
@@ -80,7 +82,10 @@ priv fn commits(folder: str) -> str needs { std.sys.Process } fails { Problem } 
 
 /// The GitHub user or organization in a remote's address, or "".
 pub fn github_owner(remote: str) -> str {
-    let address = remote.trim()
+    let address = remote.trim().clone()
+    // An address can say who asks, as in `https://ann@github.com/ann/lamp`.
+    let asker = address.strip_prefix("https://") ?? ""
+    if asker.contains("@github.com/") && !asker.split("@")[0].contains("/") { address = "https://${asker.split("@")[1]}" }
     for start in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
         let rest = address.strip_prefix(start) ?? ""
         if rest.contains("/") { return rest.split("/")[0].clone() }
@@ -88,13 +93,27 @@ pub fn github_owner(remote: str) -> str {
     ""
 }
 
-/// The start of an app id that its author already owns: the address of their GitHub pages,
-/// backwards. "" when `folder` is not in a repository from GitHub.
-pub fn github_id(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// The GitHub repository in a remote's address, as `owner/name`, or "".
+pub fn github_repository(remote: str) -> str {
+    let owner = github_owner(remote)
+    if owner.is_empty() { return "" }
+    let address = remote.trim().strip_suffix("/") ?? remote.trim()
+    let name = std.path.file_name(address.strip_suffix(".git") ?? address) ?? ""
+    if address.ends_with("$owner/$name") || address.ends_with("$owner/$name.git") { "$owner/$name" } else { "" }
+}
+
+/// Where the repository around `folder` came from, or "".
+pub fn github_remote(folder: str) -> str needs { std.sys.Process } fails { Problem } {
     // Without Apple's tools, git would only open a window that offers to install them.
     if tools_fault()? is .Some(_) { return "" }
     let remote = git(["remote", "get-url", "origin"], folder)?
-    let owner = if remote.ok { slug(github_owner(remote.out)) } else { "" }
+    if remote.ok { remote.out.trim() } else { "" }
+}
+
+/// The start of an app id that its author already owns: the address of their GitHub pages,
+/// backwards. "" when `remote` is not on GitHub.
+pub fn github_id(remote: str) -> str {
+    let owner = slug(github_owner(remote))
     if owner.is_empty() { "" } else { "io.github.$owner." }
 }
 

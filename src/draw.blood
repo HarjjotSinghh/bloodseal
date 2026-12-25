@@ -101,7 +101,7 @@ pub fn draw_icon(p: Project, letters: str, color: str) -> Drawn needs { std.sys.
     let path = "${p.folder}/$DRAWN_ICON"
     let settings = "${p.folder}/$CONFIG_FILE"
     let has_settings = is_there(settings)?
-    let name = title(p.manifest.name)
+    let name = first_name(p, github_remote(p.folder)?)
     let text = ""
     if has_settings {
         let c = load_config(p)?
